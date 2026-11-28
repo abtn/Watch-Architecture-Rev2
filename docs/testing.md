@@ -1568,3 +1568,143 @@ GitHub Actions [run #1359](https://github.com/abtn/Watch-Architecture-Rev2/actio
 RW-2 adds no schema migration. Its Task business writes remain limited to Hypothesis, EvidenceLink, and ConfidenceChange; Event and Outcome remain Kernel/TaskRuntime side effects. SignalDisposition/triage remain RW-4; Thread-summary/retrieval projections remain deferred; Artifact/Consultation source rows remain staged until their canonical entities exist.
 
 This acceptance closes RW-2 only. PR [#134](https://github.com/abtn/Watch-Architecture-Rev2/pull/134) was squash-merged to `main` on 2026-11-18 at merge commit `601f7816eaa51495d7d40d4b9d32d846122b4a59`. The tested documentation-inclusive PR head was `61071de2e0c2cce3e33313b2bae73d3e7296a002`; hosted CI run [#1361](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/44326093630) completed successfully on that exact head. RW-3 is the next proposed slice and requires a separate explicit authorization.
+
+
+---
+
+## CG-01 bounded technical run — conversation-preserved record (2026-11-28)
+
+**Record status:** execution observed; behavioral test passed; overall protocol disposition **INCONCLUSIVE — evidence/authorization record incomplete**. This is not a formal CG-01 PASS or scenario closeout.
+
+### Run identity and frozen inputs
+
+| Field | Recorded value |
+|---|---|
+| Run ID | `R8IT-CG01-20261128T1812Z-01` |
+| Scenario / attempt | `CG-01` / 1 |
+| Run type | `authorized-local-technical-run`; the execution action is observed, while the separate textual confirmation record is qualified below |
+| Repository | `abtn/Watch-Architecture-Rev2` |
+| Tested source SHA | `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4` |
+| Checkout state | Detached HEAD; clean worktree reported immediately before execution |
+| Scenario/proof contract | PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2` |
+| Result-recording protocol | PR #224 merge `6c9732b41f3a701ecb11ce2b4bbab7a6e40badc4` |
+| Disposable runner | PR #225 merge `b5d6a79c85e30f0dd41ed40b5c86e3fb7a60e001` |
+| Identity-manifest instrumentation | `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4` |
+| PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
+| Test node | `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence` |
+| Command | Exact multiline invocation shown immediately below this table |
+| Evidence location supplied by Operator | `C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01` |
+
+The Run ID was assigned before execution. Exact UTC start/end timestamps were not captured.
+```powershell
+.\scripts\test-disposable-postgres.ps1 `
+  -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
+  -PytestArgs @(
+    "tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence",
+    "-s"
+  )
+```
+ The explicit run-specific authorization phrase requested in the conversation was not separately supplied as text; the Operator subsequently executed the exact bounded command after receiving the run-specific execution instruction. Preserve this as an authorization-record qualification rather than silently treating the missing textual confirmation as present.
+
+### Environment recorded after execution
+
+- OS: Microsoft Windows 11 Pro, version `10.0.26300`, build `26300`.
+- PowerShell: `7.6.6`.
+- Python: `3.12.12`.
+- uv: `0.9.9 (4fac4cb7e 2025-11-12)`.
+- Docker: `29.9.3`, build `5457199`.
+- PostgreSQL image digest is pinned above; the exact PostgreSQL server patch version was not captured.
+- Runner output states that bootstrap administrator variables were used for provisioning, `DATABASE_URL` was configured for `watch_migrator` during Alembic CLI migrations, and `watch_owner`, `watch_migrator`, and read-only `watch_runtime` were provisioned.
+- Effective `session_user`, `current_user`, and observed Alembic role were not queried/captured. The effective identity is therefore not independently established.
+- `uv run alembic upgrade head` succeeded. Exact `alembic current` and `alembic heads` output/revision values were not captured.
+- Exact UTC start/end times and elapsed runner duration were not captured. The pytest-reported duration was 2.15 seconds.
+
+### Conversation-captured execution output
+
+The following is preserved from the Operator's pasted terminal output in this conversation. It is a conversation-captured record, **not** an original PowerShell transcript file. The local file named `CG-01-console-output.txt` is an Operator-created summary and must not be represented as the raw transcript.
+
+```text
+> docker run -d --name watch-local-test-0ddee6abf3 -e POSTGRES_DB=watch_local_disposable -e POSTGRES_USER=watch_test -e POSTGRES_PASSWORD=watch_test_only -p 127.0.0.1::5432 pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+dd6a6d3c42e90fb41118e16bb28547c7636b0cf1817c77120d7a6697c01dfb8e
+Disposable container: watch-local-test-0ddee6abf3
+DATABASE_ADMIN_URL and TEST_DATABASE_URL use the isolated bootstrap administrator.
+DATABASE_URL uses watch_migrator for Alembic CLI migrations.
+
+> uv run python scripts/provision_database_roles.py
+Provisioned watch_owner, watch_migrator, and read-only watch_runtime for fresh database 'watch_local_disposable'.
+
+> uv run alembic upgrade head
+
+> uv run ruff check core tests migrations
+All checks passed!
+
+> uv run mypy core
+Success: no issues found in 45 source files
+Running targeted pytest selection: tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence -s
+
+> uv run pytest -q tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence -s
+```
+
+The test emitted the following identity manifest, preserved verbatim:
+
+```text
+R8_IDENTITY_MANIFEST={"identities": {"commit_event_ids": ["ce71b88a-a906-4a2b-9552-bb3776a751cd"], "completion_event_ids": ["0b984e90-5ab0-42f2-ab9e-fb4141cc175e"], "durable_outcome_ids": ["225e548c-0c26-44a5-90b5-c622c5754b2d"], "evidence_link_id": "a5fe04c5-b371-4da3-a90c-1713954c4f62", "hypothesis_id": "3aeae596-c523-46ab-a30b-f89e0530c7a4", "operator_request_idempotency_key": "29e903c9-1f2c-4586-93db-9b63804eea08", "operator_task_id": "4f509c17-155e-561b-b206-f98246e92274", "outcome_id": "225e548c-0c26-44a5-90b5-c622c5754b2d", "preexisting_thread_id": "b94f27ed-2291-4817-abde-07c6ed41412f", "request_event_ids": ["848d91de-772f-49e5-9058-93690ab27a88"], "signal_id": "e99587bc-f060-4b66-9343-90ef003cf395", "snapshot_hash": "sha256:3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7", "snapshot_ref": "snap://sha256/3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7", "source_task_id": "419b9cb2-ed63-440c-8865-352e5cd6cf00", "team_id": "e8d3941b-4be4-443a-9f1e-6fe86b224ce8", "team_policy_id": "e11d9387-033e-41a7-a71c-10b89de863c7"}, "observations": {"commit_event_count": 1, "completion_event_count": 1, "confidence_change_count": 0, "evidence_link_count": 1, "first_result_committed_count": 2, "first_result_status": "done", "replay": true, "replay_outcome_id": "225e548c-0c26-44a5-90b5-c622c5754b2d", "replay_task_id": "4f509c17-155e-561b-b206-f98246e92274", "request_event_count": 1, "team_experience_after_commit": 0, "team_experience_after_replay": 0, "team_experience_before": 0}, "scenario": "CG-01"}
+```
+
+The remaining pasted output was:
+
+```text
+.
+1 passed in 2.15s
+Disposable PostgreSQL verification completed successfully.
+All tracked database and role-bootstrap environment variables restored exactly.
+Removing disposable container and its anonymous volumes...
+watch-local-test-0ddee6abf3
+Verified disposable container and all attached anonymous volumes are removed.
+```
+
+### Expected-versus-observed evidence
+
+| Evidence | Expected by CG-01 | Observed in supplied output | Assessment |
+|---|---|---|---|
+| Targeted test | Frozen CG-01 node passes | `1 passed in 2.15s` | PASS |
+| Static checks | Ruff and Mypy pass | Ruff passed; Mypy passed for 45 files | PASS |
+| Database setup | Fresh disposable PostgreSQL; roles provisioned; migrations succeed | Container created; three roles provisioned; `alembic upgrade head` returned successfully | PASS, with exact migration revision unrecorded |
+| First operation | Operator Task reaches terminal done state | `first_result_status=done`; first-result committed count 2 | PASS as emitted by test manifest |
+| Request Event | Exactly one | `request_event_count=1`; one request Event ID | PASS |
+| Commit Event | Exactly one | `commit_event_count=1`; one commit Event ID | PASS |
+| Completion Event | Exactly one | `completion_event_count=1`; one completion Event ID | PASS |
+| Hypothesis | One low-confidence active Hypothesis | The selected test passed; the manifest records one Hypothesis ID. The emitted manifest does not independently serialize its confidence/status fields | PASS by test assertion; no separate row snapshot |
+| EvidenceLink | Exactly one | `evidence_link_count=1`; one EvidenceLink ID | PASS |
+| ConfidenceChange | Zero duplicate/unexpected rows for this path | `confidence_change_count=0` | PASS |
+| Exact replay | Replay recognized; same Task and Outcome identities | `replay=true`; replay Task and Outcome IDs equal first-operation IDs | PASS |
+| Team Experience | Zero before operation, after commit, and after replay | All three manifest counts are zero | PASS |
+| Cleanup | Container and attached anonymous volumes absent | Runner explicitly verified both removed | PASS |
+| Environment restoration | Tracked variables restored exactly | Runner explicitly reported exact restoration | PASS, as reported by runner |
+| Effective database identity | Observe `session_user`, `current_user`, and Alembic role | Not captured | NOT OBSERVED |
+| Exact Alembic revision | Record current/head revision | Upgrade succeeded, but current/head values not captured | NOT OBSERVED |
+| Raw transcript integrity | Preserve original raw log and checksum | Only conversation-captured output and a separately authored local summary are available | NOT OBSERVED as original raw transcript |
+| Authorization reference | Explicit run-specific authorization record | Exact command was executed after run-specific instruction; separate textual confirmation is absent | QUALIFIED / NOT FULLY RECORDED |
+
+### Generated identity manifest
+
+The manifest above records the Team, pre-existing Thread, Signal, Snapshot, source Task, Operator Task, Outcome, Hypothesis, EvidenceLink, request/commit/completion Event IDs, and idempotency key. The Snapshot hash is `sha256:3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7`.
+
+Do not treat the manifest as independent SQL inspection: it is emitted by the selected test after its assertions and replay checks.
+
+### Local evidence files reported by the Operator
+
+The Operator created the directory `C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01`. The reported files were:
+
+- `CG-01-console-output.txt` — 708 bytes; SHA-256 `5FE28A60D3D3785E44E23115668081F49731C036030860344665EAD02BE3CAA4`. The displayed content is a manually prepared summary, not a raw transcript.
+- `CG-01-run-metadata.txt` — 410 bytes at the last reported directory listing. The file was created before the environment version commands were run; its final contents were not shown or reverified after those values were collected.
+
+These local paths and checksums are Operator-reported and were not independently read from the repository runner environment.
+
+### Disposition and limitations
+
+**Overall disposition: INCONCLUSIVE (EVIDENCE / OBSERVABILITY), with an authorization-record qualification.** The targeted test and all reported behavioral assertions passed. The complete protocol PASS criteria are not met because effective database identities, exact Alembic current/head revisions, exact run timestamps, and an original raw transcript/checksum were not captured. The run is not classified as a behavioral FAIL.
+
+No rerun is proposed to reconstruct historical evidence. The disposable database was removed, and recreating it would be a new attempt requiring a new Run ID and separate explicit authorization.
+
+This run does not prove configured-source intake, Thread creation, retrieval/Context, retained-experience use, treatment comparison, scoring, production host/runtime identity, or R8 readiness. C-01 has not been executed or authorized. Project state remains Pre-R8-ready.
