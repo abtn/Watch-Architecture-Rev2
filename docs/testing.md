@@ -1595,7 +1595,16 @@ This acceptance closes RW-2 only. PR [#134](https://github.com/abtn/Watch-Archit
 | Command | `.\scripts\test-disposable-postgres.ps1 -Image "<pinned image above>" -PytestArgs @("tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence", "-s")` |
 | Evidence location supplied by Operator | `C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01` |
 
-The Run ID was assigned before execution. Exact UTC start/end timestamps were not captured. The explicit run-specific authorization phrase requested in the conversation was not separately supplied as text; the Operator subsequently executed the exact bounded command after receiving the run-specific execution instruction. Preserve this as an authorization-record qualification rather than silently treating the missing textual confirmation as present.
+The Run ID was assigned before execution. Exact UTC start/end timestamps were not captured.
+```powershell
+.\scripts\test-disposable-postgres.ps1 `
+  -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
+  -PytestArgs @(
+    "tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence",
+    "-s"
+  )
+```
+ The explicit run-specific authorization phrase requested in the conversation was not separately supplied as text; the Operator subsequently executed the exact bounded command after receiving the run-specific execution instruction. Preserve this as an authorization-record qualification rather than silently treating the missing textual confirmation as present.
 
 ### Environment recorded after execution
 
@@ -1665,6 +1674,7 @@ Verified disposable container and all attached anonymous volumes are removed.
 | Request Event | Exactly one | `request_event_count=1`; one request Event ID | PASS |
 | Commit Event | Exactly one | `commit_event_count=1`; one commit Event ID | PASS |
 | Completion Event | Exactly one | `completion_event_count=1`; one completion Event ID | PASS |
+| Hypothesis | One low-confidence active Hypothesis | The selected test passed; the manifest records one Hypothesis ID. The emitted manifest does not independently serialize its confidence/status fields | PASS by test assertion; no separate row snapshot |
 | EvidenceLink | Exactly one | `evidence_link_count=1`; one EvidenceLink ID | PASS |
 | ConfidenceChange | Zero duplicate/unexpected rows for this path | `confidence_change_count=0` | PASS |
 | Exact replay | Replay recognized; same Task and Outcome identities | `replay=true`; replay Task and Outcome IDs equal first-operation IDs | PASS |
