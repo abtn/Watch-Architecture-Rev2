@@ -1582,7 +1582,7 @@ This acceptance closes RW-2 only. PR [#134](https://github.com/abtn/Watch-Archit
 |---|---|
 | Run ID | `R8IT-CG01-20261128T1812Z-01` |
 | Scenario / attempt | `CG-01` / 1 |
-| Run type | Local technical run; run-specific authorization record is qualified below |
+| Run type | `authorized-local-technical-run`; the execution action is observed, while the separate textual confirmation record is qualified below |
 | Repository | `abtn/Watch-Architecture-Rev2` |
 | Tested source SHA | `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4` |
 | Checkout state | Detached HEAD; clean worktree reported immediately before execution |
