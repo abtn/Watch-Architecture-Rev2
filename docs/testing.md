@@ -1612,7 +1612,7 @@ The Run ID was assigned before execution. Exact UTC start/end timestamps were no
 
 ### Conversation-captured execution output
 
-The following is preserved from the Operator's pasted terminal output in this conversation. It is a conversation-captured record, **not** an original PowerShell transcript file. The local file named `CG-01-execution-summary.txt` is an Operator-created summary and must not be represented as the raw transcript.
+The following is preserved from the Operator's pasted terminal output in this conversation. It is a conversation-captured record, **not** an original PowerShell transcript file. The local file named `CG-01-console-output.txt` is an Operator-created summary and must not be represented as the raw transcript.
 
 ```text
 > docker run -d --name watch-local-test-0ddee6abf3 -e POSTGRES_DB=watch_local_disposable -e POSTGRES_USER=watch_test -e POSTGRES_PASSWORD=watch_test_only -p 127.0.0.1::5432 pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
@@ -1686,8 +1686,8 @@ Do not treat the manifest as independent SQL inspection: it is emitted by the se
 
 The Operator created the directory `C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01`. The reported files were:
 
-- `CG-01-execution-summary.txt` — 708 bytes; SHA-256 `5FE28A60D3D3785E44E23115668081F49731C036030860344665EAD02BE3CAA4`. This is a manually prepared summary, not a raw transcript.
-- `CG-01-run-metadata.txt` — 410 bytes at the last reported directory listing. Its content was not refreshed after environment values were collected, so the file size/hash and final contents must be rechecked locally.
+- `CG-01-console-output.txt` — 708 bytes; SHA-256 `5FE28A60D3D3785E44E23115668081F49731C036030860344665EAD02BE3CAA4`. The displayed content is a manually prepared summary, not a raw transcript.
+- `CG-01-run-metadata.txt` — 410 bytes at the last reported directory listing. The file was created before the environment version commands were run; its final contents were not shown or reverified after those values were collected.
 
 These local paths and checksums are Operator-reported and were not independently read from the repository runner environment.
 
