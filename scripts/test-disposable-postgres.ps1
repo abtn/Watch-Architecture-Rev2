@@ -89,6 +89,9 @@ try {
     if ($currentLines.Count -ne 1) { throw "Expected exactly one current Alembic revision; found $($currentLines.Count)." }
     $current = ($currentLines[0].Trim() -split "\s+")[0]
     if ($current -ne $head) { throw "Database revision '$current' does not match sole head '$head'." }
+    Write-Host "ALEMBIC_HEAD=$head"
+    Write-Host "ALEMBIC_CURRENT=$current"
+    Invoke-Checked -Command "uv" -Arguments @("run", "python", "-c", "import json; from sqlalchemy import create_engine, text; engine=create_engine(__import__('os').environ['DATABASE_URL']); connection=engine.connect(); row=connection.execute(text('select session_user, current_user, version()')).one(); print('DATABASE_ROLE_OBSERVATION=' + json.dumps(list(row))); connection.close(); engine.dispose()")
 
     if (-not $SkipStaticChecks) {
         Invoke-Checked -Command "uv" -Arguments @("run", "ruff", "check", "core", "tests", "migrations")
