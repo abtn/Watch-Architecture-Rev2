@@ -483,6 +483,14 @@ def test_c01_configured_source_intake_then_operator_update(
                     )
                 )
             ) == []
+            confidence_changes_after_replay = list(
+                session.scalars(
+                    select(ConfidenceChange.id).where(
+                        ConfidenceChange.created_by_task_id == operator_result.task_id
+                    )
+                )
+            )
+            assert confidence_changes_after_replay == []
             source_events = list(
                 session.scalars(
                     select(Event).where(Event.task_id == source_task_id)
@@ -600,6 +608,9 @@ def test_c01_configured_source_intake_then_operator_update(
                         "operator_evidence_link_count": len(operator_evidence_ids),
                         "operator_outcome_count": len(operator_outcome_ids),
                         "operator_confidence_change_count": len(confidence_change_ids),
+                        "operator_confidence_change_count_after_replay": len(
+                            confidence_changes_after_replay
+                        ),
                         "operator_replay": replay.replayed,
                         "replay_task_id": str(replay.task_id),
                         "replay_outcome_id": str(replay.outcome_id),
