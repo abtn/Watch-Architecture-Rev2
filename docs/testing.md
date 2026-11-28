@@ -1592,7 +1592,7 @@ This acceptance closes RW-2 only. PR [#134](https://github.com/abtn/Watch-Archit
 | Identity-manifest instrumentation | `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 | Test node | `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence` |
-| Command | `.\scripts\test-disposable-postgres.ps1 -Image "<pinned image above>" -PytestArgs @("tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence", "-s")` |
+| Command | Exact multiline invocation shown immediately below this table |
 | Evidence location supplied by Operator | `C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01` |
 
 The Run ID was assigned before execution. Exact UTC start/end timestamps were not captured.
