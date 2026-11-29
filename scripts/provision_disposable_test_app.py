@@ -11,16 +11,8 @@ import os
 import sys
 
 import psycopg
+from psycopg import sql
 from sqlalchemy.engine import make_url
-
-
-LOCK_FUNCTIONS = {
-    "lock_team": "public.teams",
-    "lock_team_policy": "public.team_policies",
-    "lock_thread": "public.threads",
-    "lock_objective": "public.objectives",
-    "lock_event": "public.events",
-}
 
 
 def main() -> int:
@@ -35,17 +27,23 @@ def main() -> int:
         print(f"Invalid DATABASE_ADMIN_URL: {exc}", file=sys.stderr)
         return 2
     if parsed.get_backend_name() != "postgresql" or not parsed.database:
-        print("DATABASE_ADMIN_URL must target a named PostgreSQL database", file=sys.stderr)
+        print(
+            "DATABASE_ADMIN_URL must target a named PostgreSQL database",
+            file=sys.stderr,
+        )
         return 2
     if parsed.database.casefold() == "watch":
-        print("Refusing disposable application grants against persistent database 'watch'", file=sys.stderr)
+        print(
+            "Refusing disposable application grants against persistent database 'watch'",
+            file=sys.stderr,
+        )
         return 2
 
     try:
         psycopg_url = parsed.set(drivername="postgresql").render_as_string(
             hide_password=False
         )
-        with psycopg.connect(psycopyg_url := psycopg_url) as connection:
+        with psycopg.connect(psycopg_url) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"
@@ -89,9 +87,9 @@ def main() -> int:
                     )
 
                 cursor.execute(
-                    "GRANT CONNECT ON DATABASE "
-                    + psycopg.sql.Identifier(parsed.database).as_string(connection)
-                    + " TO watch_test_app"
+                    sql.SQL("GRANT CONNECT ON DATABASE {} TO watch_test_app").format(
+                        sql.Identifier(parsed.database)
+                    )
                 )
                 cursor.execute("GRANT USAGE ON SCHEMA public TO watch_test_app")
                 cursor.execute(
@@ -277,7 +275,13 @@ def main() -> int:
                 for statement in function_ddl:
                     cursor.execute(statement)
 
-                for name, relation in LOCK_FUNCTIONS.items():
+                for name in (
+                    "lock_team",
+                    "lock_team_policy",
+                    "lock_thread",
+                    "lock_objective",
+                    "lock_event",
+                ):
                     cursor.execute(
                         f"ALTER FUNCTION watch_test_locks.{name}("
                         + (
@@ -316,10 +320,18 @@ def main() -> int:
                     """
                     SELECT
                         has_table_privilege('watch_test_app', 'public.teams', 'UPDATE'),
-                        has_any_column_privilege('watch_test_app', 'public.teams', 'UPDATE'),
-                        has_any_column_privilege('watch_test_app', 'public.tasks', 'UPDATE'),
-                        has_any_column_privilege('watch_test_app', 'public.plans', 'UPDATE'),
-                        has_any_column_privilege('watch_test_app', 'public.hypotheses', 'UPDATE'),
+                        has_any_column_privilege(
+                            'watch_test_app', 'public.teams', 'UPDATE'
+                        ),
+                        has_any_column_privilege(
+                            'watch_test_app', 'public.tasks', 'UPDATE'
+                        ),
+                        has_any_column_privilege(
+                            'watch_test_app', 'public.plans', 'UPDATE'
+                        ),
+                        has_any_column_privilege(
+                            'watch_test_app', 'public.hypotheses', 'UPDATE'
+                        ),
                         has_schema_privilege('watch_test_app', 'public', 'CREATE')
                     """
                 )
@@ -333,13 +345,13 @@ def main() -> int:
                 ) = cursor.fetchone()
                 if any((team_table_update, team_column_update, public_create)):
                     raise RuntimeError(
-                        "watch_test_app unexpectedly has broad Team UPDATE or schema CREATE"
+                        "watch_test_app has broad Team UPDATE or schema CREATE"
                     )
                 if not all(
                     (task_column_update, plan_column_update, hypothesis_column_update)
                 ):
                     raise RuntimeError(
-                        "watch_test_app is missing a required writer-column UPDATE grant"
+                        "watch_test_app lacks a required writer-column UPDATE grant"
                     )
 
                 cursor.execute(
@@ -348,14 +360,19 @@ def main() -> int:
                 )
                 role_flags = cursor.fetchone()
                 if role_flags != (False, False, False, False, False):
-                    raise RuntimeError("watch_test_app has unexpected elevated role attributes")
+                    raise RuntimeError(
+                        "watch_test_app has unexpected elevated role attributes"
+                    )
 
         print(
             "Provisioned disposable-only watch_test_app column grants and "
             "fixed SECURITY DEFINER row-lock helpers."
         )
     except Exception as exc:
-        print(f"Disposable application-role provisioning failed: {exc}", file=sys.stderr)
+        print(
+            f"Disposable application-role provisioning failed: {exc}",
+            file=sys.stderr,
+        )
         return 1
 
     return 0
