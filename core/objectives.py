@@ -123,10 +123,14 @@ class ObjectiveService:
                 ):
                     raise ObjectiveValidationError("task_outcome_conflict")
                 objective_id = UUID(prior.payload["objective_id"])
-                objective = session.scalar(
-                    select(Objective)
-                    .where(Objective.id == objective_id)
-                    .with_for_update()
+                objective = scalar_for_update(
+                    session,
+                    select(Objective).where(Objective.id == objective_id),
+                    model=Objective,
+                    test_lock_sql=(
+                        "SELECT * FROM watch_test_locks.lock_objective(:id, true)"
+                    ),
+                    params={"id": objective_id},
                 )
                 if (
                     objective is None
@@ -176,10 +180,14 @@ class ObjectiveService:
             team = self._validate_task(session, task, "transition_objective")
             prior = self._prior_success(session, task.id)
             if prior is not None:
-                objective = session.scalar(
-                    select(Objective)
-                    .where(Objective.id == objective_id)
-                    .with_for_update()
+                objective = scalar_for_update(
+                    session,
+                    select(Objective).where(Objective.id == objective_id),
+                    model=Objective,
+                    test_lock_sql=(
+                        "SELECT * FROM watch_test_locks.lock_objective(:id, true)"
+                    ),
+                    params={"id": objective_id},
                 )
                 if objective is None:
                     raise ObjectiveValidationError("objective_not_found")
@@ -196,8 +204,14 @@ class ObjectiveService:
                     raise ObjectiveValidationError("task_outcome_conflict")
                 return ObjectiveResult(objective_id, new_status, prior.id, True)
 
-            objective = session.scalar(
-                select(Objective).where(Objective.id == objective_id).with_for_update()
+            objective = scalar_for_update(
+                session,
+                select(Objective).where(Objective.id == objective_id),
+                model=Objective,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_objective(:id, true)"
+                ),
+                params={"id": objective_id},
             )
             if objective is None:
                 raise ObjectiveValidationError("objective_not_found")
@@ -238,20 +252,33 @@ class ObjectiveService:
             raise ObjectiveValidationError("write_scope_violation")
         if not ObjectiveService._budget_allows_zero_usage(task.budget):
             raise ObjectiveValidationError("invalid_task_budget")
-        team = session.scalar(
-            select(Team).where(Team.id == task.team_id).with_for_update(read=True)
+        team = scalar_for_update(
+            session,
+            select(Team).where(Team.id == task.team_id),
+            model=Team,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team(:team_id, false)"
+            ),
+            params={"team_id": task.team_id},
         )
         if team is None:
             raise ObjectiveValidationError("team_not_found")
         if team.status != "active":
             raise ObjectiveValidationError("team_not_active")
-        policy = session.scalar(
-            select(TeamPolicy)
-            .where(
+        policy = scalar_for_update(
+            session,
+            select(TeamPolicy).where(
                 TeamPolicy.team_id == task.team_id,
                 TeamPolicy.version == task.policy_version,
-            )
-            .with_for_update(read=True)
+            ),
+            model=TeamPolicy,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
+            params={"team_id": task.team_id, "version": task.policy_version},
         )
         if policy is None:
             raise ObjectiveValidationError("team_policy_missing")
