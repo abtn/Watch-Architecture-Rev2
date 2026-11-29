@@ -74,7 +74,7 @@ The PowerShell disposable runner and hosted CI provision this role after migrati
 
 ## 6. What this does not prove
 
-This infrastructure change does **not** itself constitute a CG-01 or C-01 scenario run. The existing frozen scenario tests continue to use the bootstrap `session_factory` until a separate scenario-specific authorization is granted and their fixtures are explicitly switched to the application identity.
+This infrastructure change does **not** itself constitute a CG-01 or C-01 scenario run. The default frozen scenario-test path continues to use the bootstrap `session_factory`; CG-01 has a separately selected opt-in application-session path described below. C-01 remains on the bootstrap path.
 
 Therefore:
 
