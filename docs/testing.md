@@ -1858,6 +1858,19 @@ This result does not establish live network/provider behavior, Thread creation, 
 | Raw transcript / checksum | Not supplied; whether `Start-Transcript` was active is unconfirmed |
 | Sanitized excerpt | Not supplied |
 
+Exact PowerShell invocation, as supplied by the Operator:
+
+```powershell
+.\scripts\test-disposable-postgres.ps1 `
+  -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
+  -PytestArgs @(
+    "tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence",
+    "-s"
+  )
+```
+
+**Authorization record:** the Operator supplied the completed command output. No separate textual authorization reference or protocol Run ID was included with the supplied execution record; this absence is retained as a recording limitation rather than inferred or backfilled.
+
 **Baseline mismatch:** the observed SHA `754c498...` is the earlier executable baseline associated with PR #231 and the C-01 attempt. It predates PR #236, which introduced the checked-native-output relay and `NATIVE_COMMAND_EXIT_CODE` markers. The supplied output contains the manifest and database observations in the interactive console, but does not show the PR #236 native-command exit markers. Therefore this attempt did **not** exercise the corrected runner baseline pinned by the CG-01 remediation proposal. Do not relabel its source SHA or treat it as validation of PR #236's capture correction.
 
 The Operator supplied the command output and subsequent metadata commands. The supplied output does not include a formal Run ID or explicit execution timestamps. The subsequent `$LASTEXITCODE` observation was made after additional diagnostic commands; it is recorded as `0` but is not treated as an independently captured pytest process exit code. The runner's successful completion message and cleanup output are preserved as console evidence.
