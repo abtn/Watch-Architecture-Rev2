@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from uuid import uuid4
+from typing import Iterator
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select, text
@@ -11,8 +13,66 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database_locking import scalar_for_update, scalars_for_update
-from core.models import Event, Objective, Team, TeamPolicy, Thread
-from tests.test_world_memory import WorldMemoryContext
+from core.models import Event, Objective, Task, Team, TeamPolicy, Thread
+
+
+
+@dataclass(frozen=True)
+class LockTestContext:
+    team_id: UUID
+    source_task_id: UUID
+    thread_id: UUID
+
+
+@pytest.fixture
+def lock_test_context(
+    session_factory: sessionmaker[Session],
+) -> Iterator[LockTestContext]:
+    team_id, policy_id, task_id, thread_id = (uuid4() for _ in range(4))
+    now = datetime.now(timezone.utc)
+    context = LockTestContext(team_id, task_id, thread_id)
+    with session_factory.begin() as admin:
+        admin.add(Team(id=team_id, domain="lock_helper_test", status="active"))
+        admin.flush()
+        admin.add(
+            TeamPolicy(id=policy_id, team_id=team_id, version=1, rules={})
+        )
+        admin.flush()
+        admin.add(
+            Task(
+                id=task_id,
+                team_id=team_id,
+                task_type="ingest_source",
+                status="done",
+                attempt_count=1,
+                policy_version=1,
+                allowed_writes=["Signal"],
+                budget={
+                    "max_tool_calls": 0,
+                    "max_cost_usd": 0.0,
+                    "deadline_seconds": 60,
+                },
+                completed_at=now,
+            )
+        )
+        admin.add(
+            Thread(
+                id=thread_id,
+                team_id=team_id,
+                domain="lock_helper_test",
+                title="Lock helper verification",
+                status="active",
+            )
+        )
+    try:
+        yield context
+    finally:
+        with session_factory.begin() as admin:
+            admin.execute(delete(Event).where(Event.task_id == task_id))
+            admin.execute(delete(Thread).where(Thread.id == thread_id))
+            admin.execute(delete(Task).where(Task.id == task_id))
+            admin.execute(delete(TeamPolicy).where(TeamPolicy.id == policy_id))
+            admin.execute(delete(Team).where(Team.id == team_id))
 
 
 def test_disposable_application_identity_is_narrow_and_non_superuser(
@@ -223,7 +283,7 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
 def test_disposable_lock_helpers_preserve_row_lock_lifetime(
     session_factory: sessionmaker[Session],
     application_session_factory: sessionmaker[Session],
-    world_memory_context: WorldMemoryContext,
+    lock_test_context: LockTestContext,
 ) -> None:
     objective_id = uuid4()
     event_id = uuid4()
@@ -231,7 +291,7 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
         admin.add(
             Objective(
                 id=objective_id,
-                team_id=world_memory_context.team_id,
+                team_id=lock_test_context.team_id,
                 statement="Lock helper verification",
                 status="active",
             )
@@ -239,7 +299,7 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
         admin.add(
             Event(
                 id=event_id,
-                task_id=world_memory_context.source_task_id,
+                task_id=lock_test_context.source_task_id,
                 type="lock_helper_test",
                 payload={},
                 created_at=datetime.now(timezone.utc),
@@ -314,7 +374,7 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
             thread = scalar_for_update(
                 app,
                 select(Thread).where(
-                    Thread.id == world_memory_context.thread_id,
+                    Thread.id == lock_test_context.thread_id,
                     Thread.team_id == world_memory_context.team_id,
                 ),
                 model=Thread,
