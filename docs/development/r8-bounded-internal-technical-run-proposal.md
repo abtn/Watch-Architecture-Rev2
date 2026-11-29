@@ -13,7 +13,7 @@ No scenario may start until the Operator explicitly authorizes that scenario aga
 
 ## 2. Frozen technical-run baseline
 
-The following revisions are the immutable baseline for preparing the remaining C-01 bounded technical run. The source baseline is the exact current `main` commit after PR #231 merged.
+The following revisions are the immutable baseline for preparing the remaining C-01 bounded technical run. The executable source baseline is the exact `main` commit immediately after PR #231 merged. PR #232 subsequently changed this proposal only; it did not change the runner, scenario tests, or other executable files. Therefore, pin the C-01 checkout to `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, not to the later documentation-only `main` commit.
 
 | Baseline element | Exact revision | Meaning |
 |---|---|---|
@@ -23,7 +23,7 @@ The following revisions are the immutable baseline for preparing the remaining C
 | **Disposable PostgreSQL runner** | PR #225 merge commit `b5d6a79c85e30f0dd41ed40b5c86e3fb7a60e001`, extended by PR #229 merge commit `eacb3b3bfe06f1daef8cc78542341719c88803fc` and PR #231 merge commit `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` | Targeted pytest-node invocation, static checks, role/migration setup, exact Alembic head/current output, separately labeled `session_user`/`current_user`/PostgreSQL version observations for both migration (`DATABASE_URL`) and test (`TEST_DATABASE_URL`) connections, and verified cleanup behavior. |
 | **Scenario identity-manifest instrumentation** | PR #226 merge commit `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4` | Test-only generated-identity and observed-cardinality output for both frozen scenario tests. |
 
-The source baseline was verified against GitHub after PR #231 merged: `main` and `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` are identical, with zero commits ahead or behind. The exact source SHA above is the required checkout for C-01 unless a later reviewed baseline is explicitly adopted. PRs #229 and #231 are test/runner-only; they do not change production code, schema, migrations, grants, or roles.
+The executable source baseline was verified against GitHub immediately after PR #231 merged: `main` and `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` were identical, with zero commits ahead or behind. PR #232 is documentation-only, so the C-01 runner and scenario implementation remain byte-for-byte at that executable baseline. The exact source SHA above is the required checkout for C-01 unless a later reviewed executable baseline is explicitly adopted. PRs #229 and #231 are test/runner-only; they do not change production code, schema, migrations, grants, or roles.
 
 The scenario contract, recording protocol, runner, and test instrumentation revisions are separately identified to make their responsibilities and provenance unambiguous. They are all included in the pinned source tree; the separate revision pins are traceability anchors, not instructions to mix files from different checkouts.
 
