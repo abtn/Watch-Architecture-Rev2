@@ -57,7 +57,27 @@ The existing `watch_runtime` role cannot simply be substituted: it is SELECT-onl
 
 **Required resolution:** separate fixture/bootstrap administration from the application-under-test session, and define a narrowly scoped, non-superuser disposable-test application identity with only the DML and lock capabilities required by the frozen CG-01/C-01 paths. The exact privilege/lock mechanism must be reviewed before implementation. This does not imply creating a production host, promoting `watch_runtime`, granting production privileges, or accepting the entire RW4-1 design.
 
-### 3.2 PR #222 status and relevance
+### 3.2 Preliminary scenario-scoped privilege footprint
+
+This is a source-derived design inventory, **not** a grant manifest. It uses the PR #222 lock/DML audit as a starting point and must be refreshed against the exact implementation SHA before any implementation proposal.
+
+| Path segment | DML surfaces identified by the source audit | Relevant row-lock sites / relations | Important boundary |
+|---|---|---|---|
+| CG-01 Operator request and commit | Task INSERT through Control Room; Task lifecycle UPDATE through TaskRuntime; Event and Outcome INSERT; Hypothesis and EvidenceLink INSERT. The recorded scenario has zero ConfidenceChange writes. | OperatorApplication locks Team, Thread, and TeamPolicy; WorldMemory locks Task, Team, Thread, and existing Hypothesis rows; TaskRuntime admission serializes Team and reads pinned TeamPolicy. | Team, Thread, and TeamPolicy are lock-only in the current production writer inventory. Do not grant UPDATE merely to enable locks. |
+| C-01 Strategy/Plan materialization | In addition to the CG-01 surfaces: Plan and PlanAction creation, Plan lifecycle UPDATE, and any Objective lifecycle writes actually performed by the frozen fixture/path. Task/Event writes remain Control Room/caller-transaction-bound. | Strategy validates/locks Team, TeamPolicy, Objective, and Task; PlanService locks Objective, Plan, Team, TeamPolicy, and a conditional accepted Event. | Determine whether Objective creation/transition is performed by the scenario or supplied as fixture state; do not grant based on an unexercised branch. |
+| C-01 source intake | Signal INSERT and intake Event INSERT; Task lifecycle/finalization writes remain owned by TaskRuntime. Snapshot bytes are external immutable storage, not a SQL DML grant. | Ingestion locks Task, Team, and TeamPolicy. | Signal is insert-only in application source; the ingestion locks do not justify Signal UPDATE. |
+| C-01 Operator update | Same Operator/WorldMemory/TaskRuntime surface as CG-01, now using the ingested Snapshot as the exact evidence source. | Same Team, Thread, TeamPolicy, Task, and Hypothesis lock paths as CG-01. | Preserve exact source/quote/hash/offset validation and same-Team/domain checks. |
+
+The source audit identifies these relevant relation classes:
+
+- **Actual writer relations:** Task (INSERT plus TaskRuntime lifecycle UPDATE), Event (append-only INSERT), Outcome (INSERT), Hypothesis (INSERT and narrowly defined UPDATE paths), EvidenceLink (INSERT), Signal (INSERT), and Plan/PlanAction (C-01 only; Plan has lifecycle UPDATE). Objective DML is conditional on the actual C-01 setup path and must be verified against the test's real calls.
+- **Lock-only or append-only relations in these paths:** Team, TeamPolicy, Thread, Event, Signal, and EvidenceLink. Their row locks do not imply mutation authority. Some relations have writers elsewhere in the application, but not in these selected operations.
+- **Mode distinction matters:** TaskRuntime's Team admission lock is exclusive; Team/TeamPolicy validation locks elsewhere are shared. Do not replace them with a weaker common lock or an untyped helper.
+- **Transaction identity is shared across composed services:** Control Room is Session-bound; PlanService, OperatorApplication, IngestionService, WorldMemory, and TaskRuntime participate in caller-owned or service-owned transaction boundaries. Per-Python-class logins would split authority without creating a real process boundary. The current accepted identity model is one shared core-application identity, but its grants remain unimplemented and unaccepted.
+
+A viable test design must therefore keep fixture/bootstrap and read-only evidence inspection on a separate administrative connection while the application-under-test uses one non-superuser disposable-test application identity. That identity needs only the operation-specific writer privileges plus a separately accepted way to acquire required locks on lock-only relations. The source audit's hybrid direction (exact DML grants for actual writers and fixed owner-controlled lock helpers for lock-only relations) is a candidate design, not an accepted implementation. Do not use UPDATE on `id`, broad table UPDATE, owner membership, or the bootstrap superuser as shortcuts.
+
+### 3.3 PR #222 status and relevance
 
 PR [#222](https://github.com/abtn/Watch-Architecture-Rev2/pull/222) remains open and unmerged. Its exact-head CI passed, and it contains useful source-level DML/row-lock inventories, deployment identity analysis, and column-privilege test hardening. Its own disposition explicitly leaves F1 open and does not accept the physical DDL, implement grants/helpers, or authorize a host/runtime.
 
