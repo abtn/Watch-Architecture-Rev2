@@ -1,13 +1,13 @@
 # CG-01 evidence remediation run proposal
 
-**Status:** Proposal only — not execution-authorized.
+**Status:** Executed once; evidence disposition recorded. No further execution is authorized by this document.
 **Development state:** Pre-R8-ready.
 **Historical record:** Run `R8IT-CG01-20261128T1812Z-01` remains **INCONCLUSIVE**. This proposal does not amend, reconstruct, or replace that record.
 **Authority:** Accepted R8 scope/proof freeze and [result-recording protocol](r8-internal-test-result-recording-protocol.md).
 
 ## 1. Purpose and boundary
 
-This proposal describes one possible new, bounded CG-01 technical run to produce a complete evidence package using the corrected native-output capture path. It is not a request to repeat the historical run for its own sake, and it does not authorize execution.
+This document preserves the bounded CG-01 remediation specification and records the one corrected-baseline attempt performed against it on 2026-11-29. That attempt passed its selected behavioral test but remains INCONCLUSIVE at the result-recording protocol level because required transcript and run-metadata artifacts were not supplied. This document does not authorize another execution.
 
 The new run would be independently identified, linked to the historical attempt with `retry_of: R8IT-CG01-20261128T1812Z-01`, and classified on its own evidence. The historical record remains immutable and INCONCLUSIVE. A new successful run would not retroactively convert the historical attempt to PASS.
 
@@ -23,11 +23,11 @@ On 2026-11-29, the Operator supplied output for one execution of the frozen test
 
 The supplied record did not include a formal Run ID, UTC timestamps, raw PowerShell transcript/checksum, or sanitized excerpt/checksum. Accordingly, the selected behavioral test is **PASS**, but the overall result-recording protocol disposition is **INCONCLUSIVE — EVIDENCE**. The console output is not represented as a raw transcript, and missing artifacts are not reconstructed. The original 2026-11-28 attempt and the intervening 2026-11-29 baseline-mismatched attempt remain immutable and INCONCLUSIVE.
 
-## 2. Proposed frozen execution
+## 2. Frozen execution specification — executed once
 
 - Scenario: `CG-01`.
 - Test node: `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence`.
-- Run ID: assign a new unique `R8IT-CG01-<UTC timestamp>-<sequence>` only in the separately authorized execution packet.
+- Formal Run ID: **not supplied for the 2026-11-29 execution**. The tracking identifier `CG01-REMEDIATION-20261129-PR236-01` in `docs/testing.md` is a documentation identifier, not a protocol Run ID. Do not retroactively assign a Run ID.
 - Retry link: `retry_of: R8IT-CG01-20261128T1812Z-01`.
 - Source SHA: `66e88ce09f6851af9bf04e9eeca9843c7c19ea60` (PR #236 squash merge; exact executable baseline). Do not execute against this proposal branch or an unpinned `main`.
 - PostgreSQL image: `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f`.
@@ -42,7 +42,7 @@ The supplied record did not include a formal Run ID, UTC timestamps, raw PowerSh
   )
 ```
 
-This is one selected test node, one fresh disposable PostgreSQL instance, and one attempt. Static checks remain enabled. The test continues to use the existing fixture-seeded Signal/Snapshot and pre-existing active Thread. No live source or network is introduced.
+This specification describes one selected test node, one fresh disposable PostgreSQL instance, and one attempt. It was executed once on 2026-11-29 at the exact source SHA above. Static checks remained enabled. The test used the existing fixture-seeded Signal/Snapshot and pre-existing active Thread. No live source or network was introduced. The observed execution and its evidence limitations are recorded in `docs/testing.md`.
 
 ## 3. Evidence package required
 
@@ -71,6 +71,6 @@ The run must stop if it requires a live provider, persistent database, productio
 
 ## 5. Authorization boundary
 
-This document is a proposal, not authorization. Execution requires a separate explicit Operator decision that names the new Run ID, exact merged source SHA, command, image digest, evidence directory, and cleanup plan. Authorization for C-01 does not authorize CG-01, and vice versa.
+The recorded execution does not authorize another run. Any future CG-01 attempt requires a separate explicit Operator decision that names a new formal Run ID, exact merged source SHA, command, image digest, evidence directory, and cleanup plan. Authorization for C-01 does not authorize CG-01, and vice versa.
 
-**Current decision:** the proposed corrected-baseline attempt has now been executed once. Its behavioral test passed, but the overall recording-protocol disposition is INCONCLUSIVE — EVIDENCE because the formal Run ID, timestamps, raw transcript/checksum, and sanitized excerpt/checksum were not supplied. The historical 2026-11-28 record and the separate baseline-mismatched 2026-11-29 attempt remain unchanged and INCONCLUSIVE. No further CG-01 execution is authorized; a new attempt would require a new Run ID and separate explicit authorization.
+**Current decision:** the corrected-baseline attempt has now been executed once. Its behavioral test passed, but the overall recording-protocol disposition is INCONCLUSIVE — EVIDENCE because the formal Run ID, timestamps, raw transcript/checksum, and sanitized excerpt/checksum were not supplied. The historical 2026-11-28 record and the separate baseline-mismatched 2026-11-29 attempt remain unchanged and INCONCLUSIVE. No further CG-01 execution is authorized; a new attempt would require a new Run ID and separate explicit authorization.
