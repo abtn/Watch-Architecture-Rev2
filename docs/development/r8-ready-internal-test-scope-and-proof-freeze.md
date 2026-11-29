@@ -1,9 +1,9 @@
 # R8 initial internal-test scope and proof freeze
 
-**Status:** selected and reconciled for bounded technical internal testing; exploratory execution protocol and any new test execution require their own review/authorization.
+**Status:** initial CG-01 + C-01 scope and proof contract remain frozen; both bounded technical attempts are recorded, and both overall evidence dispositions are INCONCLUSIVE.
 **Development state:** Pre-R8-ready. This document does not declare R8-ready entry, formal R8, scored RWN-01 execution, or production readiness.
 **Decision:** initial scope is CG-01 + C-01. Model-assisted C-02 and retained-experience/retrieval tests are deferred.
-**Source baseline:** main at c648892e4896113700c8103397be01c11c0d22ed (2026-11-27 merge of PR #221).
+**Contract baseline:** PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2`. The C-01 executable run used the separately pinned source SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`; later documentation-only merges do not change that executable baseline. Current main includes the evidence record through PR #234 merge `2c328ec109342eaec5e0d511ad224bcdf421bf39`.
 **Authority:** PLAN.md, [R8 development states](r8-development-states.md), [Path A scope and capability matrix](r8-ready-scope-and-capability-matrix.md), [CG-01 foundation plan](r8-ready-internal-test-foundation-plan.md), and [C-01 scenario freeze](r8-ready-c01-one-source-scenario-freeze.md).
 
 ## 1. Decision and interpretation
@@ -57,6 +57,17 @@ This selection does not freeze the entire R8-ready feature set or waive any pred
 
 **Implementation evidence:** PR #215 and assertion completion PR #216; documentation reconciliation PRs #217/#218. Exact-head CI #2355 and #2357 passed; PR #217 post-merge main CI passed. Test: tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update.
 
+### 2.3 Recorded execution results and evidence dispositions
+
+The frozen scenarios have each had one bounded technical execution. These are historical records, not standing authorization to repeat either scenario.
+
+| Scenario | Run | Behavioral result | Overall evidence disposition | Canonical record |
+|---|---|---|---|---|
+| CG-01 | `R8IT-CG01-20261128T1812Z-01`, source `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4` | Selected test passed; one request/commit/completion Event, one EvidenceLink, exact replay identity, zero TeamExperienceChunk at all recorded checkpoints | **INCONCLUSIVE** — original PowerShell transcript was not retained; the local console file is a manually authored summary; required environment/connection/Alembic observations are incomplete. Manifest is preserved from conversation-captured output, not a raw transcript. | `docs/testing.md`, CG-01 bounded technical run record (2026-11-28) |
+| C-01 | `R8IT-C01-20261129T080231Z-01`, source `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` | **PASS** — targeted test 1 passed in 2.11s; Ruff/Mypy, migration/head checks, both DB identity observations, replay/cardinality assertions, cleanup and environment restoration passed | **INCONCLUSIVE — EVIDENCE / OBSERVABILITY** — required `R8_IDENTITY_MANIFEST=` line was not found in the checksummed raw transcript; no sanitized human-readable excerpt was supplied. Manifest and observation values are preserved from the original conversation-captured output, not represented as transcript contents. | `docs/testing.md`, C-01 bounded technical run execution record (2026-11-29) |
+
+The combined initial technical scope is **not fully passed**. Do not edit or reconstruct either historical evidence package, and do not rerun either historical attempt merely to repair its record. Any new attempt is a distinct run with a new Run ID, exact source/command/evidence plan, and separate explicit authorization. These results do not authorize a broader campaign.
+
 ## 3. Current capability-to-proof matrix
 
 Classifications apply only to the two selected scenarios. "Required — satisfied" means there is a current implementation and identified test/CI evidence; it does not mean every conceivable failure combination is proven. "Unknown" remains a blocker if a scenario is later expanded to depend on it.
@@ -91,7 +102,7 @@ Classifications apply only to the two selected scenarios. "Required — satisfie
 - The local disposable runner uses bootstrap authority only for container/database setup and role provisioning; Alembic runs as watch_migrator. Runtime role remains read-only. No test in this scope should quietly rely on a production-like DML runtime login.
 - Preserve the exact fixture, source bytes, generated identities, test SHA, migration head, CI run, logs, and cleanup evidence when a new authorized test execution is undertaken.
 - No persistent local watch database, production database, live source URL, live model provider, publisher corpus, or production credential.
-- PR #222 is open/unmerged at this baseline; its additional has_any_column_privilege test hardening must not be treated as merged main evidence. Its exact-head CI passed, but the current baseline is still the PR #221 merge commit.
+- Historical baseline note: at the time this scope document was first frozen, PR #222 was open/unmerged; its `has_any_column_privilege` hardening was not part of the PR #221 baseline and must not be retroactively attributed to that baseline. This is a chronology note, not a statement that the current main branch is still at PR #221. Use the exact source SHA and CI evidence recorded for each later change/run.
 
 ## 5. Explicitly deferred or blocked
 
@@ -120,13 +131,13 @@ A stop is a design/requirements finding, not permission to weaken the expected b
 
 ## 7. Next steps and authorization boundary
 
-This document closes the documentation reconciliation and scenario/proof freeze only. It does not authorize additional execution.
+This document freezes the selected scenario/proof contract and records the result of the two bounded attempts. The result-recording protocol is accepted and merged by PR #224; the C-01 execution evidence record was reconciled by PR #234. Protocol acceptance and documentation merges do not authorize further execution.
 
 Recommended next sequence:
-1. Review this scenario/proof freeze against current source and exact merged test heads.
-2. Review the documentation-only draft [R8 internal technical-test result-recording protocol](r8-internal-test-result-recording-protocol.md), which defines scenario/run identity, fixture/source pinning, expected/actual observations, durable-state evidence, failure classification, logs/artifacts, cleanup, retries, and final dispositions. Acceptance of that protocol does not authorize execution.
-3. Review any missing scenario-specific PostgreSQL proof without broadening production scope.
-4. Submit a separate request before running a new exploratory campaign or adding tests.
-5. Review R8-ready entry criteria and explicit authorization separately; passing existing CI is not the state transition.
+1. Perform a final cross-record consistency review of this scope freeze, `docs/testing.md`, `PLAN.md`, the bounded-run proposal, and the accepted result-recording protocol against the exact merged source/test baselines.
+2. Decide explicitly whether the two INCONCLUSIVE historical evidence packages are acceptable as bounded exploratory observations or whether a new, distinct evidence attempt is warranted. Do not silently downgrade the protocol requirements.
+3. If a new attempt is warranted, prepare a separate remediation proposal with a new Run ID, exact source SHA and command, raw transcript capture that demonstrably retains the manifest and both DB observations, sanitized excerpt, expected/observed matrix, and cleanup proof. Obtain explicit authorization before execution. No historical run may be rerun or rewritten.
+4. Keep C-02, retrieval/Context, triage/disposition, production host/runtime, scoring, treatment comparison, and formal R8 behind their existing independent gates.
+5. Review R8-ready entry criteria and authorize the state transition separately; passing CI or recording bounded test output is not the transition.
 
-**Current disposition:** initial internal-test scope selected and technically implemented (CG-01 + C-01); current state remains Pre-R8-ready.
+**Current disposition:** CG-01 INCONCLUSIVE; C-01 behavioral test PASS but overall evidence protocol INCONCLUSIVE; combined initial scope not fully passed. Project state remains Pre-R8-ready.
