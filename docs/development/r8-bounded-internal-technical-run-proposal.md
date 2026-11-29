@@ -82,12 +82,14 @@ The identity-observation implementation gap is closed. These runner observations
 For the C-01 invocation:
 
 1. Start a new PowerShell transcript at a non-repository evidence location whose filename includes the Run ID. Stop the transcript in a `finally` block.
-2. Record OS and PowerShell versions, Python/uv versions, Docker Engine version, PostgreSQL image digest, repository SHA, working directory, exact command, and UTC start/end times.
-3. Use the immutable image `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` with `-Image`; record the exact digest in the run manifest. Do not substitute the mutable `pgvector/pgvector:pg16` tag.
-4. Let the runner provision roles and apply migrations. Record the sole Alembic head/current revision and preserve both `MIGRATION_DATABASE_ROLE_OBSERVATION` and `TEST_DATABASE_ROLE_OBSERVATION` verbatim. Each must include the observed `session_user`, `current_user`, and PostgreSQL server version. Do not infer identity from a DSN label; the exact values are run evidence and cannot be populated from configuration in advance.
-5. Keep static checks enabled. Each invocation runs Ruff, Mypy, migrations, and only its selected pytest node.
-6. Verify the runner's final cleanup output: container absent, every captured anonymous volume absent, and tracked environment variables restored exactly.
-7. Preserve the raw transcript, sanitized copy, SHA-256 checksum, and per-scenario expected/observed evidence record. Never put credentials or connection strings in artifacts.
+2. Use the reviewed runner's checked-command relay: native stdout/stderr is merged, each line is written through PowerShell `Write-Host`, and the native exit code is emitted as `NATIVE_COMMAND_EXIT_CODE=<integer>`. This is necessary for child-process output to be included in the transcript; it does not replace post-run verification.
+3. Record OS and PowerShell versions, Python/uv versions, Docker Engine version, PostgreSQL image digest, repository SHA, working directory, exact command, and UTC start/end times.
+4. Use the immutable image `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` with `-Image`; record the exact digest in the run manifest. Do not substitute the mutable `pgvector/pgvector:pg16` tag.
+5. Let the runner provision roles and apply migrations. Record the sole Alembic head/current revision and preserve both `MIGRATION_DATABASE_ROLE_OBSERVATION` and `TEST_DATABASE_ROLE_OBSERVATION` verbatim. Each must include the observed `session_user`, `current_user`, and PostgreSQL server version. Do not infer identity from a DSN label; the exact values are run evidence and cannot be populated from configuration in advance.
+6. Keep static checks enabled. Each invocation runs Ruff, Mypy, migrations, and only its selected pytest node.
+7. Verify the raw transcript contains exactly one scenario manifest, exactly one of each database identity observation, the expected native exit-code markers, and final cleanup/environment-restoration messages. Parse a copy of the manifest JSON; do not reconstruct it.
+8. Verify the runner's final cleanup output: container absent, every captured anonymous volume absent, and tracked environment variables restored exactly.
+9. Stop and checksum the raw transcript before extracting a separate sanitized human-readable excerpt. Record redactions and checksum the excerpt separately. Never put credentials or connection strings in artifacts.
 
 Run only the C-01 selector in this invocation, using a fresh disposable database and a unique Run ID.
 
@@ -95,7 +97,7 @@ Run only the C-01 selector in this invocation, using a fresh disposable database
 
 The frozen C-01 test emits exactly one structured `R8_IDENTITY_MANIFEST=` JSON line after its assertions and replay checks. The line contains generated identifiers and observed cardinalities from that test execution; it is not a precomputed or reconstructed manifest.
 
-The C-01 command in §3.2 includes pytest's `-s` option so the manifest is written to the PowerShell transcript rather than being hidden by pytest output capture. Retain the complete line verbatim in the run record and preserve the raw transcript before producing any sanitized copy.
+The C-01 command in §3.2 includes pytest's `-s` option to disable pytest output capture. The reviewed disposable runner explicitly relays native stdout/stderr through PowerShell `Write-Host` and records each native exit code, making the manifest and database identity observations available to the PowerShell transcript. This fixes the identified output-relay gap; it does not by itself establish transcript completeness. After the run, verify exactly one manifest line and exactly one of each database identity observation in the raw transcript, parse a copy of the manifest JSON, then checksum the untouched transcript before creating and separately checksumming the sanitized excerpt. Retain the complete manifest line verbatim.
 
 The manifest supplements, but does not replace, the expected-versus-observed evidence table, durable-state evidence, exact source/environment pins, or verified cleanup required by the accepted recording protocol. Do not infer unreported values or broaden database grants to fill an evidence gap.
 
