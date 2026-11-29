@@ -1,0 +1,64 @@
+# CG-01 evidence remediation run proposal
+
+**Status:** Proposal only — not execution-authorized.
+**Development state:** Pre-R8-ready.
+**Historical record:** Run `R8IT-CG01-20261128T1812Z-01` remains **INCONCLUSIVE**. This proposal does not amend, reconstruct, or replace that record.
+**Authority:** Accepted R8 scope/proof freeze and [result-recording protocol](r8-internal-test-result-recording-protocol.md).
+
+## 1. Purpose and boundary
+
+This proposal describes one possible new, bounded CG-01 technical run to produce a complete evidence package using the corrected native-output capture path. It is not a request to repeat the historical run for its own sake, and it does not authorize execution.
+
+The new run would be independently identified, linked to the historical attempt with `retry_of: R8IT-CG01-20261128T1812Z-01`, and classified on its own evidence. The historical record remains immutable and INCONCLUSIVE. A new successful run would not retroactively convert the historical attempt to PASS.
+
+No production runtime, schema, migration, grant, role, provider, retrieval/Context, triage, scoring, treatment, or R8-ready capability is in scope.
+
+## 2. Proposed frozen execution
+
+- Scenario: `CG-01`.
+- Test node: `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence`.
+- Run ID: assign a new unique `R8IT-CG01-<UTC timestamp>-<sequence>` only in the separately authorized execution packet.
+- Retry link: `retry_of: R8IT-CG01-20261128T1812Z-01`.
+- Source SHA: exact full SHA of the reviewed and merged evidence-capture remediation baseline; currently pending merge and must be inserted into the authorization packet after merge. Do not execute against this proposal branch or an unpinned `main`.
+- PostgreSQL image: `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f`.
+- Exact PowerShell command, from repository root:
+
+```powershell
+.\\scripts\\test-disposable-postgres.ps1 `
+  -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
+  -PytestArgs @(
+    "tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence",
+    "-s"
+  )
+```
+
+This is one selected test node, one fresh disposable PostgreSQL instance, and one attempt. Static checks remain enabled. The test continues to use the existing fixture-seeded Signal/Snapshot and pre-existing active Thread. No live source or network is introduced.
+
+## 3. Evidence package required
+
+Before execution, create a non-repository evidence directory and start a PowerShell transcript whose filename contains the new Run ID. Record the exact source SHA, clean detached checkout, command, UTC start/end timestamps, OS/PowerShell/Python/uv/Docker versions, immutable image digest, PostgreSQL version, Alembic head/current, and all relevant connection observations.
+
+The corrected runner must relay checked native stdout/stderr through PowerShell `Write-Host`. After the run, verify the raw transcript contains:
+
+- Exactly one `R8_IDENTITY_MANIFEST=` line with `"scenario":"CG-01"`; parse a copy of the JSON suffix and verify its syntax.
+- Exactly one `MIGRATION_DATABASE_ROLE_OBSERVATION=` line and one `TEST_DATABASE_ROLE_OBSERVATION=` line, preserving observed `session_user`, `current_user`, and PostgreSQL version.
+- `ALEMBIC_HEAD` and `ALEMBIC_CURRENT`, with equal values.
+- Native exit-code markers, pytest result, exact cleanup confirmation, and exact environment-restoration confirmation.
+
+Also preserve the expected-versus-observed evidence matrix, including the low-confidence Hypothesis assertion, exact Snapshot-backed EvidenceLink, one request/commit/completion Event each, exact replay identity/cardinality, zero ConfidenceChanges, and zero TeamExperienceChunk before/after commit/replay.
+
+Stop and checksum the untouched raw transcript before extracting a separate human-readable excerpt. Checksum the excerpt and all other retained artifacts separately. If any required marker is absent or duplicated, stop classification at INCONCLUSIVE — EVIDENCE / OBSERVABILITY. Do not synthesize missing output.
+
+## 4. Acceptance and stop conditions
+
+A candidate PASS requires the behavioral test to pass, every frozen assertion/evidence row to be supported, all required transcript markers to be present exactly once, manifest JSON to parse, environment/database/Alembic observations to be recorded, raw and sanitized artifacts to be checksummed, and disposable container/volume/environment cleanup to be verified.
+
+Any test failure is recorded as FAIL only when the evidence is complete enough to establish the failed assertion. Missing output, missing transcript, ambiguous source identity, or incomplete cleanup is INCONCLUSIVE or ABORTED as appropriate.
+
+The run must stop if it requires a live provider, persistent database, production credential, new test/capability, or any gated retrieval/Context, triage/disposition, scoring, treatment, or R8-ready work.
+
+## 5. Authorization boundary
+
+This document is a proposal, not authorization. Execution requires a separate explicit Operator decision that names the new Run ID, exact merged source SHA, command, image digest, evidence directory, and cleanup plan. Authorization for C-01 does not authorize CG-01, and vice versa.
+
+**Current decision:** no CG-01 execution is authorized. The historical CG-01 evidence package remains unchanged and INCONCLUSIVE.
