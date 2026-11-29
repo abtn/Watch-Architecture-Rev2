@@ -135,7 +135,8 @@ def main() -> int:
                         "outcomes",
                         "INSERT",
                         "id, team_id, subject_kind, subject_id, outcome_type, "
-                        "expected, observation_snapshot_ref, observation_hash, observed_at, "
+                        "expected, observation_snapshot_ref, observation_hash, "
+                        "observed_at, "
                         "recorded_by_task_id",
                     ),
                     (
