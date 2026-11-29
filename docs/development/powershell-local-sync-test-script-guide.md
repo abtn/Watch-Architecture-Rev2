@@ -92,6 +92,31 @@ if ($LASTEXITCODE -eq 0) {
 
 For scripts using cleanup, keep the complete `try/catch/finally` structure in the same `.ps1` file. A successful main body followed by a separately pasted `finally` does not provide cleanup.
 
+## Sync the repository before creating local commands or scripts — mandatory
+
+Before drafting or generating any PowerShell command or script that the user will run against a local checkout, first establish which repository snapshot the command is intended to operate on. Do not prepare instructions against a remembered SHA, stale local branch, or assumed current `main`.
+
+Required sequence:
+
+1. Confirm the repository root and `origin` identity. Record the current branch, HEAD, and `git status --short --branch` before changing anything.
+2. If the worktree is dirty, stop and preserve the user's changes. Do not stash, reset, restore, clean, or switch branches automatically. A fetch is read-only with respect to the worktree and may still be performed, but do not proceed to a checkout or other worktree mutation.
+3. Fetch current remote references:
+
+   ```powershell
+   git fetch origin --prune
+   if ($LASTEXITCODE -ne 0) { throw 'Fetching origin failed.' }
+   ```
+
+4. Inspect the fetched remote branch and full commit SHA relevant to the task. Do not assume the current local branch tracks the intended remote branch, and do not treat a branch name as proof of the source revision.
+5. Choose and state the intended source explicitly:
+   - If the task specifies an exact commit, use that full SHA and verify it exists locally after fetch. Check out that exact SHA only after confirming the worktree is clean.
+   - If the task targets the latest remote branch, record the fetched remote SHA and verify the local checkout is exactly at that SHA before creating or executing the script.
+   - If local and remote histories diverge, the worktree is dirty, or the intended target is ambiguous, stop and ask for a decision. Do not resolve the ambiguity with an automatic pull, reset, rebase, or force operation.
+6. Include execution-time preflight in any generated script that depends on a specific source revision: verify repository root, expected branch or detached state, exact HEAD SHA, and clean worktree before mutation. Fetch and verify remote refs in the script too when its correctness depends on the remote still pointing at a particular commit.
+7. State the pinned source SHA and the fact that syncing was performed in the instructions accompanying the script. If the remote moves after script preparation, re-fetch and reassess rather than silently using stale instructions.
+
+A safe fetch is not the same as a safe update. `git fetch` refreshes remote-tracking refs without merging into the current branch; `git pull` may change the worktree and must not be used as a generic preflight. Never use `git pull` merely as a syncing reminder. The purpose of this gate is to create commands against a known, verified snapshot while preserving local work.
+
 ## Seven safety rules
 
 1. **Stop on errors.** Put $ErrorActionPreference = 'Stop' near the top. This does not reliably turn every native executable's non-zero exit into a terminating PowerShell error. Check $LASTEXITCODE immediately after every consequential native command, including Git, Docker, uv, pytest, Ruff, and Alembic.
