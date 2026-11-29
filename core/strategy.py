@@ -13,12 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.database_locking import scalar_for_update, scalars_for_update
 from core.context_assembly import (
     CONTEXT_MANIFEST_VERSION,
     CONTEXT_SCHEMA_VERSION,
     AssembledTaskContext,
 )
+from core.database_locking import scalar_for_update, scalars_for_update
 from core.models import (
     Event,
     Objective,
