@@ -19,7 +19,7 @@ No production runtime, schema, migration, grant, role, provider, retrieval/Conte
 - Test node: `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence`.
 - Run ID: assign a new unique `R8IT-CG01-<UTC timestamp>-<sequence>` only in the separately authorized execution packet.
 - Retry link: `retry_of: R8IT-CG01-20261128T1812Z-01`.
-- Source SHA: exact full SHA of the reviewed and merged evidence-capture remediation baseline; currently pending merge and must be inserted into the authorization packet after merge. Do not execute against this proposal branch or an unpinned `main`.
+- Source SHA: `66e88ce09f6851af9bf04e9eeca9843c7c19ea60` (PR #236 squash merge; exact executable baseline). Do not execute against this proposal branch or an unpinned `main`.
 - PostgreSQL image: `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f`.
 - Exact PowerShell command, from repository root:
 
@@ -36,7 +36,7 @@ This is one selected test node, one fresh disposable PostgreSQL instance, and on
 
 ## 3. Evidence package required
 
-**Precondition:** complete the non-scenario Windows/PowerShell native-output capture probe defined in §8.1 of the accepted [result-recording protocol](r8-internal-test-result-recording-protocol.md). The probe must verify stdout, stderr, transcript inclusion, and preservation of a deliberately nonzero native exit code. Do not start this scenario if the probe fails.
+**Precondition:** the non-scenario Windows/PowerShell native-output capture probe in §8.1 of the accepted [result-recording protocol](r8-internal-test-result-recording-protocol.md) was completed successfully on 2026-11-29. Its transcript checksum is `68C39EF6AE0F521FEF5A5B08D7FAAB8C289E7B38F7440973D4B1168D6682620B`; the protocol records the host/version, transcript size, marker observations, and corrected whole-line validation. This preflight does not replace per-run transcript verification. If the target PowerShell host or runner output path changes materially, repeat the non-scenario probe before execution.
 
 Before execution, create a non-repository evidence directory and start a PowerShell transcript whose filename contains the new Run ID. Record the exact source SHA, clean detached checkout, command, UTC start/end timestamps, OS/PowerShell/Python/uv/Docker versions, immutable image digest, PostgreSQL version, Alembic head/current, and all relevant connection observations.
 
