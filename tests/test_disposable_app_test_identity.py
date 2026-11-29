@@ -45,6 +45,10 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 ),
                 {"table": f"public.{table}"},
             ) is False
+            assert connection.scalar(
+                text("SELECT has_table_privilege(current_user, :table, 'INSERT')"),
+                {"table": f"public.{table}"},
+            ) is False
 
         for table in ("tasks", "plans", "hypotheses"):
             assert connection.scalar(
@@ -53,6 +57,18 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 ),
                 {"table": f"public.{table}"},
             )
+        assert connection.scalar(
+            text(
+                "SELECT has_column_privilege("
+                "current_user, 'public.tasks', 'status', 'UPDATE')"
+            )
+        )
+        assert connection.scalar(
+            text(
+                "SELECT has_column_privilege("
+                "current_user, 'public.tasks', 'id', 'UPDATE')"
+            )
+        ) is False
 
         assert connection.scalar(
             text(
@@ -113,6 +129,16 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                 ),
                 params={"id": world_memory_context.team_id},
             )
+            shared_team = scalar_for_update(
+                app,
+                select(Team).where(Team.id == world_memory_context.team_id),
+                model=Team,
+                read=True,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team(:id, false)"
+                ),
+                params={"id": world_memory_context.team_id},
+            )
             policy = scalar_for_update(
                 app,
                 select(TeamPolicy).where(
@@ -126,6 +152,20 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                     ":team_id, :version, false)"
                 ),
                 params={"team_id": world_memory_context.team_id, "version": 1},
+            )
+            latest_policy = scalar_for_update(
+                app,
+                select(TeamPolicy)
+                .where(TeamPolicy.team_id == world_memory_context.team_id)
+                .order_by(TeamPolicy.version.desc())
+                .limit(1),
+                model=TeamPolicy,
+                read=True,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, NULL, true)"
+                ),
+                params={"team_id": world_memory_context.team_id},
             )
             all_policies = list(
                 scalars_for_update(
@@ -165,6 +205,16 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                 ),
                 params={"id": objective_id},
             )
+            shared_objective = scalar_for_update(
+                app,
+                select(Objective).where(Objective.id == objective_id),
+                model=Objective,
+                read=True,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_objective(:id, false)"
+                ),
+                params={"id": objective_id},
+            )
             event = scalar_for_update(
                 app,
                 select(Event).where(Event.id == event_id),
@@ -176,10 +226,13 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
             )
 
             assert team is not None
+            assert shared_team is not None
             assert policy is not None
+            assert latest_policy is not None
             assert len(all_policies) == 1
             assert thread is not None
             assert objective is not None
+            assert shared_objective is not None
             assert event is not None
 
             with session_factory() as competing:
