@@ -1979,7 +1979,7 @@ The separate CG-01 remediation proposal remains pinned to `66e88ce09f6851af9bf04
 Exact command supplied and executed:
 
 ```powershell
-.\\scripts\\test-disposable-postgres.ps1 `
+.\scripts\test-disposable-postgres.ps1 `
   -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
   -PytestArgs @(
     "tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence",
