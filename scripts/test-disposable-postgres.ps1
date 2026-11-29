@@ -114,7 +114,7 @@ try {
     Invoke-Checked -Command "uv" -Arguments @("run", "python", "-c", "import json, os; from sqlalchemy import create_engine, text; engine=create_engine(os.environ['WATCH_TEST_APP_DATABASE_URL']); connection=engine.connect(); row=connection.execute(text('select session_user, current_user, version()')).one(); print('APP_TEST_DATABASE_ROLE_OBSERVATION=' + json.dumps(list(row))); connection.close(); engine.dispose()")
 
     if (-not $SkipStaticChecks) {
-        Invoke-Checked -Command "uv" -Arguments @("run", "ruff", "check", "core", "tests", "migrations")
+        Invoke-Checked -Command "uv" -Arguments @("run", "ruff", "check", "core", "tests", "migrations", "scripts")
         Invoke-Checked -Command "uv" -Arguments @("run", "mypy", "core")
     }
 
