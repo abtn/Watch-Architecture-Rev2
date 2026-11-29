@@ -179,7 +179,30 @@ For each run, preserve:
 
 The disposable PostgreSQL runner invokes `uv`, Docker, and Python as native child processes. Its checked-command helper must merge each checked command's stdout and stderr and relay every emitted line through PowerShell `Write-Host`, then record the native exit code as `NATIVE_COMMAND_EXIT_CODE=<integer>`. Do not rely on an unconsumed native stdout stream being included in a PowerShell transcript. Keep the relay streaming; do not suppress, parse-and-reconstruct, or selectively filter the scenario output.
 
-Before the first scenario invocation using a changed runner, perform a non-scenario capture probe on the target Windows/PowerShell environment. From the repository root, start a temporary transcript, invoke a short `uv run python -c` child that writes unique markers to both stdout and stderr and exits with a deliberately nonzero code (for example 7), relay its merged output through the same `Write-Host` pipeline, record `$LASTEXITCODE`, and stop the transcript in `finally`. Verify the transcript contains each stdout/stderr marker exactly once and that the observed exit code is 7. This probe uses no Docker, database, scenario fixture, or external provider. Preserve its transcript and checksum as runner-preflight evidence. If it fails, do not start a CG-01 or C-01 run.
+Before the first scenario invocation using a changed runner, perform a non-scenario capture probe on the target Windows/PowerShell environment. From the repository root, run this probe (it uses no Docker, database, scenario fixture, or external provider):
+
+```powershell
+$probeTranscript = Join-Path $env:TEMP ("R8-native-output-probe-" + [guid]::NewGuid().ToString("N") + ".txt")
+Start-Transcript -Path $probeTranscript -Force
+try {
+    & uv run python -c "import sys; print('R8_CAPTURE_PROBE_STDOUT=visible'); print('R8_CAPTURE_PROBE_STDERR=visible', file=sys.stderr); sys.exit(7)" 2>&1 |
+        ForEach-Object { Write-Host ([string]$_) }
+    $probeExitCode = $LASTEXITCODE
+    Write-Host "R8_CAPTURE_PROBE_EXIT_CODE=$probeExitCode"
+}
+finally {
+    Stop-Transcript
+}
+if ($probeExitCode -ne 7) { throw "Native exit-code probe failed: $probeExitCode" }
+foreach ($marker in @("R8_CAPTURE_PROBE_STDOUT=visible", "R8_CAPTURE_PROBE_STDERR=visible", "R8_CAPTURE_PROBE_EXIT_CODE=7")) {
+    if (@(Select-String -Path $probeTranscript -SimpleMatch $marker).Count -ne 1) {
+        throw "Transcript did not preserve exactly one probe marker: $marker"
+    }
+}
+Get-FileHash -Algorithm SHA256 $probeTranscript
+```
+
+Preserve the probe transcript and checksum as runner-preflight evidence. If the relay, transcript markers, or nonzero exit-code check fails, do not start a CG-01 or C-01 run.
 
 For a scenario invocation:
 
