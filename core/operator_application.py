@@ -16,7 +16,6 @@ from uuid import UUID, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.database_locking import scalar_for_update
 from core.control_room import (
     create_approve_learning_change_task,
     create_operator_update_task,
@@ -26,6 +25,7 @@ from core.knowledge_approval import (
     KnowledgeApprovalBindingError,
     build_approval_binding,
 )
+from core.database_locking import scalar_for_update
 from core.models import Event, LearningChange, Task, Team, TeamPolicy, Thread
 from core.operator_approval import (
     _STALE_OPERATOR_APPROVAL_REASONS,
