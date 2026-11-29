@@ -1949,3 +1949,82 @@ Do not reconstruct a transcript, invent a Run ID/timestamps, or alter the observ
 ### Follow-up boundary
 
 The separate CG-01 remediation proposal remains pinned to `66e88ce09f6851af9bf04e9eeca9843c7c19ea60`. Any later attempt must use a new formal Run ID, clean detached checkout at that exact SHA, the corrected PR #236 runner, a retained raw transcript and sanitized excerpt, and per-run marker/checksum verification. It requires separate explicit authorization. This record does not authorize another CG-01 attempt or C-01 execution. Project state remains Pre-R8-ready.
+
+
+---
+
+## CG-01 corrected-runner remediation attempt — conversation-preserved record (2026-11-29)
+
+**Tracking identifier:** `CG01-REMEDIATION-20261129-PR236-01` (record identifier only; not a formal protocol Run ID).  
+**Retry relationship:** `retry_of: R8IT-CG01-20261128T1812Z-01`. This is a separate attempt; it does not amend or replace the historical 2026-11-28 record or the intervening baseline-mismatched attempt.  
+**Formal Run ID:** Not supplied.  
+**Disposition:** **Behavioral test PASS; overall INCONCLUSIVE — EVIDENCE.**
+
+### Execution identity
+
+| Field | Observed value |
+|---|---|
+| Scenario / test node | CG-01 / `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence` |
+| Exact source SHA | `66e88ce09f6851af9bf04e9eeca9843c7c19ea60` (PR #236 squash merge; corrected native-output relay baseline) |
+| Checkout | Detached HEAD at exact SHA; `git status --short` empty before execution |
+| Sync/preflight | `git fetch origin --prune`; fetched `origin/main` was `0df88bcd71b39412f740737ab8aee8928d86bbe0`; pinned SHA existed locally; runner marker `NATIVE_COMMAND_EXIT_CODE` present |
+| PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
+| PostgreSQL server | `16.16` |
+| PowerShell / uv / Docker | PowerShell `7.6.6`; uv `0.9.9 (4fac4cb7e 2025-11-12)`; Docker version not re-reported in this attempt |
+| Python / OS | Not separately captured in the supplied attempt output |
+| UTC start/end | Not supplied |
+| Raw transcript / checksum | Not supplied; the supplied output is the interactive console record, not a verified raw transcript |
+| Sanitized excerpt / checksum | Not supplied |
+
+Exact command supplied and executed:
+
+```powershell
+.\\scripts\\test-disposable-postgres.ps1 `
+  -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
+  -PytestArgs @(
+    "tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence",
+    "-s"
+  )
+```
+
+### Observed execution
+
+- Disposable PostgreSQL container created successfully.
+- Role provisioning succeeded for `watch_owner`, `watch_migrator`, and read-only `watch_runtime`.
+- Alembic upgrade succeeded; `ALEMBIC_HEAD` and `ALEMBIC_CURRENT` both reported `0020_rw4_task_identity`.
+- Migration database identity: `session_user=current_user=watch_migrator`; PostgreSQL 16.16.
+- Test database identity: `session_user=current_user=watch_test`; PostgreSQL 16.16.
+- Ruff: `All checks passed!`
+- Mypy: `Success: no issues found in 45 source files`.
+- Targeted pytest: **1 passed in 0.85s**.
+- Native checked-command exit markers reported `0`; the pytest command's marker also reported `NATIVE_COMMAND_EXIT_CODE=0`.
+- Runner reported successful disposable PostgreSQL verification, exact restoration of tracked database and role-bootstrap environment variables, and removal/verification of the disposable container and attached anonymous volumes.
+
+### Identity manifest and behavioral observations
+
+The following exact manifest line was supplied in the interactive console output. It is preserved here as conversation-captured output; it is **not** claimed to have been verified in a raw transcript.
+
+```text
+R8_IDENTITY_MANIFEST={"identities": {"commit_event_ids": ["0d31665f-4a95-4dde-b815-73cf0b633171"], "completion_event_ids": ["cc7b0e05-e0b2-44db-a9c8-8d202ec708d7"], "durable_outcome_ids": ["56f6888e-3de6-4e1e-ab4e-41a5249582f6"], "evidence_link_id": "8f221419-5b8a-44d8-b2e8-34381e67fe8d", "hypothesis_id": "7299181e-72e9-4c7a-8884-a3402779efe2", "operator_request_idempotency_key": "4edcb9b8-2b03-41ab-b67d-66cee0f33a45", "operator_task_id": "4a0392a3-af2a-5bef-8304-e673ae504217", "outcome_id": "56f6888e-3de6-4e1e-ab4e-41a5249582f6", "preexisting_thread_id": "86df377c-55f0-456c-8ac1-2a4ae8f1afde", "request_event_ids": ["a2e64e2e-1a09-44b2-b3fc-0ad0ece2ec8a"], "signal_id": "440a0bce-ea13-4ac1-a8f6-8111c1fbec6e", "snapshot_hash": "sha256:3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7", "snapshot_ref": "snap://sha256/3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7", "source_task_id": "98d20bbe-3efd-473c-85de-8d3f17f4df49", "team_id": "2d64805c-9a86-4d95-872e-b99e7ea76982", "team_policy_id": "786555e6-4e1a-4d43-9fa5-0e026ced33ae"}, "observations": {"commit_event_count": 1, "completion_event_count": 1, "confidence_change_count": 0, "evidence_link_count": 1, "first_result_committed_count": 2, "first_result_status": "done", "replay": true, "replay_outcome_id": "56f6888e-3de6-4e1e-ab4e-41a5249582f6", "replay_task_id": "4a0392a3-af2a-5bef-8304-e673ae504217", "request_event_count": 1, "team_experience_after_commit": 0, "team_experience_after_replay": 0, "team_experience_before": 0}, "scenario": "CG-01"}
+```
+
+The manifest and passing test establish the following selected-test observations:
+
+- One request Event, one commit Event, and one completion Event.
+- One EvidenceLink and zero ConfidenceChanges.
+- First result status `done`.
+- Exact replay succeeded and returned the same Operator Task and Outcome IDs.
+- TeamExperienceChunk count was zero before the operation, after commit, and after replay.
+- The selected test assertions for the low-confidence Hypothesis and Snapshot-backed EvidenceLink passed. The manifest contains the Hypothesis identity but does not serialize its confidence value.
+
+### Evidence qualification and disposition
+
+**Behavioral test: PASS. Overall result-recording protocol: INCONCLUSIVE — EVIDENCE.**
+
+This attempt used the exact corrected PR #236 executable baseline, and its supplied console output includes the identity manifest, both database-role observations, Alembic head/current, native exit-code markers, pytest result, and cleanup/restoration confirmations. This closes the source-baseline mismatch affecting the preceding 2026-11-29 attempt.
+
+However, no formal Run ID, UTC timestamps, raw PowerShell transcript, raw-transcript checksum, sanitized human-readable excerpt, or excerpt checksum was supplied. The supplied console output must not be relabeled as a checksummed raw transcript. The required artifact chain is therefore incomplete under the accepted result-recording protocol.
+
+This is not a behavioral FAIL. Do not reconstruct or backfill a transcript, invent timestamps/Run ID, or rerun this attempt merely to repair its record. The original 2026-11-28 CG-01 result remains INCONCLUSIVE; the prior 2026-11-29 baseline-mismatched attempt remains separately INCONCLUSIVE. This corrected-baseline attempt is behaviorally successful but does not establish a protocol-level PASS.
+
+No production code, schema, migration, grant, role, provider, retrieval/Context, triage/disposition, scoring, treatment, or R8-ready capability was changed or authorized. C-01 remains separately gated. Project state remains Pre-R8-ready.
