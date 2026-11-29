@@ -25,7 +25,10 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
         ) is False
         assert connection.scalar(
-            text("SELECT has_database_privilege(current_user, current_database(), 'CREATE')")
+            text(
+                "SELECT has_database_privilege("
+                "current_user, current_database(), 'CREATE')"
+            )
         ) is False
         assert connection.scalar(
             text("SELECT has_schema_privilege(current_user, 'public', 'CREATE')")
@@ -59,7 +62,8 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
         )
         assert connection.scalar(
             text(
-                "SELECT has_schema_privilege(current_user, 'watch_test_locks', 'CREATE')"
+                "SELECT has_schema_privilege("
+                "current_user, 'watch_test_locks', 'CREATE')"
             )
         ) is False
 
