@@ -496,7 +496,9 @@ def test_disposable_grant_target_accepts_only_runner_marked_ci_database() -> Non
     )
 
 
-def test_grant_script_refuses_unmarked_target_before_connect(monkeypatch, capsys) -> None:
+def test_grant_script_refuses_unmarked_target_before_connect(
+    monkeypatch, capsys
+) -> None:
     from scripts import provision_disposable_test_app as provisioner
 
     monkeypatch.setenv(
