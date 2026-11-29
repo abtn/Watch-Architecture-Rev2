@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import scalar_for_update
 from core.control_room import (
     create_assess_knowledge_lifecycle_task,
     create_assess_knowledge_quality_task,
@@ -533,10 +534,14 @@ class TaskRuntime:
 
             # Serialize admissions for this Team. A shared/read lock would
             # allow concurrent admissions to count the same remaining quota.
-            team = session.scalar(
-                select(Team)
-                .where(Team.id == task.team_id)
-                .with_for_update()
+            team = scalar_for_update(
+                session,
+                select(Team).where(Team.id == task.team_id),
+                model=Team,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                ),
+                params={"team_id": task.team_id},
             )
             if team is None:
                 raise TaskNotEligible("team_not_found")
@@ -548,13 +553,19 @@ class TaskRuntime:
             }:
                 raise TaskNotEligible("team_not_active")
 
-            policy = session.scalar(
-                select(TeamPolicy)
-                .where(
+            policy = scalar_for_update(
+                session,
+                select(TeamPolicy).where(
                     TeamPolicy.team_id == task.team_id,
                     TeamPolicy.version == task.policy_version,
-                )
-                .with_for_update(read=True)
+                ),
+                model=TeamPolicy,
+                read=True,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, :version, false)"
+                ),
+                params={"team_id": task.team_id, "version": task.policy_version},
             )
             if policy is None:
                 raise TaskNotEligible("team_policy_missing")
