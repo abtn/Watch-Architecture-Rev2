@@ -95,6 +95,7 @@ try {
 
     Invoke-Checked -Command "uv" -Arguments @("run", "python", "scripts/provision_database_roles.py")
     Invoke-Checked -Command "uv" -Arguments @("run", "alembic", "upgrade", "head")
+    Invoke-Checked -Command "uv" -Arguments @("run", "python", "scripts/provision_disposable_test_app.py")
     $headOutput = & uv run alembic heads
     if ($LASTEXITCODE -ne 0) { throw "Could not read Alembic heads." }
     $headLines = @($headOutput | Where-Object { $_.Trim() })
