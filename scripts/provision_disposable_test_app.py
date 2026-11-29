@@ -34,7 +34,7 @@ def main() -> int:
         return 2
     if parsed.database.casefold() == "watch":
         print(
-            "Refusing disposable application grants against persistent database 'watch'",
+            "Refusing grants against persistent database 'watch'",
             file=sys.stderr,
         )
         return 2
@@ -121,7 +121,7 @@ def main() -> int:
                         "INSERT",
                         "id, team_id, objective_id, created_by_task_id, accepted_event_id, "
                         "proposal_hash, assessment_basis, assessment_created_at, budget, "
-                        "completion_condition",
+                        "completion_condition, status",
                     ),
                     (
                         "plans",
@@ -290,48 +290,20 @@ def main() -> int:
                 for statement in function_ddl:
                     cursor.execute(statement)
 
-                for name in (
-                    "lock_team",
-                    "lock_team_policy",
-                    "lock_team_policies",
-                    "lock_thread",
-                    "lock_objective",
-                    "lock_event",
-                ):
+                function_signatures = {
+                    "lock_team": "uuid, boolean",
+                    "lock_team_policy": "uuid, integer, boolean",
+                    "lock_team_policies": "uuid",
+                    "lock_thread": "uuid, uuid",
+                    "lock_objective": "uuid, boolean",
+                    "lock_event": "uuid, boolean",
+                }
+                for name, signature in function_signatures.items():
+                    function = f"watch_test_locks.{name}({signature})"
+                    cursor.execute(f"ALTER FUNCTION {function} OWNER TO watch_owner")
+                    cursor.execute(f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC")
                     cursor.execute(
-                        f"ALTER FUNCTION watch_test_locks.{name}("
-                        + (
-                            "uuid, boolean"
-                            if name in {"lock_team", "lock_objective", "lock_event"}
-                            else "uuid, integer, boolean"
-                            if name == "lock_team_policy"
-                            else "uuid"
-                            if name == "lock_team_policies"
-                            else "uuid, uuid"
-                        )
-                        + ") OWNER TO watch_owner"
-                    )
-                    cursor.execute(
-                        f"REVOKE ALL ON FUNCTION watch_test_locks.{name}("
-                        + (
-                            "uuid, boolean"
-                            if name in {"lock_team", "lock_objective", "lock_event"}
-                            else "uuid, integer, boolean"
-                            if name == "lock_team_policy"
-                            else "uuid, uuid"
-                        )
-                        + ") FROM PUBLIC"
-                    )
-                    cursor.execute(
-                        f"GRANT EXECUTE ON FUNCTION watch_test_locks.{name}("
-                        + (
-                            "uuid, boolean"
-                            if name in {"lock_team", "lock_objective", "lock_event"}
-                            else "uuid, integer, boolean"
-                            if name == "lock_team_policy"
-                            else "uuid, uuid"
-                        )
-                        + ") TO watch_test_app"
+                        f"GRANT EXECUTE ON FUNCTION {function} TO watch_test_app"
                     )
 
                 cursor.execute(
