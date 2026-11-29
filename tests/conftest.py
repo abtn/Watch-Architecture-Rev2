@@ -1,5 +1,6 @@
 """Database fixtures for the K1 ingestion integration tests."""
 
+import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
