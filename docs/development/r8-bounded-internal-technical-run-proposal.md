@@ -13,7 +13,7 @@ C-01 execution required and received a separate explicit Operator authorization 
 
 ## 2. Frozen technical-run baseline
 
-The following revisions are the immutable baseline for preparing the remaining C-01 bounded technical run. The executable source baseline is the exact `main` commit immediately after PR #231 merged. PR #232 subsequently changed this proposal only; it did not change the runner, scenario tests, or other executable files. Therefore, pin the C-01 checkout to `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, not to the later documentation-only `main` commit.
+The following revisions identify the immutable baseline used for the recorded C-01 bounded technical run. The executable source baseline is the exact `main` commit immediately after PR #231 merged. PR #232 subsequently changed this proposal only; it did not change the runner, scenario tests, or other executable files. Therefore, pin the C-01 checkout to `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, not to the later documentation-only `main` commit.
 
 | Baseline element | Exact revision | Meaning |
 |---|---|---|
