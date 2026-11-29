@@ -2,7 +2,7 @@
 
 **Status:** proposed preparation only; not execution-authorized.
 **Development state:** Pre-R8-ready.
-**Remaining scope:** one independent C-01 technical run. The historical CG-01 attempt is recorded separately as INCONCLUSIVE and must not be rerun to reconstruct missing evidence.
+**Remaining scope:** one independent C-01 technical run, currently **blocked on database-identity observability correction**. The historical CG-01 attempt is recorded separately as INCONCLUSIVE and must not be rerun to reconstruct missing evidence.
 **Authority:** the accepted [result-recording protocol](r8-internal-test-result-recording-protocol.md) and [scope/proof freeze](r8-ready-internal-test-scope-and-proof-freeze.md).
 
 ## 1. Decision boundary
@@ -67,7 +67,9 @@ This run does not test live network/provider behavior, Thread creation, retrieva
 The exact merged source now emits the following additional observations during the selected test/runner invocation:
 
 - `ALEMBIC_HEAD` and `ALEMBIC_CURRENT`, after asserting exactly one head and equality of current/head.
-- `DATABASE_ROLE_OBSERVATION`, queried through the configured `DATABASE_URL`, containing `session_user`, `current_user`, and the PostgreSQL server version. This reports the effective connection identity; it does not itself prove a separate application runtime role is exercised by C-01.
+- `DATABASE_ROLE_OBSERVATION`, queried through `DATABASE_URL`, reports the migration connection identity (`watch_migrator`) and PostgreSQL server version. It does **not** report the C-01 test connection identity.
+- The runner assigns `TEST_DATABASE_URL` to the isolated bootstrap administrator, and `tests/conftest.py` resolves its `database_engine` from `TEST_DATABASE_URL` through `core.database_config.resolve_test_database_url`. Therefore, C-01 database operations execute through that test connection, not the `DATABASE_URL` migration connection.
+- **Blocking evidence gap:** PR #229 does not emit `session_user`/`current_user` for `TEST_DATABASE_URL`. The accepted recording protocol requires effective identities for relevant connections. Before C-01 execution, a separately reviewed runner correction must emit clearly labeled observations for both migration (`DATABASE_URL`) and test (`TEST_DATABASE_URL`) connections. This is observation only; do not change grants, role assignments, or test behavior to close the gap.
 - Manifest fields `fake_fetcher_request_origins`, `fake_fetcher_request_source_types`, `intake_event_count`, `operator_confidence_change_count`, `operator_confidence_change_count_after_replay`, and `team_experience_after_intake`.
 - Test assertions require zero TeamExperienceChunk immediately after intake and zero Operator ConfidenceChange both before and after exact replay.
 
@@ -80,7 +82,7 @@ For the C-01 invocation:
 1. Start a new PowerShell transcript at a non-repository evidence location whose filename includes the Run ID. Stop the transcript in a `finally` block.
 2. Record OS and PowerShell versions, Python/uv versions, Docker Engine version, PostgreSQL image digest, repository SHA, working directory, exact command, and UTC start/end times.
 3. Use the immutable image `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` with `-Image`; record the exact digest in the run manifest. Do not substitute the mutable `pgvector/pgvector:pg16` tag.
-4. Let the runner provision roles and apply migrations. Record the sole Alembic head/current revision and the observed database identities; do not infer runtime identity from a DSN label.
+4. Let the runner provision roles and apply migrations. Record the sole Alembic head/current revision and separately labeled effective identities for both the migration and test connections. The current merged runner observes only `DATABASE_URL`; C-01 remains blocked until `TEST_DATABASE_URL` identity is also emitted and verified. Do not infer identity from a DSN label.
 5. Keep static checks enabled. Each invocation runs Ruff, Mypy, migrations, and only its selected pytest node.
 6. Verify the runner's final cleanup output: container absent, every captured anonymous volume absent, and tracked environment variables restored exactly.
 7. Preserve the raw transcript, sanitized copy, SHA-256 checksum, and per-scenario expected/observed evidence record. Never put credentials or connection strings in artifacts.
@@ -97,7 +99,7 @@ The manifest supplements, but does not replace, the expected-versus-observed evi
 
 ## 6. Explicit authorization request
 
-No execution is authorized by this proposal. Before C-01, submit and obtain explicit authorization for:
+No execution is authorized by this proposal. First close the database-identity observability gap described in §3.3 with a separately reviewed test/runner-only correction. Then re-pin the exact `main` SHA and command in this proposal. Only after that, before C-01, submit and obtain explicit authorization for:
 
 - C-01 specifically (CG-01 is not eligible for rerun under this proposal);
 - its assigned Run ID;
