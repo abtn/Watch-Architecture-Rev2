@@ -501,7 +501,9 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
                     "signal_id": str(context.signal_id),
                     "snapshot_ref": context.snapshot_ref,
                     "snapshot_hash": context.snapshot_hash,
-                    "operator_request_idempotency_key": str(operator_request.idempotency_key),
+                    "operator_request_idempotency_key": str(
+                        operator_request.idempotency_key
+                    ),
                     "operator_task_id": str(result.task_id),
                     "hypothesis_id": str(hypothesis_id),
                     "evidence_link_id": str(link.id),
