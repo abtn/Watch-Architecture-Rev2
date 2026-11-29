@@ -111,7 +111,7 @@ jobs:
           fi
 
       - name: Lint
-        run: uv run ruff check core tests migrations
+        run: uv run ruff check core tests migrations scripts
 
       - name: Type-check
         run: uv run mypy core
