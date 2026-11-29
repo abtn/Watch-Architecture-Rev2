@@ -25,7 +25,7 @@ No live network/provider, production runtime, persistent database, schema/migrat
 - Exact PowerShell command, from repository root:
 
 ```powershell
-.\\scripts\\test-disposable-postgres.ps1 `
+.\scripts\test-disposable-postgres.ps1 `
   -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
   -PytestArgs @(
     "tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update",
