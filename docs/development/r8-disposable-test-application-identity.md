@@ -74,7 +74,7 @@ The PowerShell disposable runner and hosted CI provision this role after migrati
 
 ## 6. What this does not prove
 
-This infrastructure change does **not** itself constitute a CG-01 or C-01 scenario run. The existing frozen scenario tests continue to use the bootstrap `session_factory` until a separate scenario-specific authorization is granted and their fixtures are explicitly switched to the application identity.
+This infrastructure change does **not** itself constitute a CG-01 or C-01 scenario run. The default frozen scenario-test path continues to use the bootstrap `session_factory`; CG-01 has a separately selected opt-in application-session path described below. C-01 remains on the bootstrap path.
 
 Therefore:
 
@@ -84,4 +84,4 @@ Therefore:
 - R8-ready entry and state transition remain separate gates.
 - No production role, grant, migration, host, or persistent database is changed.
 
-The next verification step that proves the end-to-end paths under `watch_test_app` requires separate explicit authorization for each scenario.
+The CG-01 frozen test now has an explicit, opt-in application-session path: setting `WATCH_CG01_USE_APPLICATION_TEST_IDENTITY=1` resolves `application_session_factory` for the `OperatorApplicationAdapter`, while fixture seeding, durable-state assertions, and cleanup remain on the bootstrap `session_factory`. The default test/CI path remains unchanged and continues to use the bootstrap identity. The opt-in path emits `APPLICATION_SESSION_ROLE_OBSERVATION` from the actual application Session; a runner-level probe is not a substitute. This wiring is preparation only and does not execute or authorize a scenario. The next verification step that proves the end-to-end paths under `watch_test_app` requires a separately reviewed run packet and explicit authorization for each scenario.
