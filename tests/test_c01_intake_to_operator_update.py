@@ -299,8 +299,18 @@ def test_c01_configured_source_intake_then_operator_update(
             assert evaluation_task is not None
             assert evaluation_task.task_type == "evaluate_outcome"
             assert evaluation_task.team_id == team_id
+            experience_after_intake = len(
+                list(
+                    session.scalars(
+                        select(TeamExperienceChunk).where(
+                            TeamExperienceChunk.team_id == team_id
+                        )
+                    )
+                )
+            )
             snapshot_ref = signal.snapshot_ref
             snapshot_hash = signal.content_hash
+        assert experience_after_intake == 0
 
         snapshot_bytes = snapshot_store.read(snapshot_ref)
         assert snapshot_bytes == _CONTENT
@@ -390,11 +400,14 @@ def test_c01_configured_source_intake_then_operator_update(
             assert len(operator_terminal_events) == 1
             assert operator_outcome is not None
             assert operator_outcome.recorded_by_task_id == operator_result.task_id
-            assert session.scalar(
-                select(ConfidenceChange.id).where(
-                    ConfidenceChange.created_by_task_id == operator_result.task_id
+            confidence_change_ids = list(
+                session.scalars(
+                    select(ConfidenceChange.id).where(
+                        ConfidenceChange.created_by_task_id == operator_result.task_id
+                    )
                 )
-            ) is None
+            )
+            assert confidence_change_ids == []
             experience_after_operator = len(
                 list(
                     session.scalars(
@@ -470,6 +483,14 @@ def test_c01_configured_source_intake_then_operator_update(
                     )
                 )
             ) == []
+            confidence_changes_after_replay = list(
+                session.scalars(
+                    select(ConfidenceChange.id).where(
+                        ConfidenceChange.created_by_task_id == operator_result.task_id
+                    )
+                )
+            )
+            assert confidence_changes_after_replay == []
             source_events = list(
                 session.scalars(
                     select(Event).where(Event.task_id == source_task_id)
@@ -561,6 +582,15 @@ def test_c01_configured_source_intake_then_operator_update(
                         "source_task_status": source_task_row.status,
                         "operator_task_status": operator_task_row.status,
                         "fake_fetcher_request_count": len(fetcher.requests),
+                        "fake_fetcher_request_origins": [
+                            item.origin_url for item in fetcher.requests
+                        ],
+                        "fake_fetcher_request_source_types": [
+                            item.source_type for item in fetcher.requests
+                        ],
+                        "intake_event_count": sum(
+                            event.type == "signal_ingested" for event in source_events
+                        ),
                         "source_task_completed_event_count": sum(
                             event.type == "task_completed" for event in source_events
                         ),
@@ -577,10 +607,15 @@ def test_c01_configured_source_intake_then_operator_update(
                         ),
                         "operator_evidence_link_count": len(operator_evidence_ids),
                         "operator_outcome_count": len(operator_outcome_ids),
+                        "operator_confidence_change_count": len(confidence_change_ids),
+                        "operator_confidence_change_count_after_replay": len(
+                            confidence_changes_after_replay
+                        ),
                         "operator_replay": replay.replayed,
                         "replay_task_id": str(replay.task_id),
                         "replay_outcome_id": str(replay.outcome_id),
                         "team_experience_before": experience_before,
+                        "team_experience_after_intake": experience_after_intake,
                         "team_experience_after_operator_update": (
                             experience_after_operator
                         ),
