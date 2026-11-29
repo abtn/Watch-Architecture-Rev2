@@ -17,7 +17,7 @@ The following revisions are the immutable baseline for preparing the remaining C
 
 | Baseline element | Exact revision | Meaning |
 |---|---|---|
-| **Source baseline / main** | `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` | Exact merged `main` SHA, including the frozen scenario tests, identity manifests, recording protocol, targeted runner, and separate migration/test database identity observations. |
+| **Executable source baseline** | `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` | Exact executable baseline immediately after PR #231 merged, including the frozen scenario tests, identity manifests, recording protocol, targeted runner, and separate migration/test database identity observations. |
 | **Scenario scope and proof contract** | PR #223 merge commit `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2` | CG-01 + C-01 scope, expected proof, cardinality, limitations, and stop conditions. |
 | **Result-recording protocol** | PR #224 merge commit `6c9732b41f3a701ecb11ce2b4bbab7a6e40badc4` | Run identity, authorization, evidence, dispositions, artifacts, checksums, and retry rules. |
 | **Disposable PostgreSQL runner** | PR #225 merge commit `b5d6a79c85e30f0dd41ed40b5c86e3fb7a60e001`, extended by PR #229 merge commit `eacb3b3bfe06f1daef8cc78542341719c88803fc` and PR #231 merge commit `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` | Targeted pytest-node invocation, static checks, role/migration setup, exact Alembic head/current output, separately labeled `session_user`/`current_user`/PostgreSQL version observations for both migration (`DATABASE_URL`) and test (`TEST_DATABASE_URL`) connections, and verified cleanup behavior. |
@@ -101,11 +101,11 @@ The manifest supplements, but does not replace, the expected-versus-observed evi
 
 ## 6. Explicit authorization request
 
-No execution is authorized by this proposal. The database-identity observability gap described in §3.3 has been addressed by merged PR #231, and this proposal is re-pinned to the exact `main` SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`. Before C-01, submit and obtain a separate explicit authorization for:
+No execution is authorized by this proposal. The database-identity observability gap described in §3.3 has been addressed by merged PR #231, and this proposal is re-pinned to the exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`. Before C-01, submit and obtain a separate explicit authorization for:
 
 - C-01 specifically (CG-01 is not eligible for rerun under this proposal);
 - its assigned Run ID;
-- the exact `main` source SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, plus the scenario-contract revision from §2; any later source change requires a fresh review and authorization;
+- the exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, plus the scenario-contract revision from §2; any later source change requires a fresh review and authorization;
 - the exact PowerShell command and immutable PostgreSQL image digest;
 - the C-01 synthetic bytes/hash/quote and manifest observations in §§3.2 and 5;
 - the transcript/artifact location and cleanup procedure.
