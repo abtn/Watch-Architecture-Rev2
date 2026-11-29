@@ -1,7 +1,7 @@
 # Disposable non-superuser application identity for CG-01/C-01
 
-**Status:** Implemented as disposable-test infrastructure; integrated CG-01/C-01 verification remains separately gated.  
-**Implementation baseline:** PR branch `r8-disposable-app-test-identity-20261129` (exact head recorded by its pull request).  
+**Status:** Implemented as disposable-test infrastructure; integrated CG-01/C-01 verification remains separately gated.
+**Implementation baseline:** PR branch `r8-disposable-app-test-identity-20261129` (exact head recorded by its pull request).
 **Scope:** Fresh disposable PostgreSQL databases only. No Alembic migration or production grant is introduced.
 
 ## 1. Purpose
