@@ -1,9 +1,9 @@
 # CG-01 verification under the disposable non-superuser application identity
 
-**Status:** Revision 2 prepared; awaiting renewed explicit Operator authorization for one bounded execution.
+**Status:** Revision 3 prepared; awaiting explicit Operator authorization for one bounded on-demand execution.
 **Development state:** Pre-R8-ready.
-**Planned Run ID:** `R8IT-CG01-20261130T080000Z-01`.
-**Planned UTC start:** `2026-11-30T08:00:00Z` (11:30 local time at the Operator's current UTC+03:30 offset when this revision was prepared). If the execution cannot begin at the planned time, do not reuse this Run ID; revise the packet with a new Run ID and obtain renewed approval before execution.
+**Execution mode:** On demand. No fixed date, time, waiting period, or execution window.
+**Run ID:** Generated uniquely by the wrapper only after all preflight checks pass and immediately before the transcripted attempt begins. The Run ID is recorded in UTC and includes a uniqueness suffix; it is not preassigned or reusable.
 **Executable source baseline:** `3d04376edd508b216d7fdd5d63abb6ed71a2bbb9` — squash merge of PR #244.
 **Scenario:** CG-01 only. C-01 remains separately gated.
 
@@ -91,9 +91,11 @@ The existing test's assertions and manifest define the frozen expected cardinali
 
 ## 7. Transcript, artifact, and cleanup requirements
 
-Proposed evidence directory:
+Evidence directory (created per invocation):
 
-`C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01\R8IT-CG01-20261130T080000Z-01\`
+`C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01\<generated-RunId>\`
+
+The wrapper generates the Run ID from the actual UTC start timestamp plus a uniqueness suffix after all preflight checks pass. It must refuse to overwrite any existing evidence directory or artifact. Preflight refusals before Run ID allocation are not scenario attempts and produce no formal Run ID.
 
 Use an immutable raw transcript filename containing the Run ID. Retain the exact command, repository SHA, Run ID, UTC start/end times, Windows/PowerShell/Python/uv/Docker/PostgreSQL versions, image digest, migration revision, all role observations, manifest, native exit markers, and cleanup evidence.
 
@@ -110,10 +112,20 @@ No persistent `watch` database, production credential, live source/provider, or 
 
 ## 8. Authorization status and stop conditions
 
-This is Revision 2 of the run packet. It supersedes the earlier packet's planned Run ID `R8IT-CG01-20261129T150000Z-01`, whose scheduled time elapsed before execution. That identifier is retired and must not be used for a new attempt.
+This is Revision 3. It replaces the prior scheduled packet, including the fixed Run ID `R8IT-CG01-20261130T080000Z-01` and planned UTC start `2026-11-30T08:00:00Z`. The fixed Run ID is retired and must not be used. No CG-01 scenario execution occurred under that packet; the earlier attempt was rejected by the time gate before the runner started.
 
-**Execution is not authorized by this proposal or by PR #244.** The Operator must explicitly approve this exact one-run packet, including the planned Run ID, source SHA, command, image, evidence location, identity observations, and cleanup requirements, before the opt-in variable is set or the scenario is invoked.
+**On-demand execution rule:**
 
-Any change to the source SHA, test node, command, image, fixture contract, Run ID, or evidence location requires this packet to be revised and approved again. No retry or second attempt is implied. C-01 remains separately gated.
+- There is no planned execution date, clock time, or narrow execution window.
+- Once this exact packet is explicitly authorized, the Operator may invoke the wrapper whenever ready.
+- The wrapper performs all preflight checks first: expected repository root/origin, clean `main` worktree, local `main` exactly equal to the already-fetched `origin/main`, presence of this on-demand packet revision on `main`, packet-base ancestry, availability of the pinned executable commit, Docker daemon, locally cached immutable image, and required tools. The wrapper does not fetch, pull, switch branches, or repair repository state; synchronize and inspect the repository before invocation.
+- If preflight fails, the wrapper stops before allocating a Run ID or invoking the scenario. Correct the prerequisite and invoke again only while the same authorization remains applicable; a preflight refusal is not a scenario attempt.
+- After preflight succeeds, the wrapper generates a fresh unique Run ID using the actual UTC start time and a uniqueness suffix, creates a new evidence directory, starts the raw transcript, and invokes the exact runner command once.
+- Once the scenario runner has been invoked, that Run ID is consumed regardless of PASS, FAIL, INCONCLUSIVE, BLOCKED, or ABORTED outcome. Preserve its evidence and do not retry under that Run ID.
+- A second scenario invocation, changed execution scope, or retry after runner invocation requires a new Run ID and separate explicit authorization.
+
+**Execution is not authorized by this proposal or by PR #244.** The Operator must explicitly approve this exact on-demand packet, including the source SHA, test node, command, image, fixture, application identity, evidence-generation rules, transcript requirements, and cleanup requirements, before the opt-in variable is set or the scenario is invoked.
+
+Any change to the source SHA, test node, command, image, fixture contract, application identity, or evidence/cleanup contract requires this packet to be revised and approved again. The wrapper's generated Run ID and actual UTC timestamps are execution records, not preconditions or scheduling constraints. C-01 remains separately gated.
 
 **Current disposition:** adaptation merged; end-to-end execution under `watch_test_app` not yet performed; historical CG-01/C-01 records remain INCONCLUSIVE; combined technical scope not fully passed; project remains Pre-R8-ready.
