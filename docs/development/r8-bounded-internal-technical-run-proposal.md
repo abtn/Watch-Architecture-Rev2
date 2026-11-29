@@ -1,19 +1,19 @@
 # R8 bounded internal technical-run proposal
 
-**Status:** proposed preparation only; not execution-authorized.
+**Status:** C-01 bounded technical run executed; behavioral test PASS; overall recording-protocol disposition INCONCLUSIVE — EVIDENCE / OBSERVABILITY. No further scenario execution is authorized by this result.
 **Development state:** Pre-R8-ready.
-**Remaining scope:** prepare one independent C-01 technical run. The database-identity observability correction is merged; C-01 remains **not execution-authorized** pending a separate explicit Operator authorization. The historical CG-01 attempt is recorded separately as INCONCLUSIVE and must not be rerun to reconstruct missing evidence.
+**Execution record:** C-01 was separately authorized and executed once on 2026-11-29 as Run ID `R8IT-C01-20261129T080231Z-01` against the frozen executable baseline. The targeted test and live observations passed, but the raw transcript did not contain the required manifest line and no sanitized human-readable excerpt was supplied; the overall run disposition is INCONCLUSIVE. See [the C-01 execution record](../testing.md#c-01-bounded-technical-run--execution-record-2026-11-29). Historical CG-01 remains INCONCLUSIVE and must not be rerun to reconstruct missing evidence.
 **Authority:** the accepted [result-recording protocol](r8-internal-test-result-recording-protocol.md) and [scope/proof freeze](r8-ready-internal-test-scope-and-proof-freeze.md).
 
 ## 1. Decision boundary
 
-This proposal now covers only the remaining C-01 bounded technical run. It is not a campaign, product-value experiment, treatment comparison, RWN-01 run, or R8-ready transition.
+This proposal records the completed C-01 bounded technical run and its frozen execution contract. It is not a campaign, product-value experiment, treatment comparison, RWN-01 run, or R8-ready transition.
 
-No scenario may start until the Operator explicitly authorizes that scenario against the final exact source SHA, environment, and command. Authorization for CG-01 does not authorize C-01, and vice versa. Do not execute either scenario as part of PR validation.
+C-01 execution required and received a separate explicit Operator authorization against the exact source SHA, run ID, immutable image digest, command, and evidence location recorded in `docs/testing.md`. This authorization was specific to the single recorded attempt. It does not authorize a retry, another scenario, or a campaign. Authorization for CG-01 does not authorize C-01, and vice versa. Do not execute either scenario as part of PR validation.
 
 ## 2. Frozen technical-run baseline
 
-The following revisions are the immutable baseline for preparing the remaining C-01 bounded technical run. The executable source baseline is the exact `main` commit immediately after PR #231 merged. PR #232 subsequently changed this proposal only; it did not change the runner, scenario tests, or other executable files. Therefore, pin the C-01 checkout to `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, not to the later documentation-only `main` commit.
+The following revisions identify the immutable baseline used for the recorded C-01 bounded technical run. The executable source baseline is the exact `main` commit immediately after PR #231 merged. PR #232 subsequently changed this proposal only; it did not change the runner, scenario tests, or other executable files. Therefore, pin the C-01 checkout to `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, not to the later documentation-only `main` commit.
 
 | Baseline element | Exact revision | Meaning |
 |---|---|---|
@@ -38,13 +38,13 @@ Any change to the source SHA, scenario contract, protocol, runner, test node, or
 - Historical Run ID: `R8IT-CG01-20261128T1812Z-01`.
 - Historical execution source SHA: `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4`.
 - Historical record: [CG-01 conversation-preserved execution record](../testing.md#cg-01-bounded-technical-run--conversation-preserved-record-2026-11-28); disposition remains **INCONCLUSIVE** because required independent environment/database/transcript observations were not retained.
-- **Do not rerun CG-01 to reconstruct the historical record.** The current source baseline below applies to the remaining C-01 run.
+- **Do not rerun CG-01 to reconstruct the historical record.** The executable source baseline below is the one used for the recorded C-01 attempt.
 
-### 3.2 C-01 — remaining bounded run
+### 3.2 C-01 — executed bounded run
 
 - Scenario: `C-01`.
 - Test node: `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update`.
-- Run ID: assign immediately before execution using `R8IT-C01-<UTC timestamp>-01`.
+- Run ID: `R8IT-C01-20261129T080231Z-01` (assigned before execution).
 - Command, from repository root in PowerShell:
 
 ```powershell
@@ -99,15 +99,6 @@ The C-01 command in §3.2 includes pytest's `-s` option so the manifest is writt
 
 The manifest supplements, but does not replace, the expected-versus-observed evidence table, durable-state evidence, exact source/environment pins, or verified cleanup required by the accepted recording protocol. Do not infer unreported values or broaden database grants to fill an evidence gap.
 
-## 6. Explicit authorization request
+## 6. Authorization and execution disposition
 
-No execution is authorized by this proposal. The database-identity observability gap described in §3.3 has been addressed by merged PR #231, and this proposal is re-pinned to the exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`. Before C-01, submit and obtain a separate explicit authorization for:
-
-- C-01 specifically (CG-01 is not eligible for rerun under this proposal);
-- its assigned Run ID;
-- the exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, plus the scenario-contract revision from §2; any later source change requires a fresh review and authorization;
-- the exact PowerShell command and immutable PostgreSQL image digest;
-- the C-01 synthetic bytes/hash/quote and manifest observations in §§3.2 and 5;
-- the transcript/artifact location and cleanup procedure.
-
-A correction after a failed run must be reviewed and authorized before a new attempt. Preserve the original run record unchanged.
+The Operator explicitly authorized the single C-01 attempt recorded in `docs/testing.md`. The authorization covered C-01, Run ID `R8IT-C01-20261129T080231Z-01`, exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, the scenario-contract revision, exact PowerShell command, immutable PostgreSQL image digest, synthetic input/manifest contract, and evidence location/cleanup procedure. The targeted behavioral test passed, but the overall result-recording protocol disposition is INCONCLUSIVE — EVIDENCE / OBSERVABILITY: the supplementary transcript marker search did not locate the emitted identity-manifest or database-observation values, and no sanitized human-readable excerpt was supplied. Those exact values are preserved from the original execution output pasted into the conversation, separately from the checksummed transcript. Under the accepted protocol, the run cannot be classified PASS while the required manifest-in-raw-log evidence is absent. This is a historical authorization and result record, not standing authorization for any subsequent attempt. A retry or changed source/command requires fresh review and explicit authorization. The historical CG-01 INCONCLUSIVE record remains unchanged. The run record is the canonical evidence source; this proposal preserves the frozen procedure and limitations.
