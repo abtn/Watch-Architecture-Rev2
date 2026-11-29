@@ -195,12 +195,15 @@ finally {
 }
 if ($probeExitCode -ne 7) { throw "Native exit-code probe failed: $probeExitCode" }
 foreach ($marker in @("R8_CAPTURE_PROBE_STDOUT=visible", "R8_CAPTURE_PROBE_STDERR=visible", "R8_CAPTURE_PROBE_EXIT_CODE=7")) {
-    if (@(Select-String -Path $probeTranscript -SimpleMatch $marker).Count -ne 1) {
-        throw "Transcript did not preserve exactly one probe marker: $marker"
+    $pattern = '^' + [regex]::Escape($marker) + '$'
+    if (@(Select-String -Path $probeTranscript -Pattern $pattern).Count -ne 1) {
+        throw "Transcript did not preserve exactly one output line: $marker"
     }
 }
 Get-FileHash -Algorithm SHA256 $probeTranscript
 ```
+
+**Completed Windows preflight evidence (2026-11-29):** the probe passed on Windows build `10.0.26300` with PowerShell `7.6.6`. The 1,828-byte transcript contains each actual output line exactly once: `R8_CAPTURE_PROBE_STDOUT=visible`, `R8_CAPTURE_PROBE_STDERR=visible`, and `R8_CAPTURE_PROBE_EXIT_CODE=7`. Its SHA-256 is `68C39EF6AE0F521FEF5A5B08D7FAAB8C289E7B38F7440973D4B1168D6682620B`; a subsequent hash check matched. The first verification attempt used an unanchored literal search, which also matched the marker strings embedded in the recorded PowerShell command and therefore produced a false failure. Inspection of the complete transcript confirmed the actual output lines. The validation above is corrected to match whole output lines, excluding command-source text. This preflight verifies the native stdout/stderr relay and exit-code preservation on the recorded host; every future scenario transcript still requires its own post-run marker verification.
 
 Preserve the probe transcript and checksum as runner-preflight evidence. If the relay, transcript markers, or nonzero exit-code check fails, do not start a CG-01 or C-01 run.
 
