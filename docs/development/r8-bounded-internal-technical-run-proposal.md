@@ -103,7 +103,7 @@ No execution is authorized by this proposal. First close the database-identity o
 
 - C-01 specifically (CG-01 is not eligible for rerun under this proposal);
 - its assigned Run ID;
-- the frozen `main` source SHA `eacb3b3bfe06f1daef8cc78542341719c88803fc` and scenario-contract revision from §2;
+- the then-current exact `main` source SHA after the identity-observability correction is merged, plus the scenario-contract revision from §2; the present `eacb3b3bfe06f1daef8cc78542341719c88803fc` is only the pre-correction baseline and must not be used for execution;
 - the exact PowerShell command and immutable PostgreSQL image digest;
 - the C-01 synthetic bytes/hash/quote and manifest observations in §§3.2 and 5;
 - the transcript/artifact location and cleanup procedure.
