@@ -38,7 +38,7 @@ Any change to the source SHA, scenario contract, protocol, runner, test node, or
 - Historical Run ID: `R8IT-CG01-20261128T1812Z-01`.
 - Historical execution source SHA: `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4`.
 - Historical record: [CG-01 conversation-preserved execution record](../testing.md#cg-01-bounded-technical-run--conversation-preserved-record-2026-11-28); disposition remains **INCONCLUSIVE** because required independent environment/database/transcript observations were not retained.
-- **Do not rerun CG-01 to reconstruct the historical record.** The current source baseline below applies to the remaining C-01 run.
+- **Do not rerun CG-01 to reconstruct the historical record.** The executable source baseline below is the one used for the recorded C-01 attempt.
 
 ### 3.2 C-01 — executed bounded run
 
@@ -101,13 +101,4 @@ The manifest supplements, but does not replace, the expected-versus-observed evi
 
 ## 6. Authorization and execution disposition
 
-The Operator explicitly authorized the single C-01 attempt recorded in `docs/testing.md`. The authorization covered C-01, Run ID `R8IT-C01-20261129T080231Z-01`, exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, the scenario-contract revision, exact PowerShell command, immutable PostgreSQL image digest, synthetic input/manifest contract, and evidence location/cleanup procedure. The execution completed with the recorded PASS disposition. This is a historical authorization and result record, not standing authorization for any subsequent attempt. A retry or changed source/command requires fresh review and explicit authorization. The historical CG-01 INCONCLUSIVE record remains unchanged. The run record is the canonical evidence source; this proposal preserves the frozen procedure and limitations.
-
-- C-01 specifically (CG-01 is not eligible for rerun under this proposal);
-- its assigned Run ID;
-- the exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, plus the scenario-contract revision from §2; any later source change requires a fresh review and authorization;
-- the exact PowerShell command and immutable PostgreSQL image digest;
-- the C-01 synthetic bytes/hash/quote and manifest observations in §§3.2 and 5;
-- the transcript/artifact location and cleanup procedure.
-
-A correction after a failed run must be reviewed and authorized before a new attempt. Preserve the original run record unchanged.
+The Operator explicitly authorized the single C-01 attempt recorded in `docs/testing.md`. The authorization covered C-01, Run ID `R8IT-C01-20261129T080231Z-01`, exact executable source baseline SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, the scenario-contract revision, exact PowerShell command, immutable PostgreSQL image digest, synthetic input/manifest contract, and evidence location/cleanup procedure. The execution completed with the recorded PASS disposition for the bounded scenario contract. The supplementary transcript marker search did not locate the emitted identity-manifest or database-observation values; those exact values are preserved from the original execution output pasted into the conversation, separately from the checksummed transcript. This is a historical authorization and result record, not standing authorization for any subsequent attempt. A retry or changed source/command requires fresh review and explicit authorization. The historical CG-01 INCONCLUSIVE record remains unchanged. The run record is the canonical evidence source; this proposal preserves the frozen procedure and limitations.
