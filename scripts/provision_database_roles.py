@@ -68,7 +68,10 @@ def main() -> int:
                     """
                     SELECT rolname
                     FROM pg_roles
-                    WHERE rolname IN ('watch_owner', 'watch_migrator', 'watch_runtime', 'watch_test_app')
+                    WHERE rolname IN (
+                        'watch_owner', 'watch_migrator',
+                        'watch_runtime', 'watch_test_app'
+                    )
                     ORDER BY rolname
                     """
                 )
