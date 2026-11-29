@@ -11,8 +11,8 @@ from collections.abc import Mapping
 from typing import Any, TypeVar
 
 from sqlalchemy import Select, select, text
+from sqlalchemy.engine import ScalarResult
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import TextClause
 
 _ModelT = TypeVar("_ModelT")
 _TEST_LOCK_HELPERS_INFO_KEY = "watch_test_lock_helpers"
@@ -25,7 +25,7 @@ def scalar_for_update(
     model: type[_ModelT],
     read: bool = False,
     test_lock_sql: str | None = None,
-    params: Mapping[str, object] | None = None,
+    params: Mapping[str, Any] | None = None,
 ) -> _ModelT | None:
     """Load one row while preserving its requested lock mode.
 
@@ -38,9 +38,8 @@ def scalar_for_update(
             raise RuntimeError(
                 "A fixed disposable lock helper is required for this row"
             )
-        helper_statement: TextClause = text(test_lock_sql)
         return session.scalar(
-            select(model).from_statement(helper_statement),
+            select(model).from_statement(text(test_lock_sql)),
             dict(params or {}),
         )
 
@@ -55,7 +54,7 @@ def scalars_for_update(
     read: bool = False,
     test_lock_sql: str | None = None,
     params: Mapping[str, object] | None = None,
-) -> Any:
+) -> ScalarResult[_ModelT]:
     """Load an ordered row set while preserving its requested lock mode."""
     if session.info.get(_TEST_LOCK_HELPERS_INFO_KEY):
         if test_lock_sql is None:
