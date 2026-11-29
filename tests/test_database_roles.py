@@ -92,7 +92,8 @@ def test_database_roles_have_separated_effective_privileges() -> None:
                         'watch_test_app'
                     )
                        OR member.rolname IN (
-                        'watch_owner', 'watch_migrator', 'watch_runtime'
+                        'watch_owner', 'watch_migrator', 'watch_runtime',
+                        'watch_test_app'
                     )
                     """
                 )
