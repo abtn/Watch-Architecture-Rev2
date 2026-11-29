@@ -28,7 +28,10 @@ def validate_disposable_target(admin_url: str, app_url: str, opt_in: str) -> Non
         raise ValueError(f"Invalid disposable database URL: {exc}") from exc
 
     allowed_databases = {"watch_local_disposable", "watch_ci"}
-    if admin.get_backend_name() != "postgresql" or admin.database not in allowed_databases:
+    if (
+        admin.get_backend_name() != "postgresql"
+        or admin.database not in allowed_databases
+    ):
         raise ValueError(
             "Refusing grants: DATABASE_ADMIN_URL is not an approved disposable database"
         )
