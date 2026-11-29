@@ -68,6 +68,7 @@ jobs:
       WATCH_RUNTIME_PASSWORD: runtime_ci_password
       WATCH_TEST_APP_PASSWORD: app_ci_password
       WATCH_TEST_APP_DATABASE_URL: postgresql+psycopg://watch_test_app:app_ci_password@127.0.0.1:5432/watch_ci
+      WATCH_DISPOSABLE_TEST_DB: "1"
 
     steps:
       - name: Check out the exact commit
