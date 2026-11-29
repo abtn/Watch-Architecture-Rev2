@@ -36,6 +36,8 @@ This is one selected test node, one fresh disposable PostgreSQL instance, and on
 
 ## 3. Evidence package required
 
+**Precondition:** complete the non-scenario Windows/PowerShell native-output capture probe defined in §8.1 of the accepted [result-recording protocol](r8-internal-test-result-recording-protocol.md). The probe must verify stdout, stderr, transcript inclusion, and preservation of a deliberately nonzero native exit code. Do not start this scenario if the probe fails.
+
 Before execution, create a non-repository evidence directory and start a PowerShell transcript whose filename contains the new Run ID. Record the exact source SHA, clean detached checkout, command, UTC start/end timestamps, OS/PowerShell/Python/uv/Docker versions, immutable image digest, PostgreSQL version, Alembic head/current, and all relevant connection observations.
 
 The corrected runner must relay checked native stdout/stderr through PowerShell `Write-Host`. After the run, verify the raw transcript contains:
