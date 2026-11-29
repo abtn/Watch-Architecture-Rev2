@@ -7,7 +7,7 @@
 
 ## 1. Decision boundary
 
-This proposal is for two separately recorded, bounded technical runs. It is not a campaign, product-value experiment, treatment comparison, RWN-01 run, or R8-ready transition.
+This proposal now covers only the remaining C-01 bounded technical run. It is not a campaign, product-value experiment, treatment comparison, RWN-01 run, or R8-ready transition.
 
 No scenario may start until the Operator explicitly authorizes that scenario against the final exact source SHA, environment, and command. Authorization for CG-01 does not authorize C-01, and vice versa. Do not execute either scenario as part of PR validation.
 
@@ -31,22 +31,16 @@ Any change to the source SHA, scenario contract, protocol, runner, test node, or
 
 ## 3. Separate run definitions
 
-### 3.1 CG-01
+### 3.1 CG-01 — historical attempt; no rerun
 
 - Scenario: `CG-01`.
 - Test node: `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence`.
-- Run ID: assign immediately before execution using `R8IT-CG01-<UTC timestamp>-01`.
-- Command, from repository root in PowerShell:
+- Historical Run ID: `R8IT-CG01-20261128T1812Z-01`.
+- Historical execution source SHA: `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4`.
+- Historical record: [CG-01 conversation-preserved execution record](../testing.md#cg-01-bounded-technical-run--conversation-preserved-record-2026-11-28); disposition remains **INCONCLUSIVE** because required independent environment/database/transcript observations were not retained.
+- **Do not rerun CG-01 to reconstruct the historical record.** The current source baseline below applies to the remaining C-01 run.
 
-```powershell
-.\scripts\test-disposable-postgres.ps1 -PytestArgs @("tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence", "-s")
-```
-
-Expected evidence includes the isolated Team and pre-existing Thread/Signal/Snapshot fixture; authenticated Operator Task creation; one low-confidence active Hypothesis; one exact Snapshot-backed EvidenceLink; terminal Task/Outcome evidence; exact replay preserving Task/Outcome identity; no duplicate EvidenceLink or ConfidenceChange; and zero TeamExperienceChunk before, after success, and after replay.
-
-This run does not test configured-source intake, Thread creation, retrieval/Context, retained-experience use, treatment, or scoring.
-
-### 3.2 C-01
+### 3.2 C-01 — remaining bounded run
 
 - Scenario: `C-01`.
 - Test node: `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update`.
@@ -54,13 +48,19 @@ This run does not test configured-source intake, Thread creation, retrieval/Cont
 - Command, from repository root in PowerShell:
 
 ```powershell
-.\scripts\test-disposable-postgres.ps1 -PytestArgs @("tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update", "-s")
+.\scripts\test-disposable-postgres.ps1 `
+  -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
+  -PytestArgs @(
+    "tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update",
+    "-s"
+  )
 ```
 
-Expected evidence includes the frozen one-Team/one-policy/one-source cardinality; accepted Strategy proposal and Plan/PlanAction; one Plan-materialized `ingest_source` Task; exactly one FakeFetcher request with the fixed synthetic bytes; one Signal/Snapshot with exact source provenance and hash; one source-attributed intake Event and one source Task completion Event; the existing evaluation follow-on; one authenticated Operator update Task; one low-confidence Hypothesis and exact Snapshot-backed EvidenceLink; exactly one request/commit/completion Event for the Operator Task; exact replay preserving Task/Outcome identity and business-write cardinality; and zero TeamExperienceChunk at all required checkpoints.
+Frozen synthetic fetch input from the exact test source: `_CONTENT = b"Market report: supply increased by 5 percent."`; SHA-256 `3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7`; `_QUOTE = "supply increased by 5 percent"`; source type `rss`; generated origin `https://news.example.test/feed/<uuid>` (unique per test, never contacted over the network). The test derives quote offsets from these same ingested Snapshot bytes. The immutable PostgreSQL image digest above is required for this packet.
+
+Expected evidence includes the frozen one-Team/one-policy/one-source cardinality; accepted Strategy proposal and Plan/PlanAction; one Plan-materialized `ingest_source` Task; exactly one FakeFetcher request with the fixed synthetic bytes; one Signal/Snapshot with exact source provenance and hash; one source-attributed intake Event and one source Task completion Event; the existing evaluation follow-on; one authenticated Operator update Task; one low-confidence Hypothesis and exact Snapshot-backed EvidenceLink; exactly one request/commit/completion Event for the Operator Task; exact replay preserving Task/Outcome identity and business-write cardinality; zero ConfidenceChanges before and after replay; and zero TeamExperienceChunk at all required checkpoints.
 
 This run does not test live network/provider behavior, Thread creation, retrieval/Context, retained-experience use, cross-origin canonicalization, triage/disposition, treatment, or scoring.
-
 
 ### 3.3 C-01 preflight observability added by PR #229
 
@@ -75,7 +75,7 @@ These are test/runner observations and assertions, not a C-01 execution result. 
 
 ## 4. Shared environment and execution controls
 
-For each invocation independently:
+For the C-01 invocation:
 
 1. Start a new PowerShell transcript at a non-repository evidence location whose filename includes the Run ID. Stop the transcript in a `finally` block.
 2. Record OS and PowerShell versions, Python/uv versions, Docker Engine version, PostgreSQL image digest, repository SHA, working directory, exact command, and UTC start/end times.
@@ -85,19 +85,19 @@ For each invocation independently:
 6. Verify the runner's final cleanup output: container absent, every captured anonymous volume absent, and tracked environment variables restored exactly.
 7. Preserve the raw transcript, sanitized copy, SHA-256 checksum, and per-scenario expected/observed evidence record. Never put credentials or connection strings in artifacts.
 
-Do not run both selectors in one invocation: each scenario requires its own fresh disposable database and independent Run ID/disposition.
+Run only the C-01 selector in this invocation, using a fresh disposable database and a unique Run ID.
 
 ## 5. Identity-manifest capture
 
 The frozen C-01 test emits exactly one structured `R8_IDENTITY_MANIFEST=` JSON line after its assertions and replay checks. The line contains generated identifiers and observed cardinalities from that test execution; it is not a precomputed or reconstructed manifest.
 
-The commands in §§3.1–3.2 include pytest's `-s` option so the manifest is written to the PowerShell transcript rather than being hidden by pytest output capture. Retain the complete line verbatim in the run record and preserve the raw transcript before producing any sanitized copy.
+The C-01 command in §3.2 includes pytest's `-s` option so the manifest is written to the PowerShell transcript rather than being hidden by pytest output capture. Retain the complete line verbatim in the run record and preserve the raw transcript before producing any sanitized copy.
 
 The manifest supplements, but does not replace, the expected-versus-observed evidence table, durable-state evidence, exact source/environment pins, or verified cleanup required by the accepted recording protocol. Do not infer unreported values or broaden database grants to fill an evidence gap.
 
 ## 6. Explicit authorization request
 
-No execution is authorized by this proposal. Before either run, submit and obtain explicit authorization for:
+No execution is authorized by this proposal. Before C-01, submit and obtain explicit authorization for:
 
 - C-01 specifically (CG-01 is not eligible for rerun under this proposal);
 - its assigned Run ID;
