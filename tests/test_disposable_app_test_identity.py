@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from core.database_locking import scalar_for_update, scalars_for_update
 from core.models import Event, Objective, Task, Team, TeamPolicy, Thread
+from scripts.provision_disposable_test_app import validate_disposable_target
 
 
 @dataclass(frozen=True)
@@ -443,3 +444,74 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
         with session_factory.begin() as admin:
             admin.execute(delete(Event).where(Event.id == event_id))
             admin.execute(delete(Objective).where(Objective.id == objective_id))
+
+
+@pytest.mark.parametrize(
+    ("admin_url", "app_url", "opt_in"),
+    [
+        (
+            "postgresql+psycopg://admin:secret@localhost:5432/watch_local_disposable",
+            "postgresql+psycopg://watch_test_app:secret@localhost:5432/watch_local_disposable",
+            "",
+        ),
+        (
+            "postgresql+psycopg://admin:secret@localhost:5432/customer_prod",
+            "postgresql+psycopg://watch_test_app:secret@localhost:5432/customer_prod",
+            "1",
+        ),
+        (
+            "postgresql+psycopg://admin:secret@localhost:5432/watch",
+            "postgresql+psycopg://watch_test_app:secret@localhost:5432/watch",
+n            "1",
+        ),
+        (
+            "postgresql+psycopg://admin:secret@localhost:5432/watch_ci",
+            "postgresql+psycopg://other:secret@localhost:5432/watch_ci",
+            "1",
+        ),
+        (
+            "postgresql+psycopg://admin:secret@localhost:5432/watch_ci",
+            "postgresql+psycopg://watch_test_app:secret@otherhost:5432/watch_ci",
+            "1",
+        ),
+        (
+            "postgresql+psycopg://admin:secret@localhost:5432/watch_ci",
+            "postgresql+psycopg://watch_test_app:secret@localhost:5432/watch_local_disposable",
+            "1",
+        ),
+    ],
+)
+def test_disposable_grant_target_rejects_unapproved_targets(
+    admin_url: str, app_url: str, opt_in: str
+) -> None:
+    with pytest.raises(ValueError):
+        validate_disposable_target(admin_url, app_url, opt_in)
+
+
+def test_disposable_grant_target_accepts_only_runner_marked_ci_database() -> None:
+    validate_disposable_target(
+        "postgresql+psycopg://admin:secret@localhost:5432/watch_ci",
+        "postgresql+psycopg://watch_test_app:secret@localhost:5432/watch_ci",
+        "1",
+    )
+
+
+def test_grant_script_refuses_unmarked_target_before_connect(monkeypatch, capsys) -> None:
+    from scripts import provision_disposable_test_app as provisioner
+
+    monkeypatch.setenv(
+        "DATABASE_ADMIN_URL",
+        "postgresql+psycopg://admin:secret@localhost:5432/customer_prod",
+    )
+    monkeypatch.setenv(
+        "WATCH_TEST_APP_DATABASE_URL",
+        "postgresql+psycopg://watch_test_app:secret@localhost:5432/customer_prod",
+    )
+    monkeypatch.delenv("WATCH_DISPOSABLE_TEST_DB", raising=False)
+
+    def unexpected_connect(*args, **kwargs):
+        raise AssertionError("database connection must not be attempted")
+
+    monkeypatch.setattr(provisioner.psycopg, "connect", unexpected_connect)
+    assert provisioner.main() == 2
+    assert "WATCH_DISPOSABLE_TEST_DB=1" in capsys.readouterr().err
