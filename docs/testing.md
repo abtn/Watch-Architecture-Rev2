@@ -1828,3 +1828,124 @@ The raw transcript file was independently checked by the Operator after executio
 **Behavioral test disposition: PASS. Overall C-01 result-recording protocol disposition: INCONCLUSIVE — EVIDENCE / OBSERVABILITY.** The selected test passed, and the original pasted execution output includes the manifest and both database-observation values. However, the required manifest line was not found in the raw transcript, and a sanitized human-readable excerpt was not supplied. Under the accepted protocol, a run cannot be marked PASS while required evidence artifacts are missing. This is not a behavioral FAIL. Do not reconstruct or modify the raw transcript, and do not rerun this historical attempt merely to repair its evidence package. Any new attempt requires a new Run ID and separate explicit authorization.
 
 This result does not establish live network/provider behavior, Thread creation, retrieval/Context, retained-experience use, cross-origin canonicalization, triage/disposition, treatment, scoring, production host/runtime identity, or R8 readiness. It does not change the historical CG-01 INCONCLUSIVE disposition. The initial technical scope's two scenarios therefore remain **CG-01 INCONCLUSIVE; C-01 INCONCLUSIVE (behavioral test passed; evidence protocol incomplete)**. Project state remains Pre-R8-ready. No formal/scored R8, treatment comparison, or broader campaign is authorized by this run.
+
+
+---
+
+## CG-01 evidence-remediation attempt — conversation-preserved record (2026-11-29)
+
+**Record identifier:** `CG01-ATTEMPT-20261129-UNPINNED-01` (tracking identifier only; not a protocol Run ID).  
+**Run ID:** Not captured in the supplied execution output.  
+**Disposition:** **Behavioral test PASS; overall INCONCLUSIVE — EXECUTION PROVENANCE / EVIDENCE.** This is a separate attempt from the historical CG-01 run on 2026-11-28. It does not amend or replace that historical record.
+
+### Execution identity and source qualification
+
+| Field | Observed value |
+|---|---|
+| Scenario | CG-01 |
+| Test node | `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence` |
+| Exact command | Disposable PostgreSQL runner with the immutable image below and `-PytestArgs @(..., "-s")` |
+| Actual source SHA | `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` |
+| Required remediation baseline | `66e88ce09f6851af9bf04e9eeca9843c7c19ea60` |
+| Worktree | `git status --short` returned no entries |
+| PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
+| PostgreSQL server | `16.16` |
+| PowerShell | `7.6.6` |
+| uv | `0.9.9 (4fac4cb7e 2025-11-12)` |
+| Docker | `29.9.3`, build `5457199` |
+| Python / OS | Not captured in the supplied metadata |
+| UTC start/end | Not captured |
+| Raw transcript / checksum | Not supplied; whether `Start-Transcript` was active is unconfirmed |
+| Sanitized excerpt | Not supplied |
+
+Exact PowerShell invocation, as supplied by the Operator:
+
+```powershell
+.\scripts\test-disposable-postgres.ps1 `
+  -Image "pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" `
+  -PytestArgs @(
+    "tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence",
+    "-s"
+  )
+```
+
+**Authorization record:** the Operator supplied the completed command output. No separate textual authorization reference or protocol Run ID was included with the supplied execution record; this absence is retained as a recording limitation rather than inferred or backfilled.
+
+**Baseline mismatch:** the observed SHA `754c498...` is the earlier executable baseline associated with PR #231 and the C-01 attempt. It predates PR #236, which introduced the checked-native-output relay and `NATIVE_COMMAND_EXIT_CODE` markers. The supplied output contains the manifest and database observations in the interactive console, but does not show the PR #236 native-command exit markers. Therefore this attempt did **not** exercise the corrected runner baseline pinned by the CG-01 remediation proposal. Do not relabel its source SHA or treat it as validation of PR #236's capture correction.
+
+The Operator supplied the command output and subsequent metadata commands. The supplied output does not include a formal Run ID or explicit execution timestamps. The subsequent `$LASTEXITCODE` observation was made after additional diagnostic commands; it is recorded as `0` but is not treated as an independently captured pytest process exit code. The runner's successful completion message and cleanup output are preserved as console evidence.
+
+### Observed execution
+
+- Disposable PostgreSQL container created successfully.
+- Role provisioning succeeded for `watch_owner`, `watch_migrator`, and read-only `watch_runtime`.
+- Alembic upgrade succeeded; head/current both `0020_rw4_task_identity`.
+- Migration connection observation: `session_user=current_user=watch_migrator`.
+- Test connection observation: `session_user=current_user=watch_test`.
+- PostgreSQL server reported as 16.16.
+- Ruff: `All checks passed!`
+- Mypy: `Success: no issues found in 45 source files`.
+- Targeted pytest: **1 passed in 1.63s**.
+- Runner reported exact restoration of tracked database and role-bootstrap environment variables.
+- Runner verified disposable container and all attached anonymous volumes were removed.
+- PowerShell metadata reported `$LASTEXITCODE=0` after the subsequent metadata commands; see qualification above.
+
+Exact database-role observations from the supplied console output:
+
+```text
+MIGRATION_DATABASE_ROLE_OBSERVATION=["watch_migrator", "watch_migrator", "PostgreSQL 16.16 (Debian 16.16-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit"]
+TEST_DATABASE_ROLE_OBSERVATION=["watch_test", "watch_test", "PostgreSQL 16.16 (Debian 16.16-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit"]
+```
+
+### Generated identity manifest
+
+The following line is preserved verbatim from the Operator-supplied console output. It is generated by the selected test, not independent SQL inspection:
+
+```text
+R8_IDENTITY_MANIFEST={"identities": {"commit_event_ids": ["4210a0ae-9c43-4484-a831-34e70c35deb7"], "completion_event_ids": ["d6ded7a8-9803-43f6-a0df-ad3a166b9aa3"], "durable_outcome_ids": ["464979d1-3b85-4ae8-80e0-145270a24190"], "evidence_link_id": "218b386a-b7f6-45c5-8713-958b4084c715", "hypothesis_id": "a6315013-aaa8-4f34-8579-d049369722dd", "operator_request_idempotency_key": "02c07657-b305-4a35-ab99-c0175db80ea5", "operator_task_id": "ac8ef3f2-5614-5f78-b982-e26eaeeb4c51", "outcome_id": "464979d1-3b85-4ae8-80e0-145270a24190", "preexisting_thread_id": "28ceeb87-4fc0-4439-923c-e5babf5fe976", "request_event_ids": ["93972a2d-1a87-4a73-9d23-630e846ceee1"], "signal_id": "c95286b2-eeed-4328-aa0e-27a41eb29590", "snapshot_hash": "sha256:3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7", "snapshot_ref": "snap://sha256/3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7", "source_task_id": "5456f517-396e-4cfa-97eb-29193b8bce6a", "team_id": "8e82c175-0be6-4cdc-aa7c-b215d684c470", "team_policy_id": "7a718909-9e34-4b79-a1db-df0a99b078ec"}, "observations": {"commit_event_count": 1, "completion_event_count": 1, "confidence_change_count": 0, "evidence_link_count": 1, "first_result_committed_count": 2, "first_result_status": "done", "replay": true, "replay_outcome_id": "464979d1-3b85-4ae8-80e0-145270a24190", "replay_task_id": "ac8ef3f2-5614-5f78-b982-e26eaeeb4c51", "request_event_count": 1, "team_experience_after_commit": 0, "team_experience_after_replay": 0, "team_experience_before": 0}, "scenario": "CG-01"}
+```
+
+Manifest observations:
+
+| Evidence | Observed |
+|---|---|
+| Request Event | 1 |
+| Commit Event | 1 |
+| Completion Event | 1 |
+| EvidenceLink | 1 |
+| ConfidenceChanges | 0 |
+| First result status | `done` |
+| Exact replay | `true` |
+| Replay Task ID | Same as original Operator Task ID |
+| Replay Outcome ID | Same as original Outcome ID |
+| TeamExperienceChunk before operation | 0 |
+| TeamExperienceChunk after commit | 0 |
+| TeamExperienceChunk after replay | 0 |
+
+The selected test passed, including its assertions for the low-confidence Hypothesis and Snapshot-backed EvidenceLink. The manifest itself records the Hypothesis and EvidenceLink identities, but does not serialize the confidence value.
+
+### Evidence assessment and disposition
+
+| Requirement | Observation | Assessment |
+|---|---|---|
+| Behavioral test | 1 passed in 1.63s | PASS |
+| Static checks | Ruff and Mypy passed | PASS |
+| Database identities | Both connection roles observed in supplied console output | PASS as conversation-captured evidence |
+| Alembic | Head/current both `0020_rw4_task_identity` | PASS as conversation-captured evidence |
+| Replay/cardinality | Manifest reports expected counts and stable replay IDs | PASS by test assertions/manifest |
+| No Team Experience | Zero at all three checkpoints | PASS by test assertions/manifest |
+| Source baseline | Actual `754c498...`; required `66e88ce...` | NOT MET |
+| Corrected runner relay | Actual source predates PR #236; no native exit markers in supplied output | NOT ESTABLISHED |
+| Raw transcript and checksum | Not supplied; transcript use unconfirmed | NOT OBSERVED |
+| Sanitized excerpt and checksum | Not supplied | NOT OBSERVED |
+| Formal Run ID and UTC timestamps | Not captured | NOT OBSERVED |
+| Cleanup | Container and attached volumes verified removed | PASS |
+| Environment restoration | Runner reported exact restoration | PASS |
+
+**Final disposition: INCONCLUSIVE — EXECUTION PROVENANCE / EVIDENCE.** The behavioral test passed, but the tested source SHA did not match the remediation proposal's frozen SHA, and the supplied record does not establish that the corrected PR #236 runner was used. A raw transcript and sanitized excerpt have not been supplied; whether a transcript exists remains unconfirmed. This is not a behavioral FAIL, but it cannot count as a successful evidence-remediation run or validate the corrected capture path.
+
+Do not reconstruct a transcript, invent a Run ID/timestamps, or alter the observed source SHA. Preserve this attempt as conversation-captured evidence. Do not rerun it merely to repair the record.
+
+### Follow-up boundary
+
+The separate CG-01 remediation proposal remains pinned to `66e88ce09f6851af9bf04e9eeca9843c7c19ea60`. Any later attempt must use a new formal Run ID, clean detached checkout at that exact SHA, the corrected PR #236 runner, a retained raw transcript and sanitized excerpt, and per-run marker/checksum verification. It requires separate explicit authorization. This record does not authorize another CG-01 attempt or C-01 execution. Project state remains Pre-R8-ready.
