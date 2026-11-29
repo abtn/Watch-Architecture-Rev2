@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import scalar_for_update, scalars_for_update
 from core.context_assembly import (
     CONTEXT_MANIFEST_VERSION,
     CONTEXT_SCHEMA_VERSION,
@@ -433,18 +434,31 @@ class StrategyService:
             return "write_scope_violation"
         if not ObjectiveService._budget_allows_zero_usage(task.budget):
             return "invalid_task_budget"
-        team = session.scalar(
-            select(Team).where(Team.id == task.team_id).with_for_update(read=True)
+        team = scalar_for_update(
+            session,
+            select(Team).where(Team.id == task.team_id),
+            model=Team,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team(:team_id, false)"
+            ),
+            params={"team_id": task.team_id},
         )
         if team is None or team.status != "active":
             return "team_not_active"
-        policy = session.scalar(
-            select(TeamPolicy)
-            .where(
+        policy = scalar_for_update(
+            session,
+            select(TeamPolicy).where(
                 TeamPolicy.team_id == task.team_id,
                 TeamPolicy.version == task.policy_version,
-            )
-            .with_for_update(read=True)
+            ),
+            model=TeamPolicy,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
+            params={"team_id": task.team_id, "version": task.policy_version},
         )
         if policy is None:
             return "team_policy_missing"
@@ -453,8 +467,14 @@ class StrategyService:
     def _validate(
         self, session: Session, task: Task, raw: Any, assessment: StateAssessment
     ) -> str | None:
-        objective = session.scalar(
-            select(Objective).where(Objective.id == task.objective_id).with_for_update()
+        objective = scalar_for_update(
+            session,
+            select(Objective).where(Objective.id == task.objective_id),
+            model=Objective,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_objective(:id, true)"
+            ),
+            params={"id": task.objective_id},
         )
         if objective is None:
             return "objective_not_found"
@@ -465,10 +485,15 @@ class StrategyService:
             candidate_objective = UUID(candidate.objective_id)
         except (ValidationError, ValueError):
             return "invalid_structure"
-        referenced = session.scalar(
-            select(Objective)
-            .where(Objective.id == candidate_objective)
-            .with_for_update(read=True)
+        referenced = scalar_for_update(
+            session,
+            select(Objective).where(Objective.id == candidate_objective),
+            model=Objective,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_objective(:id, false)"
+            ),
+            params={"id": candidate_objective},
         )
         if referenced is None:
             return "objective_not_found"
@@ -478,13 +503,19 @@ class StrategyService:
             return "task_objective_mismatch"
         if objective.status != "active":
             return "objective_not_active"
-        policy = session.scalar(
-            select(TeamPolicy)
-            .where(
+        policy = scalar_for_update(
+            session,
+            select(TeamPolicy).where(
                 TeamPolicy.team_id == task.team_id,
                 TeamPolicy.version == task.policy_version,
-            )
-            .with_for_update(read=True)
+            ),
+            model=TeamPolicy,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
+            params={"team_id": task.team_id, "version": task.policy_version},
         )
         if policy is None:
             return "team_policy_missing"
@@ -539,11 +570,17 @@ class StrategyService:
             )
         )
         list(
-            session.scalars(
+            scalars_for_update(
+                session,
                 select(TeamPolicy)
                 .where(TeamPolicy.team_id == task.team_id)
-                .order_by(TeamPolicy.id)
-                .with_for_update(read=True)
+                .order_by(TeamPolicy.id),
+                model=TeamPolicy,
+                read=True,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policies(:team_id)"
+                ),
+                params={"team_id": task.team_id},
             )
         )
         current = self._assessments.build_in_session(
