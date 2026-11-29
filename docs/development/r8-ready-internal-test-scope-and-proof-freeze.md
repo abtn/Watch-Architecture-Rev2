@@ -135,10 +135,24 @@ A stop is a design/requirements finding, not permission to weaken the expected b
 
 This document freezes the selected scenario/proof contract and records the original CG-01/C-01 executions plus both CG-01 remediation attempts. The result-recording protocol is accepted and merged by PR #224; C-01 evidence was reconciled by PR #234; the corrected-baseline CG-01 remediation record was reconciled by PR #240. Protocol acceptance and documentation merges do not authorize further execution.
 
-Recommended next sequence:
-1. **Completed in the PR #240 follow-up sequence:** reconcile this scope freeze with `docs/testing.md`, `PLAN.md`, and the CG-01 remediation specification so all CG-01 attempts and their distinct evidence dispositions are represented without changing the frozen scenario contract.
-2. Decide explicitly whether the original CG-01 and C-01 evidence packages, together with the two separately recorded CG-01 remediation observations, are sufficient for bounded exploratory purposes or whether a new, distinct evidence attempt is warranted. Do not silently downgrade the result-recording protocol requirements; the remediation observations do not convert either original scenario record to PASS.
-3. If a new attempt is warranted, prepare a separate remediation proposal with a new Run ID, exact source SHA and command, raw transcript capture that demonstrably retains the manifest and both DB observations, sanitized excerpt, expected/observed matrix, and cleanup proof. Obtain explicit authorization before execution. No historical run may be rerun or rewritten.
+### 7.1 Evidence sufficiency decision — bounded exploratory use
+
+**Decision: accept the existing observations as sufficient for bounded exploratory engineering use; do not authorize new CG-01 or C-01 executions at this stage.**
+
+This acceptance is deliberately limited:
+- The behavioral PASS observations may inform architecture investigation, implementation planning, debugging, and narrowly scoped engineering decisions about the paths actually exercised.
+- All original and remediation execution records retain their existing overall **INCONCLUSIVE** protocol dispositions. No record is promoted to formal PASS, and the two CG-01 remediation attempts do not replace or upgrade the original CG-01 record.
+- The combined CG-01 + C-01 initial technical scope remains **not fully passed**. This decision is not scenario closeout, R8-ready entry, formal R8 acceptance, production confidence, a treatment/value conclusion, or authorization for a broader campaign.
+- Missing evidence must not be reconstructed from conversation output or silently waived. Existing raw artifacts remain immutable.
+- A new execution is warranted only if a future milestone or acceptance decision specifically requires protocol-level scenario PASS, or if a demonstrated behavioral defect or changed executable contract makes a fresh test necessary. In that case, prepare a new run packet, assign a new formal Run ID, pin the exact source and command, demonstrate raw transcript capture of the manifest and both DB observations, retain the sanitized excerpt and checksums, and obtain separate explicit authorization before each scenario execution.
+
+The rationale is that the current observations are useful and sufficiently grounded for exploratory decisions, while their evidence gaps prevent the stronger formal acceptance claim. Re-running solely to repair historical records would not change those historical records and is not justified now.
+
+### 7.2 Remaining sequence and authorization boundary
+
+1. **Completed:** reconcile this scope freeze with `docs/testing.md`, `PLAN.md`, and the CG-01 remediation specification so all CG-01 attempts and their distinct evidence dispositions are represented without changing the frozen scenario contract.
+2. **Decision recorded above:** existing observations accepted for bounded exploratory use; no new evidence attempts authorized now.
+3. If a future formal acceptance gate requires new evidence, prepare separate CG-01 and C-01 run packets with new formal Run IDs, exact source SHAs and commands, verified raw transcript capture, manifest and DB observations, sanitized excerpts, expected/observed matrices, checksums, and cleanup proof. Obtain separate explicit authorization before execution. Never rerun or rewrite a historical attempt.
 4. Keep C-02, retrieval/Context, triage/disposition, production host/runtime, scoring, treatment comparison, and formal R8 behind their existing independent gates.
 5. Review R8-ready entry criteria and authorize the state transition separately; passing CI or recording bounded test output is not the transition.
 
