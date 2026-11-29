@@ -45,3 +45,26 @@ def scalar_for_update(
         )
 
     return session.scalar(statement.with_for_update(read=read))
+
+
+def scalars_for_update(
+    session: Session,
+    statement: Select[Any],
+    *,
+    model: type[_ModelT],
+    read: bool = False,
+    test_lock_sql: str | None = None,
+    params: Mapping[str, object] | None = None,
+) -> Any:
+    """Load an ordered row set while preserving its requested lock mode."""
+    if session.info.get(_TEST_LOCK_HELPERS_INFO_KEY):
+        if test_lock_sql is None:
+            raise RuntimeError(
+                "A fixed disposable lock helper is required for these rows"
+            )
+        return session.scalars(
+            select(model).from_statement(text(test_lock_sql)),
+            dict(params or {}),
+        )
+
+    return session.scalars(statement.with_for_update(read=read))
