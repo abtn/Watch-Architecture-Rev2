@@ -1,8 +1,9 @@
 # CG-01 verification under the disposable non-superuser application identity
 
-**Status:** Prepared; awaiting explicit Operator authorization for one bounded execution.
+**Status:** Revision 2 prepared; awaiting renewed explicit Operator authorization for one bounded execution.
 **Development state:** Pre-R8-ready.
-**Planned Run ID:** `R8IT-CG01-20261129T150000Z-01` (use only if the execution is scheduled for this UTC start; if the planned start changes, assign a new Run ID and revise this packet before execution).
+**Planned Run ID:** `R8IT-CG01-20261130T080000Z-01`.
+**Planned UTC start:** `2026-11-30T08:00:00Z` (11:30 local time at the Operator's current UTC+03:30 offset when this revision was prepared). If the execution cannot begin at the planned time, do not reuse this Run ID; revise the packet with a new Run ID and obtain renewed approval before execution.
 **Executable source baseline:** `3d04376edd508b216d7fdd5d63abb6ed71a2bbb9` — squash merge of PR #244.
 **Scenario:** CG-01 only. C-01 remains separately gated.
 
@@ -92,7 +93,7 @@ The existing test's assertions and manifest define the frozen expected cardinali
 
 Proposed evidence directory:
 
-`C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01\R8IT-CG01-20261129T150000Z-01\`
+`C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01\R8IT-CG01-20261130T080000Z-01\`
 
 Use an immutable raw transcript filename containing the Run ID. Retain the exact command, repository SHA, Run ID, UTC start/end times, Windows/PowerShell/Python/uv/Docker/PostgreSQL versions, image digest, migration revision, all role observations, manifest, native exit markers, and cleanup evidence.
 
@@ -108,6 +109,8 @@ Also verify JSON validity, expected native exit-code markers, the final runner s
 No persistent `watch` database, production credential, live source/provider, or external network request is permitted. If the target, role, source SHA, fixture, identity marker, transcript capture, or cleanup cannot be verified, stop and classify the attempt INCONCLUSIVE/BLOCKED/ABORTED as appropriate.
 
 ## 8. Authorization status and stop conditions
+
+This is Revision 2 of the run packet. It supersedes the earlier packet's planned Run ID `R8IT-CG01-20261129T150000Z-01`, whose scheduled time elapsed before execution. That identifier is retired and must not be used for a new attempt.
 
 **Execution is not authorized by this proposal or by PR #244.** The Operator must explicitly approve this exact one-run packet, including the planned Run ID, source SHA, command, image, evidence location, identity observations, and cleanup requirements, before the opt-in variable is set or the scenario is invoked.
 
