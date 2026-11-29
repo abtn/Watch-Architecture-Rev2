@@ -10,8 +10,14 @@ function Invoke-Checked {
     param([string]$Command, [string[]]$Arguments)
     Write-Host ""
     Write-Host ("> " + $Command + " " + ($Arguments -join " ")) -ForegroundColor Cyan
-    & $Command @Arguments
-    if ($LASTEXITCODE -ne 0) { throw ("Command failed with exit code " + $LASTEXITCODE + ": " + $Command) }
+    & $Command @Arguments 2>&1 | ForEach-Object {
+        Write-Host ([string]$_)
+    }
+    $commandExitCode = $LASTEXITCODE
+    Write-Host "NATIVE_COMMAND_EXIT_CODE=$commandExitCode"
+    if ($commandExitCode -ne 0) {
+        throw ("Command failed with exit code " + $commandExitCode + ": " + $Command)
+    }
 }
 
 if (-not (Test-Path (Join-Path (Get-Location).Path "alembic.ini"))) { throw "Run from repository root: alembic.ini not found." }
