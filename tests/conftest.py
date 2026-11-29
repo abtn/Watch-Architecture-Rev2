@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from _database_config import resolve_test_database_url
-from sqlalchemy import Engine, create_engine, delete
+from sqlalchemy import Engine, create_engine, delete, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.ingestion import IngestionProposal
@@ -55,6 +55,42 @@ def database_engine() -> Iterator[Engine]:
 @pytest.fixture
 def session_factory(database_engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(database_engine, expire_on_commit=False)
+
+
+@pytest.fixture
+def application_database_engine() -> Iterator[Engine]:
+    application_url = os.environ.get("WATCH_TEST_APP_DATABASE_URL")
+    if not application_url:
+        pytest.skip("WATCH_TEST_APP_DATABASE_URL is not configured")
+    try:
+        database_url = resolve_test_database_url(
+            {"TEST_DATABASE_URL": application_url}
+        )
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    engine = create_engine(database_url)
+    with engine.connect() as connection:
+        if connection.scalar(
+            text("SELECT current_user")
+        ) != "watch_test_app":
+            raise pytest.UsageError(
+                "WATCH_TEST_APP_DATABASE_URL must authenticate as watch_test_app"
+            )
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def application_session_factory(
+    application_database_engine: Engine,
+) -> sessionmaker[Session]:
+    return sessionmaker(
+        application_database_engine,
+        expire_on_commit=False,
+        info={"watch_test_lock_helpers": True},
+    )
 
 
 @pytest.fixture
