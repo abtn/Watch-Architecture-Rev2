@@ -34,6 +34,7 @@ $trackedVariables = @(
     "WATCH_RUNTIME_PASSWORD",
     "WATCH_TEST_APP_PASSWORD",
     "WATCH_TEST_APP_DATABASE_URL",
+    "WATCH_DISPOSABLE_TEST_DB",
     "PGPASSWORD"
 )
 $processEnvironment = [System.Environment]::GetEnvironmentVariables("Process")
@@ -79,6 +80,7 @@ try {
     $env:WATCH_RUNTIME_PASSWORD = $runtimePassword
     $env:WATCH_TEST_APP_PASSWORD = $testAppPassword
     $env:WATCH_TEST_APP_DATABASE_URL = $testAppDatabaseUrl
+    $env:WATCH_DISPOSABLE_TEST_DB = "1"
 
     Write-Host "Disposable container: $containerName"
     Write-Host "DATABASE_ADMIN_URL and TEST_DATABASE_URL use the isolated bootstrap administrator."
