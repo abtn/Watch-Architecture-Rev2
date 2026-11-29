@@ -15,29 +15,54 @@ from psycopg import sql
 from sqlalchemy.engine import make_url
 
 
+def validate_disposable_target(admin_url: str, app_url: str, opt_in: str) -> None:
+    """Fail closed unless both URLs identify an explicitly designated disposable DB."""
+    if opt_in != "1":
+        raise ValueError(
+            "WATCH_DISPOSABLE_TEST_DB=1 must be set by the disposable runner or CI"
+        )
+    try:
+        admin = make_url(admin_url)
+        app = make_url(app_url)
+    except Exception as exc:
+        raise ValueError(f"Invalid disposable database URL: {exc}") from exc
+
+    allowed_databases = {"watch_local_disposable", "watch_ci"}
+    if admin.get_backend_name() != "postgresql" or admin.database not in allowed_databases:
+        raise ValueError(
+            "Refusing grants: DATABASE_ADMIN_URL is not an approved disposable database"
+        )
+    if admin.database.casefold() == "watch":
+        raise ValueError("Refusing grants against persistent database 'watch'")
+    if (
+        app.get_backend_name() != "postgresql"
+        or app.username != "watch_test_app"
+        or app.database != admin.database
+        or app.host != admin.host
+        or app.port != admin.port
+    ):
+        raise ValueError(
+            "WATCH_TEST_APP_DATABASE_URL must target the same approved disposable "
+            "PostgreSQL instance/database as DATABASE_ADMIN_URL using watch_test_app"
+        )
+
+
 def main() -> int:
     admin_url = os.environ.get("DATABASE_ADMIN_URL", "").strip()
+    app_url = os.environ.get("WATCH_TEST_APP_DATABASE_URL", "").strip()
     if not admin_url:
         print("DATABASE_ADMIN_URL is required", file=sys.stderr)
         return 2
 
     try:
-        parsed = make_url(admin_url)
-    except Exception as exc:
-        print(f"Invalid DATABASE_ADMIN_URL: {exc}", file=sys.stderr)
-        return 2
-    if parsed.get_backend_name() != "postgresql" or not parsed.database:
-        print(
-            "DATABASE_ADMIN_URL must target a named PostgreSQL database",
-            file=sys.stderr,
+        validate_disposable_target(
+            admin_url, app_url, os.environ.get("WATCH_DISPOSABLE_TEST_DB", "")
         )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
         return 2
-    if parsed.database.casefold() == "watch":
-        print(
-            "Refusing grants against persistent database 'watch'",
-            file=sys.stderr,
-        )
-        return 2
+
+    parsed = make_url(admin_url)
 
     try:
         psycopg_url = parsed.set(drivername="postgresql").render_as_string(
