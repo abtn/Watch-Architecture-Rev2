@@ -462,7 +462,7 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
         (
             "postgresql+psycopg://admin:secret@localhost:5432/watch",
             "postgresql+psycopg://watch_test_app:secret@localhost:5432/watch",
-n            "1",
+            "1",
         ),
         (
             "postgresql+psycopg://admin:secret@localhost:5432/watch_ci",
