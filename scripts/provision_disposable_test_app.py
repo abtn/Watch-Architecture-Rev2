@@ -1,0 +1,365 @@
+"""Grant the bounded CG-01/C-01 disposable-test application identity.
+
+This script is intentionally separate from Alembic and production migrations.
+It only targets a fresh disposable database provisioned by
+scripts/provision_database_roles.py.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+import psycopg
+from sqlalchemy.engine import make_url
+
+
+LOCK_FUNCTIONS = {
+    "lock_team": "public.teams",
+    "lock_team_policy": "public.team_policies",
+    "lock_thread": "public.threads",
+    "lock_objective": "public.objectives",
+    "lock_event": "public.events",
+}
+
+
+def main() -> int:
+    admin_url = os.environ.get("DATABASE_ADMIN_URL", "").strip()
+    if not admin_url:
+        print("DATABASE_ADMIN_URL is required", file=sys.stderr)
+        return 2
+
+    try:
+        parsed = make_url(admin_url)
+    except Exception as exc:
+        print(f"Invalid DATABASE_ADMIN_URL: {exc}", file=sys.stderr)
+        return 2
+    if parsed.get_backend_name() != "postgresql" or not parsed.database:
+        print("DATABASE_ADMIN_URL must target a named PostgreSQL database", file=sys.stderr)
+        return 2
+    if parsed.database.casefold() == "watch":
+        print("Refusing disposable application grants against persistent database 'watch'", file=sys.stderr)
+        return 2
+
+    try:
+        psycopg_url = parsed.set(drivername="postgresql").render_as_string(
+            hide_password=False
+        )
+        with psycopg.connect(psycopyg_url := psycopg_url) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"
+                )
+                row = cursor.fetchone()
+                if row is None or not row[0]:
+                    raise RuntimeError("DATABASE_ADMIN_URL must connect as a superuser")
+
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM pg_roles
+                    WHERE rolname IN ('watch_owner', 'watch_migrator',
+                                      'watch_runtime', 'watch_test_app')
+                    """
+                )
+                if cursor.fetchone()[0] != 4:
+                    raise RuntimeError(
+                        "Expected all four isolated Watch roles; run "
+                        "scripts/provision_database_roles.py first"
+                    )
+
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM pg_class AS relation
+                    JOIN pg_namespace AS namespace
+                      ON namespace.oid = relation.relnamespace
+                    WHERE namespace.nspname = 'public'
+                      AND relation.relname IN (
+                          'teams', 'team_policies', 'threads', 'objectives',
+                          'events', 'tasks', 'plans', 'plan_actions', 'signals',
+                          'outcomes', 'hypotheses', 'evidence_links'
+                      )
+                      AND relation.relkind IN ('r', 'p')
+                    """
+                )
+                if cursor.fetchone()[0] != 12:
+                    raise RuntimeError(
+                        "Expected all frozen CG-01/C-01 tables after Alembic migrations"
+                    )
+
+                cursor.execute(
+                    "GRANT CONNECT ON DATABASE "
+                    + psycopg.sql.Identifier(parsed.database).as_string(connection)
+                    + " TO watch_test_app"
+                )
+                cursor.execute("GRANT USAGE ON SCHEMA public TO watch_test_app")
+                cursor.execute(
+                    "GRANT SELECT ON ALL TABLES IN SCHEMA public TO watch_test_app"
+                )
+
+                grants = (
+                    (
+                        "tasks",
+                        "INSERT",
+                        "id, team_id, task_type, status, attempt_count, policy_version, "
+                        "objective_id, plan_id, plan_action_id, allowed_writes, budget, "
+                        "completed_at, max_attempts",
+                    ),
+                    ("tasks", "UPDATE", "status, attempt_count, completed_at"),
+                    (
+                        "events",
+                        "INSERT",
+                        "id, task_id, type, payload, created_at",
+                    ),
+                    (
+                        "signals",
+                        "INSERT",
+                        "id, domain, source_type, origin_url, fetched_at, content_hash, "
+                        "snapshot_ref",
+                    ),
+                    (
+                        "plans",
+                        "INSERT",
+                        "id, team_id, objective_id, created_by_task_id, accepted_event_id, "
+                        "proposal_hash, assessment_basis, assessment_created_at, budget, "
+                        "completion_condition",
+                    ),
+                    (
+                        "plans",
+                        "UPDATE",
+                        "status, stopped_reason, successor_plan_id",
+                    ),
+                    ("plan_actions", "INSERT", "plan_id, action_id, action"),
+                    (
+                        "outcomes",
+                        "INSERT",
+                        "id, team_id, subject_kind, subject_id, outcome_type, expected, "
+                        "observation_snapshot_ref, observation_hash, observed_at, "
+                        "recorded_by_task_id",
+                    ),
+                    (
+                        "evidence_links",
+                        "INSERT",
+                        "id, team_id, subject_kind, evaluation_id, hypothesis_id, "
+                        "originating_task_id, source_kind, outcome_id, signal_id, "
+                        "snapshot_ref, snapshot_hash, stance, quote_text, quote_start, "
+                        "quote_end, reference_key",
+                    ),
+                    (
+                        "hypotheses",
+                        "INSERT",
+                        "id, team_id, thread_id, statement, status, confidence, "
+                        "created_at, last_touched_at",
+                    ),
+                    (
+                        "hypotheses",
+                        "UPDATE",
+                        "confidence, status, last_touched_at",
+                    ),
+                )
+                for table, privilege, columns in grants:
+                    cursor.execute(
+                        f"GRANT {privilege} ({columns}) ON TABLE public.{table} "
+                        "TO watch_test_app"
+                    )
+
+                cursor.execute(
+                    "CREATE SCHEMA watch_test_locks AUTHORIZATION watch_owner"
+                )
+                cursor.execute(
+                    "REVOKE ALL ON SCHEMA watch_test_locks FROM PUBLIC"
+                )
+                cursor.execute(
+                    "GRANT USAGE ON SCHEMA watch_test_locks TO watch_test_app"
+                )
+
+                function_ddl = (
+                    """
+                    CREATE FUNCTION watch_test_locks.lock_team(
+                        p_id uuid, p_exclusive boolean
+                    ) RETURNS SETOF public.teams
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, public
+                    AS $function$
+                    BEGIN
+                        IF p_exclusive THEN
+                            RETURN QUERY
+                                SELECT * FROM public.teams
+                                WHERE id = p_id FOR UPDATE;
+                        ELSE
+                            RETURN QUERY
+                                SELECT * FROM public.teams
+                                WHERE id = p_id FOR SHARE;
+                        END IF;
+                    END
+                    $function$
+                    """,
+                    """
+                    CREATE FUNCTION watch_test_locks.lock_team_policy(
+                        p_team_id uuid, p_version integer, p_latest boolean
+                    ) RETURNS SETOF public.team_policies
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, public
+                    AS $function$
+                    BEGIN
+                        IF p_latest THEN
+                            RETURN QUERY
+                                SELECT * FROM public.team_policies
+                                WHERE team_id = p_team_id
+                                ORDER BY version DESC
+                                LIMIT 1 FOR SHARE;
+                        ELSE
+                            RETURN QUERY
+                                SELECT * FROM public.team_policies
+                                WHERE team_id = p_team_id AND version = p_version
+                                FOR SHARE;
+                        END IF;
+                    END
+                    $function$
+                    """,
+                    """
+                    CREATE FUNCTION watch_test_locks.lock_thread(
+                        p_id uuid, p_team_id uuid
+                    ) RETURNS SETOF public.threads
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, public
+                    AS $function$
+                    BEGIN
+                        RETURN QUERY
+                            SELECT * FROM public.threads
+                            WHERE id = p_id AND team_id = p_team_id
+                            FOR UPDATE;
+                    END
+                    $function$
+                    """,
+                    """
+                    CREATE FUNCTION watch_test_locks.lock_objective(
+                        p_id uuid, p_exclusive boolean
+                    ) RETURNS SETOF public.objectives
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, public
+                    AS $function$
+                    BEGIN
+                        IF p_exclusive THEN
+                            RETURN QUERY
+                                SELECT * FROM public.objectives
+                                WHERE id = p_id FOR UPDATE;
+                        ELSE
+                            RETURN QUERY
+                                SELECT * FROM public.objectives
+                                WHERE id = p_id FOR SHARE;
+                        END IF;
+                    END
+                    $function$
+                    """,
+                    """
+                    CREATE FUNCTION watch_test_locks.lock_event(
+                        p_id uuid, p_exclusive boolean
+                    ) RETURNS SETOF public.events
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, public
+                    AS $function$
+                    BEGIN
+                        IF p_exclusive THEN
+                            RETURN QUERY
+                                SELECT * FROM public.events
+                                WHERE id = p_id FOR UPDATE;
+                        ELSE
+                            RETURN QUERY
+                                SELECT * FROM public.events
+                                WHERE id = p_id FOR SHARE;
+                        END IF;
+                    END
+                    $function$
+                    """,
+                )
+                for statement in function_ddl:
+                    cursor.execute(statement)
+
+                for name, relation in LOCK_FUNCTIONS.items():
+                    cursor.execute(
+                        f"ALTER FUNCTION watch_test_locks.{name}("
+                        + (
+                            "uuid, boolean"
+                            if name in {"lock_team", "lock_objective", "lock_event"}
+                            else "uuid, integer, boolean"
+                            if name == "lock_team_policy"
+                            else "uuid, uuid"
+                        )
+                        + ") OWNER TO watch_owner"
+                    )
+                    cursor.execute(
+                        f"REVOKE ALL ON FUNCTION watch_test_locks.{name}("
+                        + (
+                            "uuid, boolean"
+                            if name in {"lock_team", "lock_objective", "lock_event"}
+                            else "uuid, integer, boolean"
+                            if name == "lock_team_policy"
+                            else "uuid, uuid"
+                        )
+                        + ") FROM PUBLIC"
+                    )
+                    cursor.execute(
+                        f"GRANT EXECUTE ON FUNCTION watch_test_locks.{name}("
+                        + (
+                            "uuid, boolean"
+                            if name in {"lock_team", "lock_objective", "lock_event"}
+                            else "uuid, integer, boolean"
+                            if name == "lock_team_policy"
+                            else "uuid, uuid"
+                        )
+                        + ") TO watch_test_app"
+                    )
+
+                cursor.execute(
+                    """
+                    SELECT
+                        has_table_privilege('watch_test_app', 'public.teams', 'UPDATE'),
+                        has_any_column_privilege('watch_test_app', 'public.teams', 'UPDATE'),
+                        has_any_column_privilege('watch_test_app', 'public.tasks', 'UPDATE'),
+                        has_any_column_privilege('watch_test_app', 'public.plans', 'UPDATE'),
+                        has_any_column_privilege('watch_test_app', 'public.hypotheses', 'UPDATE'),
+                        has_schema_privilege('watch_test_app', 'public', 'CREATE')
+                    """
+                )
+                (
+                    team_table_update,
+                    team_column_update,
+                    task_column_update,
+                    plan_column_update,
+                    hypothesis_column_update,
+                    public_create,
+                ) = cursor.fetchone()
+                if any((team_table_update, team_column_update, public_create)):
+                    raise RuntimeError(
+                        "watch_test_app unexpectedly has broad Team UPDATE or schema CREATE"
+                    )
+                if not all(
+                    (task_column_update, plan_column_update, hypothesis_column_update)
+                ):
+                    raise RuntimeError(
+                        "watch_test_app is missing a required writer-column UPDATE grant"
+                    )
+
+                cursor.execute(
+                    "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, "
+                    "rolbypassrls FROM pg_roles WHERE rolname = 'watch_test_app'"
+                )
+                role_flags = cursor.fetchone()
+                if role_flags != (False, False, False, False, False):
+                    raise RuntimeError("watch_test_app has unexpected elevated role attributes")
+
+        print(
+            "Provisioned disposable-only watch_test_app column grants and "
+            "fixed SECURITY DEFINER row-lock helpers."
+        )
+    except Exception as exc:
+        print(f"Disposable application-role provisioning failed: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
