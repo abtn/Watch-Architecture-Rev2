@@ -32,6 +32,9 @@ $trackedVariables = @(
     "DATABASE_ADMIN_URL",
     "WATCH_MIGRATOR_PASSWORD",
     "WATCH_RUNTIME_PASSWORD",
+    "WATCH_TEST_APP_PASSWORD",
+    "WATCH_TEST_APP_DATABASE_URL",
+    "WATCH_DISPOSABLE_TEST_DB",
     "PGPASSWORD"
 )
 $processEnvironment = [System.Environment]::GetEnvironmentVariables("Process")
@@ -50,6 +53,7 @@ $adminUser = "watch_test"
 $adminPassword = "watch_test_only"
 $migratorPassword = [guid]::NewGuid().ToString("N")
 $runtimePassword = [guid]::NewGuid().ToString("N")
+$testAppPassword = [guid]::NewGuid().ToString("N")
 $containerCreated = $false
 
 try {
@@ -60,7 +64,12 @@ try {
     $hostPort = ($portMapping -split ":")[-1]
     $adminDatabaseUrl = "postgresql+psycopg://" + $adminUser + ":" + $adminPassword + "@127.0.0.1:" + $hostPort + "/" + $database
     $migratorDatabaseUrl = "postgresql+psycopg://watch_migrator:" + $migratorPassword + "@127.0.0.1:" + $hostPort + "/" + $database
-    if ($adminDatabaseUrl -match "/watch(?:[/?]|$)" -or $migratorDatabaseUrl -match "/watch(?:[/?]|$)") {
+    $testAppDatabaseUrl = "postgresql+psycopg://watch_test_app:" + $testAppPassword + "@127.0.0.1:" + $hostPort + "/" + $database
+    if (
+        $adminDatabaseUrl -match "/watch(?:[/?]|$)" -or
+        $migratorDatabaseUrl -match "/watch(?:[/?]|$)" -or
+        $testAppDatabaseUrl -match "/watch(?:[/?]|$)"
+    ) {
         throw "Refusing to use persistent database 'watch'."
     }
 
@@ -69,10 +78,14 @@ try {
     $env:DATABASE_URL = $migratorDatabaseUrl
     $env:WATCH_MIGRATOR_PASSWORD = $migratorPassword
     $env:WATCH_RUNTIME_PASSWORD = $runtimePassword
+    $env:WATCH_TEST_APP_PASSWORD = $testAppPassword
+    $env:WATCH_TEST_APP_DATABASE_URL = $testAppDatabaseUrl
+    $env:WATCH_DISPOSABLE_TEST_DB = "1"
 
     Write-Host "Disposable container: $containerName"
     Write-Host "DATABASE_ADMIN_URL and TEST_DATABASE_URL use the isolated bootstrap administrator."
     Write-Host "DATABASE_URL uses watch_migrator for Alembic CLI migrations."
+    Write-Host "WATCH_TEST_APP_DATABASE_URL uses non-superuser watch_test_app for bounded app-path verification."
 
     $ready = $false
     for ($attempt = 0; $attempt -lt 60; $attempt++) {
@@ -84,6 +97,7 @@ try {
 
     Invoke-Checked -Command "uv" -Arguments @("run", "python", "scripts/provision_database_roles.py")
     Invoke-Checked -Command "uv" -Arguments @("run", "alembic", "upgrade", "head")
+    Invoke-Checked -Command "uv" -Arguments @("run", "python", "scripts/provision_disposable_test_app.py")
     $headOutput = & uv run alembic heads
     if ($LASTEXITCODE -ne 0) { throw "Could not read Alembic heads." }
     $headLines = @($headOutput | Where-Object { $_.Trim() })
@@ -99,9 +113,10 @@ try {
     Write-Host "ALEMBIC_CURRENT=$current"
     Invoke-Checked -Command "uv" -Arguments @("run", "python", "-c", "import json, os; from sqlalchemy import create_engine, text; engine=create_engine(os.environ['DATABASE_URL']); connection=engine.connect(); row=connection.execute(text('select session_user, current_user, version()')).one(); print('MIGRATION_DATABASE_ROLE_OBSERVATION=' + json.dumps(list(row))); connection.close(); engine.dispose()")
     Invoke-Checked -Command "uv" -Arguments @("run", "python", "-c", "import json, os; from sqlalchemy import create_engine, text; engine=create_engine(os.environ['TEST_DATABASE_URL']); connection=engine.connect(); row=connection.execute(text('select session_user, current_user, version()')).one(); print('TEST_DATABASE_ROLE_OBSERVATION=' + json.dumps(list(row))); connection.close(); engine.dispose()")
+    Invoke-Checked -Command "uv" -Arguments @("run", "python", "-c", "import json, os; from sqlalchemy import create_engine, text; engine=create_engine(os.environ['WATCH_TEST_APP_DATABASE_URL']); connection=engine.connect(); row=connection.execute(text('select session_user, current_user, version()')).one(); print('APP_TEST_DATABASE_ROLE_OBSERVATION=' + json.dumps(list(row))); connection.close(); engine.dispose()")
 
     if (-not $SkipStaticChecks) {
-        Invoke-Checked -Command "uv" -Arguments @("run", "ruff", "check", "core", "tests", "migrations")
+        Invoke-Checked -Command "uv" -Arguments @("run", "ruff", "check", "core", "tests", "migrations", "scripts")
         Invoke-Checked -Command "uv" -Arguments @("run", "mypy", "core")
     }
 

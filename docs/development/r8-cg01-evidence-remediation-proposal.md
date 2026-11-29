@@ -53,7 +53,7 @@ The execution record supplied in chat did not establish a non-repository evidenc
 For a future separately authorized attempt, the corrected runner must relay checked native stdout/stderr through PowerShell `Write-Host`, and the retained raw transcript must be verified to contain:
 
 - Exactly one `R8_IDENTITY_MANIFEST=` line with `"scenario":"CG-01"`; parse a copy of the JSON suffix and verify its syntax.
-- Exactly one `MIGRATION_DATABASE_ROLE_OBSERVATION=` line and one `TEST_DATABASE_ROLE_OBSERVATION=` line, preserving observed `session_user`, `current_user`, and PostgreSQL version.
+- Exactly one each of `MIGRATION_DATABASE_ROLE_OBSERVATION=`, `TEST_DATABASE_ROLE_OBSERVATION=`, and `APP_TEST_DATABASE_ROLE_OBSERVATION=`, preserving observed `session_user`, `current_user`, and PostgreSQL version. If a separately authorized CG-01 run uses `watch_test_app`, also require `APPLICATION_SESSION_ROLE_OBSERVATION=` from the actual application Session.
 - `ALEMBIC_HEAD` and `ALEMBIC_CURRENT`, with equal values.
 - Native exit-code markers, pytest result, exact cleanup confirmation, and exact environment-restoration confirmation.
 

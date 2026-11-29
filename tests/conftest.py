@@ -1,5 +1,6 @@
 """Database fixtures for the K1 ingestion integration tests."""
 
+import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from _database_config import resolve_test_database_url
-from sqlalchemy import Engine, create_engine, delete
+from sqlalchemy import Engine, create_engine, delete, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.ingestion import IngestionProposal
@@ -55,6 +56,68 @@ def database_engine() -> Iterator[Engine]:
 @pytest.fixture
 def session_factory(database_engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(database_engine, expire_on_commit=False)
+
+
+@pytest.fixture
+def application_database_engine() -> Iterator[Engine]:
+    application_url = os.environ.get("WATCH_TEST_APP_DATABASE_URL")
+    if not application_url:
+        pytest.skip("WATCH_TEST_APP_DATABASE_URL is not configured")
+    try:
+        database_url = resolve_test_database_url(
+            {"TEST_DATABASE_URL": application_url}
+        )
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            if connection.scalar(text("SELECT current_user")) != "watch_test_app":
+                raise pytest.UsageError(
+                    "WATCH_TEST_APP_DATABASE_URL must authenticate as watch_test_app"
+                )
+        yield engine
+    finally:
+        engine.dispose()
+
+
+class ApplicationTestSession(Session):
+    """Session class isolated for disposable application-role observations."""
+
+
+@pytest.fixture
+def application_session_factory(
+    application_database_engine: Engine,
+) -> Iterator[sessionmaker[Session]]:
+    observed = False
+
+    def observe_application_identity(session, transaction, connection) -> None:
+        nonlocal observed
+        if observed:
+            return
+        row = connection.execute(
+            text("SELECT session_user, current_user, version()")
+        ).one()
+        print(
+            "APPLICATION_SESSION_ROLE_OBSERVATION="
+            + json.dumps(list(row))
+        )
+        observed = True
+
+    event.listen(
+        ApplicationTestSession, "after_begin", observe_application_identity
+    )
+    try:
+        yield sessionmaker(
+            bind=application_database_engine,
+            class_=ApplicationTestSession,
+            expire_on_commit=False,
+            info={"watch_test_lock_helpers": True},
+        )
+    finally:
+        event.remove(
+            ApplicationTestSession, "after_begin", observe_application_identity
+        )
 
 
 @pytest.fixture

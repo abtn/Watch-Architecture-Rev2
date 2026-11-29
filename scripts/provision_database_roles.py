@@ -19,12 +19,14 @@ def main() -> int:
     admin_url = os.environ.get("DATABASE_ADMIN_URL", "").strip()
     migrator_password = os.environ.get("WATCH_MIGRATOR_PASSWORD", "")
     runtime_password = os.environ.get("WATCH_RUNTIME_PASSWORD", "")
+    test_app_password = os.environ.get("WATCH_TEST_APP_PASSWORD", "")
     if not admin_url:
         print("DATABASE_ADMIN_URL is required", file=sys.stderr)
         return 2
-    if not migrator_password or not runtime_password:
+    if not migrator_password or not runtime_password or not test_app_password:
         print(
-            "WATCH_MIGRATOR_PASSWORD and WATCH_RUNTIME_PASSWORD are required",
+            "WATCH_MIGRATOR_PASSWORD, WATCH_RUNTIME_PASSWORD, and "
+            "WATCH_TEST_APP_PASSWORD are required",
             file=sys.stderr,
         )
         return 2
@@ -66,7 +68,10 @@ def main() -> int:
                     """
                     SELECT rolname
                     FROM pg_roles
-                    WHERE rolname IN ('watch_owner', 'watch_migrator', 'watch_runtime')
+                    WHERE rolname IN (
+                        'watch_owner', 'watch_migrator',
+                        'watch_runtime', 'watch_test_app'
+                    )
                     ORDER BY rolname
                     """
                 )
@@ -148,6 +153,12 @@ def main() -> int:
                     ).format(sql.Literal(runtime_password))
                 )
                 cursor.execute(
+                    sql.SQL(
+                        "CREATE ROLE watch_test_app WITH LOGIN NOINHERIT NOSUPERUSER "
+                        "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}"
+                    ).format(sql.Literal(test_app_password))
+                )
+                cursor.execute(
                     sql.SQL("ALTER DATABASE {} OWNER TO watch_owner").format(
                         sql.Identifier(parsed.database)
                     )
@@ -185,8 +196,8 @@ def main() -> int:
                         (granted.rolname = 'watch_owner'
                          AND member.rolname <> 'watch_migrator')
                         OR member.rolname = 'watch_owner'
-                        OR granted.rolname = 'watch_runtime'
-                        OR member.rolname = 'watch_runtime'
+                        OR granted.rolname IN ('watch_runtime', 'watch_test_app')
+                        OR member.rolname IN ('watch_runtime', 'watch_test_app')
                         OR (member.rolname = 'watch_migrator'
                             AND granted.rolname <> 'watch_owner')
                         OR granted.rolname = 'watch_migrator'

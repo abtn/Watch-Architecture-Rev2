@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import scalar_for_update
 from core.models import (
     ConfidenceChange,
     Event,
@@ -1922,18 +1923,29 @@ class WorldMemoryCommitService:
 
             envelope = commit_context
             proposals = commit_context.proposals
-            team = session.scalar(
-                select(Team)
-                .where(Team.id == task.team_id)
-                .with_for_update()
+            team = scalar_for_update(
+                session,
+                select(Team).where(Team.id == task.team_id),
+                model=Team,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                ),
+                params={"team_id": task.team_id},
             )
-            thread = session.scalar(
-                select(Thread)
-                .where(
+            thread = scalar_for_update(
+                session,
+                select(Thread).where(
                     Thread.id == commit_context.thread_id,
                     Thread.team_id == task.team_id,
-                )
-                .with_for_update()
+                ),
+                model=Thread,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
+                ),
+                params={
+                    "id": commit_context.thread_id,
+                    "team_id": task.team_id,
+                },
             )
             if team is None or team.status != "active":
                 return _record_rejected_for_actor(

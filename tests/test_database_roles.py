@@ -33,24 +33,33 @@ def test_database_roles_have_separated_effective_privileges() -> None:
                            rolcreatedb, rolreplication, rolbypassrls, rolcanlogin
                     FROM pg_roles
                     WHERE rolname IN (
-                        'watch_owner', 'watch_migrator', 'watch_runtime'
+                        'watch_owner', 'watch_migrator', 'watch_runtime',
+                        'watch_test_app'
                     )
                     """
                 )
             ).mappings().all()
             by_name = {row["rolname"]: row for row in roles}
-            if set(by_name) != {"watch_owner", "watch_migrator", "watch_runtime"}:
+            if set(by_name) != {
+                "watch_owner",
+                "watch_migrator",
+                "watch_runtime",
+                "watch_test_app",
+            }:
                 pytest.skip("Watch database roles have not been provisioned")
 
             owner = by_name["watch_owner"]
             migrator = by_name["watch_migrator"]
             runtime = by_name["watch_runtime"]
+            test_app = by_name["watch_test_app"]
 
             assert owner["rolcanlogin"] is False
             assert migrator["rolcanlogin"] is True
             assert migrator["rolinherit"] is False
             assert runtime["rolcanlogin"] is True
-            for role in (owner, migrator, runtime):
+            assert test_app["rolcanlogin"] is True
+            assert test_app["rolinherit"] is False
+            for role in (owner, migrator, runtime, test_app):
                 assert role["rolsuper"] is False
                 assert role["rolcreaterole"] is False
                 assert role["rolcreatedb"] is False
@@ -79,10 +88,12 @@ def test_database_roles_have_separated_effective_privileges() -> None:
                     JOIN pg_roles AS granted ON granted.oid = membership.roleid
                     JOIN pg_roles AS member ON member.oid = membership.member
                     WHERE granted.rolname IN (
-                        'watch_owner', 'watch_migrator', 'watch_runtime'
+                        'watch_owner', 'watch_migrator', 'watch_runtime',
+                        'watch_test_app'
                     )
                        OR member.rolname IN (
-                        'watch_owner', 'watch_migrator', 'watch_runtime'
+                        'watch_owner', 'watch_migrator', 'watch_runtime',
+                        'watch_test_app'
                     )
                     """
                 )
