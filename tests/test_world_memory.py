@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -319,7 +320,7 @@ def _create_pending_task(
     return task_id
 
 def test_operator_update_creates_low_hypothesis_and_verified_evidence(
-    session_factory, snapshot_store, r8_control_group
+    session_factory, snapshot_store, r8_control_group, request
 ):
     context = r8_control_group
     with session_factory() as session:
@@ -347,7 +348,12 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
             _quote_proposal(context, hypothesis_id),
         ],
     )
-    adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+    operator_session_factory = session_factory
+    if os.environ.get("WATCH_CG01_USE_APPLICATION_TEST_IDENTITY") == "1":
+        operator_session_factory = request.getfixturevalue(
+            "application_session_factory"
+        )
+    adapter = OperatorApplicationAdapter(operator_session_factory, snapshot_store)
 
     result = adapter.operator_update(_principal(context.team_id), request)
 
