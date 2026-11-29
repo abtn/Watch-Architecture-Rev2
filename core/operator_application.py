@@ -712,18 +712,30 @@ class OperatorApplicationAdapter:
                 raise OperatorApplicationError("operator_update_thread_not_found")
             team_id = thread.team_id
             _require_team_grant(principal, team_id, action=TASK_TYPE)
-            team = session.scalar(
-                select(Team).where(Team.id == team_id).with_for_update()
+            team = scalar_for_update(
+                session,
+                select(Team).where(Team.id == team_id),
+                model=Team,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                ),
+                params={"team_id": team_id},
             )
             if team is None:
                 raise OperatorApplicationError("operator_update_team_not_found")
 
             task_id = task_id_for_request(team_id, request.idempotency_key)
             existing = session.get(Task, task_id)
-            thread = session.scalar(
-                select(Thread)
-                .where(Thread.id == request.thread_id, Thread.team_id == team_id)
-                .with_for_update()
+            thread = scalar_for_update(
+                session,
+                select(Thread).where(
+                    Thread.id == request.thread_id, Thread.team_id == team_id
+                ),
+                model=Thread,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
+                ),
+                params={"id": request.thread_id, "team_id": team_id},
             )
             if thread is None:
                 raise OperatorApplicationError("operator_update_thread_not_available")
