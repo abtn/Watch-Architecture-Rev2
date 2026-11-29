@@ -13,6 +13,10 @@ The new run would be independently identified, linked to the historical attempt 
 
 No production runtime, schema, migration, grant, role, provider, retrieval/Context, triage, scoring, treatment, or R8-ready capability is in scope.
 
+## 1.1 Intervening Operator-supplied attempt — not a valid proposal execution
+
+On 2026-11-29, the Operator supplied console output for the selected CG-01 test. The actual checkout was clean at `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`, while this proposal requires `66e88ce09f6851af9bf04e9eeca9843c7c19ea60`. The observed SHA predates PR #236's native-output relay correction. The test passed (1 passed in 1.63s), and the console output includes the identity manifest, both database-role observations, static-check results, and cleanup confirmation. However, the attempt does not establish use of the corrected runner baseline. No formal Run ID, UTC timestamps, raw transcript/checksum, or sanitized excerpt were supplied; whether PowerShell transcription was active is unconfirmed. The attempt is recorded separately in [the CG-01 evidence-remediation attempt record](../testing.md#cg-01-evidence-remediation-attempt--conversation-preserved-record-2026-11-29) as **behavioral PASS; overall INCONCLUSIVE — EXECUTION PROVENANCE / EVIDENCE**. It does not satisfy this proposal, amend the historical 2026-11-28 record, or authorize a further attempt.
+
 ## 2. Proposed frozen execution
 
 - Scenario: `CG-01`.
@@ -63,4 +67,4 @@ The run must stop if it requires a live provider, persistent database, productio
 
 This document is a proposal, not authorization. Execution requires a separate explicit Operator decision that names the new Run ID, exact merged source SHA, command, image digest, evidence directory, and cleanup plan. Authorization for C-01 does not authorize CG-01, and vice versa.
 
-**Current decision:** no CG-01 execution is authorized. The historical CG-01 evidence package remains unchanged and INCONCLUSIVE.
+**Current decision:** no further CG-01 execution is authorized. The historical 2026-11-28 CG-01 evidence package remains unchanged and INCONCLUSIVE; the separate 2026-11-29 baseline-mismatched attempt is recorded as INCONCLUSIVE and does not satisfy this proposal.
