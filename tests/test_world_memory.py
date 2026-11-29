@@ -320,7 +320,7 @@ def _create_pending_task(
     return task_id
 
 def test_operator_update_creates_low_hypothesis_and_verified_evidence(
-    session_factory, snapshot_store, r8_control_group, request
+    session_factory, snapshot_store, r8_control_group, pytest_request
 ):
     context = r8_control_group
     with session_factory() as session:
@@ -350,7 +350,7 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
     )
     operator_session_factory = session_factory
     if os.environ.get("WATCH_CG01_USE_APPLICATION_TEST_IDENTITY") == "1":
-        operator_session_factory = request.getfixturevalue(
+        operator_session_factory = pytest_request.getfixturevalue(
             "application_session_factory"
         )
     adapter = OperatorApplicationAdapter(operator_session_factory, snapshot_store)
