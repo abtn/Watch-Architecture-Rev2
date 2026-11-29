@@ -69,14 +69,12 @@ def application_database_engine() -> Iterator[Engine]:
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
     engine = create_engine(database_url)
-    with engine.connect() as connection:
-        if connection.scalar(
-            text("SELECT current_user")
-        ) != "watch_test_app":
-            raise pytest.UsageError(
-                "WATCH_TEST_APP_DATABASE_URL must authenticate as watch_test_app"
-            )
     try:
+        with engine.connect() as connection:
+            if connection.scalar(text("SELECT current_user")) != "watch_test_app":
+                raise pytest.UsageError(
+                    "WATCH_TEST_APP_DATABASE_URL must authenticate as watch_test_app"
+                )
         yield engine
     finally:
         engine.dispose()
