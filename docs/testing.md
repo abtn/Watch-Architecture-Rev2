@@ -1714,7 +1714,7 @@ This run does not prove configured-source intake, Thread creation, retrieval/Con
 
 ## C-01 bounded technical run — execution record (2026-11-29)
 
-**Record status:** authorized bounded technical execution; targeted scenario and static checks passed; evidence reconciled. This is a technical test result, not formal R8 acceptance or R8-ready entry.
+**Record status:** authorized bounded technical execution; targeted scenario and static checks passed; overall result-recording protocol disposition **INCONCLUSIVE — EVIDENCE / OBSERVABILITY**. The raw transcript does not contain the required manifest line, and no sanitized human-readable excerpt was supplied. This is not a behavioral test failure or formal R8 acceptance.
 
 ### Run identity and frozen inputs
 
@@ -1734,6 +1734,7 @@ This run does not prove configured-source intake, Thread creation, retrieval/Con
 | Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
 | Evidence directory | `C:\Users\ABTN\Desktop\Watch-R8-Evidence\C-01` |
 | Raw transcript | `R8IT-C01-20261129T080231Z-01-transcript.txt` (4,918 bytes) |
+| Sanitized human-readable excerpt | Not supplied in the evidence provided for this record |
 | Transcript SHA-256 | `5B093FAF46669B58CF4CA4D86F4F49E70065C15AD4C270C2CBDF0C8B799ED57D` |
 
 Exact command executed:
@@ -1814,14 +1815,16 @@ R8_IDENTITY_MANIFEST={"identities": {"configured_origin_url": "https://news.exam
 | Team Experience | Zero before intake, after intake, after update, and after replay | All four manifest counts are 0 | PASS |
 | Cleanup | Container and attached anonymous volumes removed | Runner explicitly verified removal | PASS |
 | Environment restoration | Tracked environment variables restored exactly | Runner explicitly reported exact restoration | PASS |
-| Raw transcript | Original transcript retained and checksum verified | File exists, 4,918 bytes; SHA-256 independently recomputed and matches | PASS |
+| Raw transcript file | Original transcript retained and checksum verified | File exists, 4,918 bytes; SHA-256 independently recomputed and matches | PASS (file integrity only) |
+| Manifest in raw transcript | Exact generated `R8_IDENTITY_MANIFEST=` line must be present in raw log | Supplementary marker search did not find the line; manifest is preserved from the conversation output instead | NOT OBSERVED — protocol gap |
+| Sanitized human-readable excerpt | Full raw log plus sanitized excerpt retained | No sanitized excerpt was supplied | NOT OBSERVED — protocol gap |
 
 ### Transcript integrity qualification
 
-The raw transcript file was independently checked by the Operator after execution. It exists at the evidence path above, is 4,918 bytes, and its SHA-256 matches the checksum reported at transcript creation. The follow-up marker search found the run ID, source SHA, UTC timestamps, Alembic head/current, exit code, and cleanup marker. It found the migration/test observation command lines, but did not return the emitted observation values or an `R8_IDENTITY_MANIFEST=` line. Therefore, the full database observation values and manifest reproduced above are preserved from the original execution output pasted into the conversation; they are not independently established as transcript contents by the supplementary marker search. Do not describe the transcript as containing those output values. This qualification does not negate the observed test result, but it preserves the distinction between the raw transcript and conversation-captured output.
+The raw transcript file was independently checked by the Operator after execution. It exists at the evidence path above, is 4,918 bytes, and its SHA-256 matches the checksum reported at transcript creation. The follow-up marker search found the run ID, source SHA, UTC timestamps, Alembic head/current, exit code, and cleanup marker. It found the migration/test observation command lines, but did not return the emitted observation values or an `R8_IDENTITY_MANIFEST=` line. Therefore, the full database observation values and manifest reproduced above are preserved from the original execution output pasted into the conversation; they are not independently established as transcript contents. The required manifest-in-raw-log criterion is not met. A sanitized human-readable excerpt was also not supplied. These are evidence-protocol gaps; do not describe the transcript as containing the missing output or classify the overall run as PASS.
 
 ### Disposition and limitations
 
-**C-01 technical scenario disposition: PASS for the frozen bounded test contract.** The selected test, static checks, migration setup, connection identity observations, replay/cardinality assertions, cleanup, environment restoration, and transcript integrity all passed or were observed as required. Confidence value is established by the test assertion, not by a separately serialized manifest field.
+**Behavioral test disposition: PASS. Overall C-01 result-recording protocol disposition: INCONCLUSIVE — EVIDENCE / OBSERVABILITY.** The selected test passed, and the original pasted execution output includes the manifest and both database-observation values. However, the required manifest line was not found in the raw transcript, and a sanitized human-readable excerpt was not supplied. Under the accepted protocol, a run cannot be marked PASS while required evidence artifacts are missing. This is not a behavioral FAIL. Do not reconstruct or modify the raw transcript, and do not rerun this historical attempt merely to repair its evidence package. Any new attempt requires a new Run ID and separate explicit authorization.
 
-This result does not establish live network/provider behavior, Thread creation, retrieval/Context, retained-experience use, cross-origin canonicalization, triage/disposition, treatment, scoring, production host/runtime identity, or R8 readiness. It does not change the historical CG-01 INCONCLUSIVE disposition. The initial technical scope's two scenarios now have different recorded outcomes: CG-01 INCONCLUSIVE; C-01 PASS. Project state remains Pre-R8-ready. No formal/scored R8, treatment comparison, or broader campaign is authorized by this run.
+This result does not establish live network/provider behavior, Thread creation, retrieval/Context, retained-experience use, cross-origin canonicalization, triage/disposition, treatment, scoring, production host/runtime identity, or R8 readiness. It does not change the historical CG-01 INCONCLUSIVE disposition. The initial technical scope's two scenarios therefore remain **CG-01 INCONCLUSIVE; C-01 INCONCLUSIVE (behavioral test passed; evidence protocol incomplete)**. Project state remains Pre-R8-ready. No formal/scored R8, treatment comparison, or broader campaign is authorized by this run.
