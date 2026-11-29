@@ -137,7 +137,7 @@ This document freezes the selected scenario/proof contract and records the origi
 
 Recommended next sequence:
 1. **Completed in the PR #240 follow-up sequence:** reconcile this scope freeze with `docs/testing.md`, `PLAN.md`, and the CG-01 remediation specification so all CG-01 attempts and their distinct evidence dispositions are represented without changing the frozen scenario contract.
-2. Decide explicitly whether the two INCONCLUSIVE historical evidence packages are acceptable as bounded exploratory observations or whether a new, distinct evidence attempt is warranted. Do not silently downgrade the protocol requirements.
+2. Decide explicitly whether the original CG-01 and C-01 evidence packages, together with the two separately recorded CG-01 remediation observations, are sufficient for bounded exploratory purposes or whether a new, distinct evidence attempt is warranted. Do not silently downgrade the result-recording protocol requirements; the remediation observations do not convert either original scenario record to PASS.
 3. If a new attempt is warranted, prepare a separate remediation proposal with a new Run ID, exact source SHA and command, raw transcript capture that demonstrably retains the manifest and both DB observations, sanitized excerpt, expected/observed matrix, and cleanup proof. Obtain explicit authorization before execution. No historical run may be rerun or rewritten.
 4. Keep C-02, retrieval/Context, triage/disposition, production host/runtime, scoring, treatment comparison, and formal R8 behind their existing independent gates.
 5. Review R8-ready entry criteria and authorize the state transition separately; passing CI or recording bounded test output is not the transition.
