@@ -20,7 +20,7 @@ This change adds `watch_test_app`, a disposable-only login with narrowly scoped 
 | `watch_runtime` | Existing read-only role proof | SELECT-only; no DML or DDL |
 | `watch_test_app` | Application-path identity available to explicitly selected tests | NOINHERIT, NOSUPERUSER, no role memberships, no DDL, no database creation |
 
-`TEST_DATABASE_URL` intentionally remains the bootstrap URL for the broad existing test suite. `WATCH_TEST_APP_DATABASE_URL` is separate and is used only by the explicit `application_session_factory` fixture. That fixture sets `Session.info["watch_test_lock_helpers"] = True`; ordinary application sessions do not set it.
+`TEST_DATABASE_URL` intentionally remains the bootstrap URL for the broad existing test suite. `WATCH_TEST_APP_DATABASE_URL` is separate and is used only by the explicit `application_session_factory` fixture. That fixture sets `Session.info["watch_test_lock_helpers"] = True` and emits exactly one `APPLICATION_SESSION_ROLE_OBSERVATION=` from the first actual application Session connection in a test. Ordinary application sessions do not set the flag.
 
 ## 3. Application DML allow-list
 
