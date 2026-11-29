@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import scalar_for_update
 from core.control_room import (
     create_assess_knowledge_lifecycle_task,
     create_assess_knowledge_quality_task,
@@ -27,7 +28,6 @@ from core.learning_history import (
     knowledge_item_state,
     reconstruct_knowledge_item_history,
 )
-from core.database_locking import scalar_for_update
 from core.models import (
     ConfidenceChange,
     Evaluation,
