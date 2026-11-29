@@ -175,6 +175,21 @@ For each run, preserve:
 - Cleanup record and final disposition.
 - SHA-256 checksums for retained log/artifact files when practical.
 
+### 8.1 Native child-process output capture
+
+The disposable PostgreSQL runner invokes `uv`, Docker, and Python as native child processes. Its checked-command helper must merge each checked command's stdout and stderr and relay every emitted line through PowerShell `Write-Host`, then record the native exit code as `NATIVE_COMMAND_EXIT_CODE=<integer>`. Do not rely on an unconsumed native stdout stream being included in a PowerShell transcript. Keep the relay streaming; do not suppress, parse-and-reconstruct, or selectively filter the scenario output.
+
+For a scenario invocation:
+
+1. Start the PowerShell transcript before invoking the runner and stop it in a `finally` block.
+2. Run the exact scenario node with pytest capture disabled (`-s`).
+3. After the runner exits, verify the raw transcript contains exactly one `R8_IDENTITY_MANIFEST=` line for the selected scenario. Parse a copy of the JSON suffix with `ConvertFrom-Json` to validate syntax; preserve the original line byte-for-byte in the raw transcript and evidence record.
+4. Verify the transcript contains exactly one each of `MIGRATION_DATABASE_ROLE_OBSERVATION=` and `TEST_DATABASE_ROLE_OBSERVATION=` for runs using the current disposable runner. Preserve the complete emitted values; do not infer them from connection configuration.
+5. Verify the expected `NATIVE_COMMAND_EXIT_CODE=` markers and final cleanup/environment-restoration messages. A missing required marker is an evidence-capture failure, not a reason to reconstruct the missing line.
+6. Stop and checksum the raw transcript before creating the sanitized excerpt. Extract relevant lines into a separate excerpt file; record any redactions and checksum both files. Never alter the raw transcript.
+
+The runner's host relay makes native output eligible for PowerShell transcription; it does not prove that a particular transcript captured the output. The post-run marker-count and JSON checks remain mandatory. A transcript missing any required observation cannot support PASS.
+
 Use immutable artifact names containing Run ID and evidence ID. Do not edit raw logs; create a separate sanitized copy and record what was redacted. Do not put secrets in artifacts. Avoid retaining unrelated user or environment data.
 
 ## 9. Cleanup and closure
