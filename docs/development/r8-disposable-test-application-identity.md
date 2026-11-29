@@ -24,7 +24,7 @@ This change adds `watch_test_app`, a disposable-only login with narrowly scoped 
 
 ## 3. Application DML allow-list
 
-The grant script runs after Alembic against the fresh disposable database. It grants SELECT on application tables and only these write capabilities:
+The grant script runs after Alembic against the fresh disposable database. It fails closed unless `WATCH_DISPOSABLE_TEST_DB=1` is explicitly supplied and both the administrator and app URLs identify the same approved disposable target (`watch_local_disposable` for the PowerShell runner or `watch_ci` for hosted CI). The app URL must use `watch_test_app`; an arbitrary database name, host, port, or login is rejected before opening a database connection. The marker is set only by the disposable runner and CI job and is included in the runner's exact environment-restoration contract. It grants SELECT on application tables and only these write capabilities:
 
 - Task: column-level INSERT for the frozen Task producer fields; UPDATE only `status`, `attempt_count`, and `completed_at`.
 - Event: column-level INSERT only.
