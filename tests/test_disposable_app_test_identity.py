@@ -150,6 +150,69 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             )
         ) is False
 
+        functions = connection.execute(
+            text(
+                """
+                SELECT procedure.proname,
+                       procedure.prosecdef,
+                       pg_get_userbyid(procedure.proowner) AS owner,
+                       procedure.proconfig,
+                       EXISTS (
+                           SELECT 1
+                           FROM aclexplode(
+                               COALESCE(
+                                   procedure.proacl,
+                                   acldefault('f', procedure.proowner)
+                               )
+                           ) AS acl
+                           WHERE acl.grantee = 0
+                             AND acl.privilege_type = 'EXECUTE'
+                       ) AS public_execute
+                FROM pg_proc AS procedure
+                JOIN pg_namespace AS namespace
+                  ON namespace.oid = procedure.pronamespace
+                WHERE namespace.nspname = 'watch_test_locks'
+                ORDER BY procedure.proname
+                """
+            )
+        ).mappings().all()
+        assert len(functions) == 6
+        for function in functions:
+            assert function["prosecdef"] is True
+            assert function["owner"] == "watch_owner"
+            assert function["proconfig"] is not None
+            assert any(
+                setting == "search_path=pg_catalog, public"
+                for setting in function["proconfig"]
+            )
+            assert function["public_execute"] is False
+            assert connection.scalar(
+                text(
+                    "SELECT has_function_privilege("
+                    "current_user, :function, 'EXECUTE')"
+                ),
+                {
+                    "function": (
+                        f"watch_test_locks.{function['proname']}("
+                        + {
+                            "lock_team": "uuid,boolean",
+                            "lock_team_policy": "uuid,integer,boolean",
+                            "lock_team_policies": "uuid",
+                            "lock_thread": "uuid,uuid",
+                            "lock_objective": "uuid,boolean",
+                            "lock_event": "uuid,boolean",
+                        }[function["proname"]]
+                        + ")"
+                    )
+                },
+            )
+        assert connection.scalar(
+            text(
+                "SELECT pg_get_userbyid(nspowner) = 'watch_owner' "
+                "FROM pg_namespace WHERE nspname = 'watch_test_locks'"
+            )
+        )
+
         with pytest.raises(DBAPIError):
             connection.execute(
                 text("SELECT * FROM public.teams WHERE false FOR UPDATE")
