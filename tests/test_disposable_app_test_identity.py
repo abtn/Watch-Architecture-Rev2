@@ -34,6 +34,21 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             text("SELECT has_schema_privilege(current_user, 'public', 'CREATE')")
         ) is False
 
+        tables = connection.scalars(
+            text(
+                "SELECT tablename FROM pg_tables "
+                "WHERE schemaname = 'public' ORDER BY tablename"
+            )
+        ).all()
+        for table in tables:
+            for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                assert connection.scalar(
+                    text(
+                        "SELECT has_table_privilege(current_user, :table, :privilege)"
+                    ),
+                    {"table": f"public.{table}", "privilege": privilege},
+                ) is False
+
         for table in ("teams", "team_policies", "threads", "objectives", "events"):
             assert connection.scalar(
                 text("SELECT has_table_privilege(current_user, :table, 'SELECT')"),
@@ -91,6 +106,30 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 "current_user, 'public.tasks', 'id', 'INSERT')"
             )
         )
+        assert connection.scalar(
+            text(
+                "SELECT has_column_privilege("
+                "current_user, 'public.plans', 'status', 'UPDATE')"
+            )
+        )
+        assert connection.scalar(
+            text(
+                "SELECT has_column_privilege("
+                "current_user, 'public.hypotheses', 'status', 'UPDATE')"
+            )
+        )
+        assert connection.scalar(
+            text(
+                "SELECT has_column_privilege("
+                "current_user, 'public.plans', 'id', 'UPDATE')"
+            )
+        ) is False
+        assert connection.scalar(
+            text(
+                "SELECT has_column_privilege("
+                "current_user, 'public.hypotheses', 'id', 'UPDATE')"
+            )
+        ) is False
         assert connection.scalar(
             text(
                 "SELECT has_table_privilege("
