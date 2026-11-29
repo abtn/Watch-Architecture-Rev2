@@ -16,7 +16,6 @@ from core.database_locking import scalar_for_update, scalars_for_update
 from core.models import Event, Objective, Task, Team, TeamPolicy, Thread
 
 
-
 @dataclass(frozen=True)
 class LockTestContext:
     team_id: UUID
@@ -312,27 +311,27 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
 
             team = scalar_for_update(
                 app,
-                select(Team).where(Team.id == world_memory_context.team_id),
+                select(Team).where(Team.id == lock_test_context.team_id),
                 model=Team,
                 test_lock_sql=(
                     "SELECT * FROM watch_test_locks.lock_team(:id, true)"
                 ),
-                params={"id": world_memory_context.team_id},
+                params={"id": lock_test_context.team_id},
             )
             shared_team = scalar_for_update(
                 app,
-                select(Team).where(Team.id == world_memory_context.team_id),
+                select(Team).where(Team.id == lock_test_context.team_id),
                 model=Team,
                 read=True,
                 test_lock_sql=(
                     "SELECT * FROM watch_test_locks.lock_team(:id, false)"
                 ),
-                params={"id": world_memory_context.team_id},
+                params={"id": lock_test_context.team_id},
             )
             policy = scalar_for_update(
                 app,
                 select(TeamPolicy).where(
-                    TeamPolicy.team_id == world_memory_context.team_id,
+                    TeamPolicy.team_id == lock_test_context.team_id,
                     TeamPolicy.version == 1,
                 ),
                 model=TeamPolicy,
@@ -341,12 +340,12 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                     "SELECT * FROM watch_test_locks.lock_team_policy("
                     ":team_id, :version, false)"
                 ),
-                params={"team_id": world_memory_context.team_id, "version": 1},
+                params={"team_id": lock_test_context.team_id, "version": 1},
             )
             latest_policy = scalar_for_update(
                 app,
                 select(TeamPolicy)
-                .where(TeamPolicy.team_id == world_memory_context.team_id)
+                .where(TeamPolicy.team_id == lock_test_context.team_id)
                 .order_by(TeamPolicy.version.desc())
                 .limit(1),
                 model=TeamPolicy,
@@ -355,35 +354,35 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                     "SELECT * FROM watch_test_locks.lock_team_policy("
                     ":team_id, NULL, true)"
                 ),
-                params={"team_id": world_memory_context.team_id},
+                params={"team_id": lock_test_context.team_id},
             )
             all_policies = list(
                 scalars_for_update(
                     app,
                     select(TeamPolicy)
-                    .where(TeamPolicy.team_id == world_memory_context.team_id)
+                    .where(TeamPolicy.team_id == lock_test_context.team_id)
                     .order_by(TeamPolicy.id),
                     model=TeamPolicy,
                     read=True,
                     test_lock_sql=(
                         "SELECT * FROM watch_test_locks.lock_team_policies(:team_id)"
                     ),
-                    params={"team_id": world_memory_context.team_id},
+                    params={"team_id": lock_test_context.team_id},
                 )
             )
             thread = scalar_for_update(
                 app,
                 select(Thread).where(
                     Thread.id == lock_test_context.thread_id,
-                    Thread.team_id == world_memory_context.team_id,
+                    Thread.team_id == lock_test_context.team_id,
                 ),
                 model=Thread,
                 test_lock_sql=(
                     "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
                 ),
                 params={
-                    "id": world_memory_context.thread_id,
-                    "team_id": world_memory_context.team_id,
+                    "id": lock_test_context.thread_id,
+                    "team_id": lock_test_context.team_id,
                 },
             )
             objective = scalar_for_update(
@@ -429,7 +428,7 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                 with pytest.raises(DBAPIError):
                     competing.execute(
                         select(Team)
-                        .where(Team.id == world_memory_context.team_id)
+                        .where(Team.id == lock_test_context.team_id)
                         .with_for_update(nowait=True)
                     )
                 competing.rollback()
@@ -437,7 +436,7 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
         with session_factory() as after_commit:
             assert after_commit.scalar(
                 select(Team)
-                .where(Team.id == world_memory_context.team_id)
+                .where(Team.id == lock_test_context.team_id)
                 .with_for_update(nowait=True)
             ) is not None
     finally:
