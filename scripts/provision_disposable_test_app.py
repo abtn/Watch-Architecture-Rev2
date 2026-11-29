@@ -100,8 +100,9 @@ def main() -> int:
                     (
                         "tasks",
                         "INSERT",
-                        "id, team_id, task_type, status, attempt_count, policy_version, "
-                        "objective_id, plan_id, plan_action_id, allowed_writes, budget, "
+                        "id, team_id, task_type, status, attempt_count, "
+                        "policy_version, objective_id, plan_id, plan_action_id, "
+                        "allowed_writes, budget, "
                         "completed_at, max_attempts",
                     ),
                     ("tasks", "UPDATE", "status, attempt_count, completed_at"),
@@ -113,14 +114,15 @@ def main() -> int:
                     (
                         "signals",
                         "INSERT",
-                        "id, domain, source_type, origin_url, fetched_at, content_hash, "
-                        "snapshot_ref",
+                        "id, domain, source_type, origin_url, fetched_at, "
+                        "content_hash, snapshot_ref",
                     ),
                     (
                         "plans",
                         "INSERT",
-                        "id, team_id, objective_id, created_by_task_id, accepted_event_id, "
-                        "proposal_hash, assessment_basis, assessment_created_at, budget, "
+                        "id, team_id, objective_id, created_by_task_id, "
+                        "accepted_event_id, proposal_hash, assessment_basis, "
+                        "assessment_created_at, budget, "
                         "completion_condition, status",
                     ),
                     (
@@ -132,8 +134,8 @@ def main() -> int:
                     (
                         "outcomes",
                         "INSERT",
-                        "id, team_id, subject_kind, subject_id, outcome_type, expected, "
-                        "observation_snapshot_ref, observation_hash, observed_at, "
+                        "id, team_id, subject_kind, subject_id, outcome_type, "
+                        "expected, observation_snapshot_ref, observation_hash, observed_at, "
                         "recorded_by_task_id",
                     ),
                     (
