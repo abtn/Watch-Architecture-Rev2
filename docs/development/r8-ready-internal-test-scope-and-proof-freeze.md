@@ -1,9 +1,9 @@
 # R8 initial internal-test scope and proof freeze
 
-**Status:** initial CG-01 + C-01 scope and proof contract remain frozen; both bounded technical attempts are recorded, and both overall evidence dispositions are INCONCLUSIVE.
+**Status:** initial CG-01 + C-01 scope and proof contract remain frozen. Each scenario has one original bounded technical execution; CG-01 also has two separately recorded remediation attempts. All overall evidence dispositions remain INCONCLUSIVE.
 **Development state:** Pre-R8-ready. This document does not declare R8-ready entry, formal R8, scored RWN-01 execution, or production readiness.
 **Decision:** initial scope is CG-01 + C-01. Model-assisted C-02 and retained-experience/retrieval tests are deferred.
-**Contract baseline:** PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2`. The C-01 executable run used the separately pinned source SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`; later documentation-only merges do not change that executable baseline. Current main includes the evidence record through PR #234 merge `2c328ec109342eaec5e0d511ad224bcdf421bf39`.
+**Contract baseline:** PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2`. The C-01 executable run used the separately pinned source SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`; later documentation-only merges do not change that executable baseline. Current main includes the corrected-baseline CG-01 remediation record through PR #240 merge `8d3d692dfe9b4a71381d3a815a76e9f52e82d6fa`.
 **Authority:** PLAN.md, [R8 development states](r8-development-states.md), [Path A scope and capability matrix](r8-ready-scope-and-capability-matrix.md), [CG-01 foundation plan](r8-ready-internal-test-foundation-plan.md), and [C-01 scenario freeze](r8-ready-c01-one-source-scenario-freeze.md).
 
 ## 1. Decision and interpretation
@@ -59,14 +59,16 @@ This selection does not freeze the entire R8-ready feature set or waive any pred
 
 ### 2.3 Recorded execution results and evidence dispositions
 
-The frozen scenarios have each had one bounded technical execution. These are historical records, not standing authorization to repeat either scenario.
+Each frozen scenario has one original bounded technical execution. CG-01 additionally has two separately recorded remediation attempts: one at a baseline predating the corrected runner, and one at the corrected PR #236 baseline. These are distinct historical records, not standing authorization to repeat either scenario.
 
 | Scenario | Run | Behavioral result | Overall evidence disposition | Canonical record |
 |---|---|---|---|---|
 | CG-01 | `R8IT-CG01-20261128T1812Z-01`, source `19a46fef615c5b4c1d18cd8092d6e70b7dbaa1b4` | Selected test passed; one request/commit/completion Event, one EvidenceLink, exact replay identity, zero TeamExperienceChunk at all recorded checkpoints | **INCONCLUSIVE** — original PowerShell transcript was not retained; the local console file is a manually authored summary; required environment/connection/Alembic observations are incomplete. Manifest is preserved from conversation-captured output, not a raw transcript. | `docs/testing.md`, CG-01 bounded technical run record (2026-11-28) |
+| CG-01 remediation — baseline mismatch | No formal Run ID; source `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` | **PASS** — selected test 1 passed in 1.63s; console output included manifest, DB-role observations, static checks and cleanup | **INCONCLUSIVE — EXECUTION PROVENANCE / EVIDENCE** — source predates PR #236 corrected native-output relay; no formal Run ID, timestamps, raw transcript/checksum or sanitized excerpt; transcription status unconfirmed. Does not satisfy corrected-baseline specification. | `docs/testing.md` and `docs/development/r8-cg01-evidence-remediation-proposal.md` §1.1 |
+| CG-01 remediation — corrected baseline | Tracking identifier `CG01-REMEDIATION-20261129-PR236-01` (not a formal Run ID); source `66e88ce09f6851af9bf04e9eeca9843c7c19ea60` | **PASS** — selected test 1 passed in 0.85s; corrected runner emitted manifest, both DB-role observations, native exit markers; Alembic/static checks and cleanup passed | **INCONCLUSIVE — EVIDENCE** — no formal Run ID, UTC timestamps, raw transcript/checksum or sanitized excerpt/checksum supplied. Console output is not represented as a verified transcript. | `docs/testing.md`, corrected-runner remediation attempt record (2026-11-29), and remediation specification §1.2 |
 | C-01 | `R8IT-C01-20261129T080231Z-01`, source `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd` | **PASS** — targeted test 1 passed in 2.11s; Ruff/Mypy, migration/head checks, both DB identity observations, replay/cardinality assertions, cleanup and environment restoration passed | **INCONCLUSIVE — EVIDENCE / OBSERVABILITY** — required `R8_IDENTITY_MANIFEST=` line was not found in the checksummed raw transcript; no sanitized human-readable excerpt was supplied. Manifest and observation values are preserved from the original conversation-captured output, not represented as transcript contents. | `docs/testing.md`, C-01 bounded technical run execution record (2026-11-29) |
 
-The combined initial technical scope is **not fully passed**. Do not edit or reconstruct either historical evidence package, and do not rerun either historical attempt merely to repair its record. Any new attempt is a distinct run with a new Run ID, exact source/command/evidence plan, and separate explicit authorization. These results do not authorize a broader campaign.
+The combined initial technical scope is **not fully passed**. Do not edit or reconstruct any historical evidence package, and do not rerun any recorded attempt merely to repair its record. Any new attempt is a distinct run with a new Run ID, exact source/command/evidence plan, and separate explicit authorization. These results do not authorize a broader campaign.
 
 ## 3. Current capability-to-proof matrix
 
@@ -131,13 +133,27 @@ A stop is a design/requirements finding, not permission to weaken the expected b
 
 ## 7. Next steps and authorization boundary
 
-This document freezes the selected scenario/proof contract and records the result of the two bounded attempts. The result-recording protocol is accepted and merged by PR #224; the C-01 execution evidence record was reconciled by PR #234. Protocol acceptance and documentation merges do not authorize further execution.
+This document freezes the selected scenario/proof contract and records the original CG-01/C-01 executions plus both CG-01 remediation attempts. The result-recording protocol is accepted and merged by PR #224; C-01 evidence was reconciled by PR #234; the corrected-baseline CG-01 remediation record was reconciled by PR #240. Protocol acceptance and documentation merges do not authorize further execution.
 
-Recommended next sequence:
-1. Perform a final cross-record consistency review of this scope freeze, `docs/testing.md`, `PLAN.md`, the bounded-run proposal, and the accepted result-recording protocol against the exact merged source/test baselines.
-2. Decide explicitly whether the two INCONCLUSIVE historical evidence packages are acceptable as bounded exploratory observations or whether a new, distinct evidence attempt is warranted. Do not silently downgrade the protocol requirements.
-3. If a new attempt is warranted, prepare a separate remediation proposal with a new Run ID, exact source SHA and command, raw transcript capture that demonstrably retains the manifest and both DB observations, sanitized excerpt, expected/observed matrix, and cleanup proof. Obtain explicit authorization before execution. No historical run may be rerun or rewritten.
+### 7.1 Evidence sufficiency decision — bounded exploratory use
+
+**Decision: accept the existing observations as sufficient for bounded exploratory engineering use; do not authorize new CG-01 or C-01 executions at this stage.**
+
+This acceptance is deliberately limited:
+- The behavioral PASS observations may inform architecture investigation, implementation planning, debugging, and narrowly scoped engineering decisions about the paths actually exercised.
+- All original and remediation execution records retain their existing overall **INCONCLUSIVE** protocol dispositions. No record is promoted to formal PASS, and the two CG-01 remediation attempts do not replace or upgrade the original CG-01 record.
+- The combined CG-01 + C-01 initial technical scope remains **not fully passed**. This decision is not scenario closeout, R8-ready entry, formal R8 acceptance, production confidence, a treatment/value conclusion, or authorization for a broader campaign.
+- Missing evidence must not be reconstructed from conversation output or silently waived. Existing raw artifacts remain immutable.
+- A new execution is warranted only if a future milestone or acceptance decision specifically requires protocol-level scenario PASS, or if a demonstrated behavioral defect or changed executable contract makes a fresh test necessary. In that case, prepare a new run packet, assign a new formal Run ID, pin the exact source and command, demonstrate raw transcript capture of the manifest and both DB observations, retain the sanitized excerpt and checksums, and obtain separate explicit authorization before each scenario execution.
+
+The rationale is that the current observations are useful and sufficiently grounded for exploratory decisions, while their evidence gaps prevent the stronger formal acceptance claim. Re-running solely to repair historical records would not change those historical records and is not justified now.
+
+### 7.2 Remaining sequence and authorization boundary
+
+1. **Completed:** reconcile this scope freeze with `docs/testing.md`, `PLAN.md`, and the CG-01 remediation specification so all CG-01 attempts and their distinct evidence dispositions are represented without changing the frozen scenario contract.
+2. **Decision recorded above:** existing observations accepted for bounded exploratory use; no new evidence attempts authorized now.
+3. If a future formal acceptance gate requires new evidence, prepare separate CG-01 and C-01 run packets with new formal Run IDs, exact source SHAs and commands, verified raw transcript capture, manifest and DB observations, sanitized excerpts, expected/observed matrices, checksums, and cleanup proof. Obtain separate explicit authorization before execution. Never rerun or rewrite a historical attempt.
 4. Keep C-02, retrieval/Context, triage/disposition, production host/runtime, scoring, treatment comparison, and formal R8 behind their existing independent gates.
 5. Review R8-ready entry criteria and authorize the state transition separately; passing CI or recording bounded test output is not the transition.
 
-**Current disposition:** CG-01 INCONCLUSIVE; C-01 behavioral test PASS but overall evidence protocol INCONCLUSIVE; combined initial scope not fully passed. Project state remains Pre-R8-ready.
+**Current disposition:** original CG-01 run INCONCLUSIVE; both CG-01 remediation attempts are behaviorally PASS but overall INCONCLUSIVE for their distinct evidence/provenance gaps; C-01 behavioral test PASS but overall evidence protocol INCONCLUSIVE. The combined initial scope is not fully passed. Project state remains Pre-R8-ready.
