@@ -57,6 +57,14 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 ),
                 {"table": f"public.{table}"},
             )
+            assert connection.scalar(
+                text("SELECT has_table_privilege(current_user, :table, 'UPDATE')"),
+                {"table": f"public.{table}"},
+            ) is False
+            assert connection.scalar(
+                text("SELECT has_table_privilege(current_user, :table, 'INSERT')"),
+                {"table": f"public.{table}"},
+            ) is False
         assert connection.scalar(
             text(
                 "SELECT has_column_privilege("
@@ -67,6 +75,26 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             text(
                 "SELECT has_column_privilege("
                 "current_user, 'public.tasks', 'id', 'UPDATE')"
+            )
+        ) is False
+        for column in ("signal_id", "identity_version"):
+            assert connection.scalar(
+                text(
+                    "SELECT has_column_privilege("
+                    "current_user, 'public.tasks', :column, 'INSERT')"
+                ),
+                {"column": column},
+            ) is False
+        assert connection.scalar(
+            text(
+                "SELECT has_column_privilege("
+                "current_user, 'public.tasks', 'id', 'INSERT')"
+            )
+        )
+        assert connection.scalar(
+            text(
+                "SELECT has_table_privilege("
+                "current_user, 'public.confidence_changes', 'INSERT')"
             )
         ) is False
 
