@@ -16,6 +16,7 @@ from uuid import UUID, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import scalar_for_update
 from core.control_room import (
     create_approve_learning_change_task,
     create_operator_update_task,
@@ -210,16 +211,28 @@ class OperatorApplicationAdapter:
             )
 
             # Lock order is Team -> Thread -> TeamPolicy/Task/Event.
-            team = session.scalar(
-                select(Team).where(Team.id == team_id).with_for_update()
+            team = scalar_for_update(
+                session,
+                select(Team).where(Team.id == team_id),
+                model=Team,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                ),
+                params={"team_id": team_id},
             )
             if team is None or team.status != "active":
                 raise OperatorApplicationError("update_thread_team_not_active")
 
-            thread = session.scalar(
-                select(Thread)
-                .where(Thread.id == request.thread_id, Thread.team_id == team_id)
-                .with_for_update()
+            thread = scalar_for_update(
+                session,
+                select(Thread).where(
+                    Thread.id == request.thread_id, Thread.team_id == team_id
+                ),
+                model=Thread,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
+                ),
+                params={"id": request.thread_id, "team_id": team_id},
             )
             if thread is None or thread.status == "resolved":
                 raise OperatorApplicationError(
@@ -268,12 +281,19 @@ class OperatorApplicationAdapter:
                     replayed=True,
                 )
 
-            policy = session.scalar(
+            policy = scalar_for_update(
+                session,
                 select(TeamPolicy)
                 .where(TeamPolicy.team_id == team_id)
                 .order_by(TeamPolicy.version.desc())
-                .limit(1)
-                .with_for_update(read=True)
+                .limit(1),
+                model=TeamPolicy,
+                read=True,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, NULL, true)"
+                ),
+                params={"team_id": team_id},
             )
             if policy is None:
                 raise OperatorApplicationError("team_policy_missing")
@@ -522,10 +542,14 @@ class OperatorApplicationAdapter:
                     "learning_change_not_proposed"
                 )
 
-            team = session.scalar(
-                select(Team)
-                .where(Team.id == team_id)
-                .with_for_update()
+            team = scalar_for_update(
+                session,
+                select(Team).where(Team.id == team_id),
+                model=Team,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                ),
+                params={"team_id": team_id},
             )
             if team is None:
                 raise OperatorApplicationError("team_not_found")
@@ -713,12 +737,19 @@ class OperatorApplicationAdapter:
             else:
                 if team.status != "active":
                     raise OperatorApplicationError("operator_update_team_not_active")
-                policy = session.scalar(
+                policy = scalar_for_update(
+                    session,
                     select(TeamPolicy)
                     .where(TeamPolicy.team_id == team_id)
                     .order_by(TeamPolicy.version.desc())
-                    .limit(1)
-                    .with_for_update(read=True)
+                    .limit(1),
+                    model=TeamPolicy,
+                    read=True,
+                    test_lock_sql=(
+                        "SELECT * FROM watch_test_locks.lock_team_policy("
+                        ":team_id, NULL, true)"
+                    ),
+                    params={"team_id": team_id},
                 )
                 if policy is None:
                     raise OperatorApplicationError("team_policy_missing")
