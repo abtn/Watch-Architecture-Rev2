@@ -64,7 +64,11 @@ try {
     $adminDatabaseUrl = "postgresql+psycopg://" + $adminUser + ":" + $adminPassword + "@127.0.0.1:" + $hostPort + "/" + $database
     $migratorDatabaseUrl = "postgresql+psycopg://watch_migrator:" + $migratorPassword + "@127.0.0.1:" + $hostPort + "/" + $database
     $testAppDatabaseUrl = "postgresql+psycopg://watch_test_app:" + $testAppPassword + "@127.0.0.1:" + $hostPort + "/" + $database
-    if ($adminDatabaseUrl -match "/watch(?:[/?]|$)" -or $migratorDatabaseUrl -match "/watch(?:[/?]|$)") {
+    if (
+        $adminDatabaseUrl -match "/watch(?:[/?]|$)" -or
+        $migratorDatabaseUrl -match "/watch(?:[/?]|$)" -or
+        $testAppDatabaseUrl -match "/watch(?:[/?]|$)"
+    ) {
         throw "Refusing to use persistent database 'watch'."
     }
 
