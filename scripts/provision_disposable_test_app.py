@@ -217,6 +217,21 @@ def main() -> int:
                     $function$
                     """,
                     """
+                    CREATE FUNCTION watch_test_locks.lock_team_policies(
+                        p_team_id uuid
+                    ) RETURNS SETOF public.team_policies
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, public
+                    AS $function$
+                    BEGIN
+                        RETURN QUERY
+                            SELECT * FROM public.team_policies
+                            WHERE team_id = p_team_id
+                            ORDER BY id FOR SHARE;
+                    END
+                    $function$
+                    """,
+                    """
                     CREATE FUNCTION watch_test_locks.lock_thread(
                         p_id uuid, p_team_id uuid
                     ) RETURNS SETOF public.threads
@@ -278,6 +293,7 @@ def main() -> int:
                 for name in (
                     "lock_team",
                     "lock_team_policy",
+                    "lock_team_policies",
                     "lock_thread",
                     "lock_objective",
                     "lock_event",
@@ -289,6 +305,8 @@ def main() -> int:
                             if name in {"lock_team", "lock_objective", "lock_event"}
                             else "uuid, integer, boolean"
                             if name == "lock_team_policy"
+                            else "uuid"
+                            if name == "lock_team_policies"
                             else "uuid, uuid"
                         )
                         + ") OWNER TO watch_owner"
