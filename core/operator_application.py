@@ -16,12 +16,12 @@ from uuid import UUID, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.database_locking import scalar_for_update
 from core.control_room import (
     create_approve_learning_change_task,
     create_operator_update_task,
     create_update_thread_task,
 )
+from core.database_locking import scalar_for_update
 from core.knowledge_approval import (
     KnowledgeApprovalBindingError,
     build_approval_binding,
