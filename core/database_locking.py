@@ -53,7 +53,7 @@ def scalars_for_update(
     model: type[_ModelT],
     read: bool = False,
     test_lock_sql: str | None = None,
-    params: Mapping[str, object] | None = None,
+    params: Mapping[str, Any] | None = None,
 ) -> ScalarResult[_ModelT]:
     """Load an ordered row set while preserving its requested lock mode."""
     if session.info.get(_TEST_LOCK_HELPERS_INFO_KEY):
