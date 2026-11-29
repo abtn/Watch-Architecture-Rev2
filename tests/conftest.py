@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from _database_config import resolve_test_database_url
-from sqlalchemy import Engine, create_engine, delete, text
+from sqlalchemy import Engine, create_engine, delete, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.ingestion import IngestionProposal
@@ -80,15 +80,43 @@ def application_database_engine() -> Iterator[Engine]:
         engine.dispose()
 
 
+class ApplicationTestSession(Session):
+    """Session class isolated for disposable application-role observations."""
+
+
 @pytest.fixture
 def application_session_factory(
     application_database_engine: Engine,
-) -> sessionmaker[Session]:
-    return sessionmaker(
-        application_database_engine,
-        expire_on_commit=False,
-        info={"watch_test_lock_helpers": True},
+) -> Iterator[sessionmaker[Session]]:
+    observed = False
+
+    def observe_application_identity(session, transaction, connection) -> None:
+        nonlocal observed
+        if observed:
+            return
+        row = connection.execute(
+            text("SELECT session_user, current_user, version()")
+        ).one()
+        print(
+            "APPLICATION_SESSION_ROLE_OBSERVATION="
+            + json.dumps(list(row))
+        )
+        observed = True
+
+    event.listen(
+        ApplicationTestSession, "after_begin", observe_application_identity
     )
+    try:
+        yield sessionmaker(
+            bind=application_database_engine,
+            class_=ApplicationTestSession,
+            expire_on_commit=False,
+            info={"watch_test_lock_helpers": True},
+        )
+    finally:
+        event.remove(
+            ApplicationTestSession, "after_begin", observe_application_identity
+        )
 
 
 @pytest.fixture
