@@ -10,13 +10,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from _database_config import resolve_test_database_url
+from network_isolation import install_loopback_only_network_guard
 from sqlalchemy import Engine, create_engine, delete, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.ingestion import IngestionProposal
 from core.models import Event, Objective, Signal, Task, Team, TeamPolicy
 from core.snapshot_store import SnapshotStore
-from network_isolation import install_loopback_only_network_guard
 
 
 @dataclass(frozen=True)
