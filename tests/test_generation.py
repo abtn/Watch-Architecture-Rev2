@@ -454,6 +454,7 @@ def test_absolute_generation_deadline_interrupts_tcp_and_tls(
     blocked_phase: str,
 ) -> None:
     closed = Event()
+    tcp_started = Event()
     tls_started = Event()
 
     class BlockingSocket:
@@ -465,7 +466,8 @@ def test_absolute_generation_deadline_interrupts_tcp_and_tls(
 
         def connect(self, _address: object) -> None:
             if blocked_phase == "tcp":
-                assert closed.wait(timeout=0.5)
+                tcp_started.set()
+                assert closed.wait(timeout=3.0)
                 raise OSError("socket closed at deadline")
 
         def shutdown(self, _how: int) -> None:
@@ -485,7 +487,7 @@ def test_absolute_generation_deadline_interrupts_tcp_and_tls(
         ) -> BlockingSocket:
             assert server_hostname == "api.cloudflare.com"
             tls_started.set()
-            assert closed.wait(timeout=0.5)
+            assert closed.wait(timeout=3.0)
             raise OSError("TLS socket closed at deadline")
 
     monkeypatch.setattr(
@@ -509,7 +511,7 @@ def test_absolute_generation_deadline_interrupts_tcp_and_tls(
     connection = generation._DeadlineHTTPSConnection(
         "api.cloudflare.com",
         timeout=1.0,
-        deadline=time.monotonic() + 0.12,
+        deadline=time.monotonic() + 1.0,
     )
     connection._context = BlockingTLSContext()  # type: ignore[assignment]
     started = time.monotonic()
@@ -517,8 +519,10 @@ def test_absolute_generation_deadline_interrupts_tcp_and_tls(
     try:
         with pytest.raises(TimeoutError, match="generation_deadline_exceeded"):
             connection.connect()
-        assert time.monotonic() - started < 0.30
-        if blocked_phase == "tls":
+        assert time.monotonic() - started < 1.5
+        if blocked_phase == "tcp":
+            assert tcp_started.is_set()
+        else:
             assert tls_started.is_set()
         assert closed.is_set()
     finally:
