@@ -21,7 +21,7 @@ Historical attempt records are immutable and remain in `docs/testing.md` and `PL
 
 | Element | Pin |
 |---|---|
-| Executable source baseline | `8b024168dea4807c935144c50187c8c14463d69e` (PR #255 squash merge) |
+| Executable source baseline | `696905b9898783938dd726947e689295e31d8506` (PR #258 squash merge) |
 | CG-01 scope/proof freeze | PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2` |
 | Result-recording protocol | PR #224 merge `6c9732b41f3a701ecb11ce2b4bbab7a6e40badc4` |
 | Disposable PostgreSQL runner | PR #225 merge `b5d6a79c85e30f0dd41ed40b5c86e3fb7a60e001`, extended by PRs #229, #231, and #236 |
