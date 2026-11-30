@@ -1,17 +1,27 @@
 [CmdletBinding()]
-param()
+param(
+    [string]$EvidenceRoot
+)
 
 $ErrorActionPreference = 'Stop'
 
 # On-demand CG-01 execution wrapper. No fixed execution date or time.
+# EvidenceRoot may be supplied by the Operator; otherwise use the current
+# user's standard local application-data location.
+if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
+    $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
+    if ([string]::IsNullOrWhiteSpace($localAppData)) {
+        throw 'Could not resolve the current user''s Local Application Data directory. Supply -EvidenceRoot explicitly.'
+    }
+    $EvidenceRoot = Join-Path $localAppData 'Watch-Project\Evidence\CG-01'
+}
+$EvidenceRoot = [System.IO.Path]::GetFullPath($EvidenceRoot)
+
 $PacketBaseSha = 'f1cdccf66f5ce0a18d4fbb967c1d98cd922b26e2'
-$ExpectedRoot = 'C:\Users\ABTN\Desktop\Watch_Architecture_Rev2\Watch-Architecture-Rev2'
 $SourceSha = '3d04376edd508b216d7fdd5d63abb6ed71a2bbb9'
 $OriginUrl = 'https://github.com/abtn/Watch-Architecture-Rev2'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
-$EvidenceRoot = 'C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01'
 $ExpectedSnapshotHash = '3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7'
-
 function Get-GitValue {
     param([string[]]$GitArgs)
     $value = & git @GitArgs
@@ -50,7 +60,14 @@ function Restore-ProcessEnv {
 # No formal Run ID is allocated until all technical checks pass.
 # ------------------------------------------------------------
 
-$root = Get-GitValue @('rev-parse', '--show-toplevel')
+$scriptDirectory = [System.IO.Path]::GetFullPath($PSScriptRoot)
+$root = [System.IO.Path]::GetFullPath((Join-Path $scriptDirectory '..\..'))
+$gitRoot = Get-GitValue @('rev-parse', '--show-toplevel')
+$normalizedGitRoot = [System.IO.Path]::GetFullPath($gitRoot).TrimEnd([char[]]@('\', '/'))
+$normalizedDerivedRoot = $root.TrimEnd([char[]]@('\', '/'))
+if ($normalizedGitRoot -ine $normalizedDerivedRoot) {
+    throw "Script location does not resolve to the Git repository root. Derived '$root'; Git reports '$gitRoot'."
+}
 $origin = Get-GitValue @('remote', 'get-url', 'origin')
 $branch = Get-GitValue @('branch', '--show-current')
 $head = Get-GitValue @('rev-parse', 'HEAD')
@@ -61,12 +78,6 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $pathTrimChars = [char[]]@('\', '/')
-$normalizedRoot = [System.IO.Path]::GetFullPath($root).TrimEnd($pathTrimChars)
-$normalizedExpectedRoot = [System.IO.Path]::GetFullPath($ExpectedRoot).TrimEnd($pathTrimChars)
-
-if ($normalizedRoot -ine $normalizedExpectedRoot) {
-    throw "Unexpected repository root: $root"
-}
 if ($origin -ne $OriginUrl) {
     throw "Unexpected origin: $origin"
 }
@@ -141,9 +152,13 @@ if ($LASTEXITCODE -ne 0 -or -not $imageInfo) {
     throw 'Pinned PostgreSQL image is not already present locally. Do not pull it.'
 }
 
-# Check evidence-root availability and writability before Run ID allocation.
+# Create the per-user evidence root if needed, then verify writability
+# before Run ID allocation. A supplied -EvidenceRoot overrides the default.
 if (-not (Test-Path -LiteralPath $EvidenceRoot -PathType Container)) {
-    throw "Evidence root does not exist: $EvidenceRoot"
+    New-Item -ItemType Directory -Path $EvidenceRoot -Force -ErrorAction Stop | Out-Null
+}
+if (-not (Test-Path -LiteralPath $EvidenceRoot -PathType Container)) {
+    throw "Evidence root is not an available directory: $EvidenceRoot"
 }
 
 $evidenceProbe = Join-Path $EvidenceRoot (
