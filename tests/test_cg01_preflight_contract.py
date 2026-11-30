@@ -31,5 +31,6 @@ def test_runner_accepts_only_one_dynamic_ipv4_loopback_port() -> None:
     source = RUNNER.read_text(encoding="utf-8")
     assert "Expected exactly one published PostgreSQL port mapping" in source
     assert r"'^127\.0\.0\.1:(\d+)$'" in source
+    assert "portMatch.Groups[1].Value" in source
     assert "CultureInfo]::InvariantCulture" in source
     assert "hostPort -eq 5432" in source
