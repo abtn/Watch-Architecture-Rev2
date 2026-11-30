@@ -144,7 +144,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $packetText = $packetContent -join "`n"
 
-if ($packetText -notmatch '(?m)^\*\*Execution mode:\*\* On demand\.(?:[ \t].*)?\r?) {
+if ($packetText -notmatch '(?m)^\*\*Execution mode:\*\* On demand\.(?:[ \t].*)?\r?$') {
     throw 'The on-demand CG-01 packet is not present on current main.'
 }
 
