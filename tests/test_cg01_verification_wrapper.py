@@ -5,7 +5,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / "scripts" / "verification" / "CG-01-application-identity-on-demand.ps1"
-PACKET = ROOT / "docs" / "development" / "r8-cg01-application-identity-verification-proposal.md"
+PACKET = (
+    ROOT
+    / "docs"
+    / "development"
+    / "r8-cg01-application-identity-verification-proposal.md"
+)
 
 
 def _packet_heading_patterns() -> tuple[str, str]:
