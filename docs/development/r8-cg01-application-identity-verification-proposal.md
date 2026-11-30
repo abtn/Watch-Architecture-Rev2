@@ -3,7 +3,6 @@
 **Status:** Revision 5 — reconciled historical record and current execution contract; no execution is authorized.
 **Revision:** 5.
 **Supersedes:** Revision 4 (retained in Git history; its historical execution pins are not current authorization).
-**Current wrapper blob:** to be pinned after the wrapper update in this revision.
 **Development state:** Pre-R8-ready.
 **Execution mode:** On demand. No fixed date, time, waiting period, or execution window.
 **Run ID:** Generated uniquely by the wrapper only after all preflight checks pass and immediately before the transcripted attempt begins. The Run ID is recorded in UTC and includes a uniqueness suffix; it is not preassigned or reusable.
