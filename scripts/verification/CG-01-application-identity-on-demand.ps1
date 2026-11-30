@@ -232,6 +232,18 @@ function Remove-CG01OwnedWorktree {
     elseif ($exists) {
         throw "Refusing to remove a path not proven to belong to this invocation: $WorktreePath"
     }
+
+    # A successful removal command is not sufficient evidence. Verify both
+    # Git's registration and the filesystem postconditions independently.
+    $remainingRegistered = Test-CG01WorktreeRegistered $RepositoryRoot $WorktreePath
+    $remainingExists = Test-Path -LiteralPath $WorktreePath
+
+    if ($remainingRegistered) {
+        throw "Temporary worktree remains registered after cleanup: $WorktreePath"
+    }
+    if ($remainingExists) {
+        throw "Temporary worktree path remains after cleanup: $WorktreePath"
+    }
 }
 
 $preflightToken = [Guid]::NewGuid().ToString('N')
