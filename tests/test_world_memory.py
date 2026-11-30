@@ -389,7 +389,10 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
         assert link.quote_text == expected_evidence.quote_text == _QUOTE
         assert link.quote_start == expected_evidence.quote_start
         assert link.quote_end == expected_evidence.quote_end
-        assert context.content[link.quote_start : link.quote_end].decode("utf-8") == link.quote_text
+        assert (
+            context.content[link.quote_start : link.quote_end].decode("utf-8")
+            == link.quote_text
+        )
         commit_event = session.scalar(
             select(Event).where(
                 Event.task_id == result.task_id,
