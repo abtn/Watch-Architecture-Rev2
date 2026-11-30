@@ -2028,3 +2028,72 @@ However, no formal Run ID, UTC timestamps, raw PowerShell transcript, raw-transc
 This is not a behavioral FAIL. Do not reconstruct or backfill a transcript, invent timestamps/Run ID, or rerun this attempt merely to repair its record. The original 2026-11-28 CG-01 result remains INCONCLUSIVE; the prior 2026-11-29 baseline-mismatched attempt remains separately INCONCLUSIVE. This corrected-baseline attempt is behaviorally successful but does not establish a protocol-level PASS.
 
 No production code, schema, migration, grant, role, provider, retrieval/Context, triage/disposition, scoring, treatment, or R8-ready capability was changed or authorized. C-01 remains separately gated. Project state remains Pre-R8-ready.
+
+## CG-01 disposable application-identity attempts — 2026-11-30
+
+**Scope:** the on-demand CG-01 application-identity packet, Revision 4 for the second attempt. These are two distinct, separately authorized scenario attempts. Their Run IDs and evidence are immutable; the second attempt is not a retry under the first Run ID. Neither attempt authorizes C-01, production operations, or R8-ready entry.
+
+### Attempt 1 — disposable application INSERT grant failure
+
+| Field | Observed value |
+|---|---|
+| Formal Run ID | `R8IT-CG01-20261130T083842Z-53d81d5b` |
+| Evidence directory | `%LOCALAPPDATA%\Watch-Project\Evidence\CG-01\R8IT-CG01-20261130T083842Z-53d81d5b` |
+| Executable source SHA | `3d04376edd508b216d7fdd5d63abb6ed71a2bbb9` |
+| Authorized packet / wrapper blobs | Packet `38487cf621fe12ad534b91f00b5dc1c63c8c0bba`; wrapper `0314cb8695d27ecb9dad4d2142bbd1fd770b23dd` |
+| Scenario | CG-01; frozen Operator-update test node |
+| Application identity | Actual application session role observed as `watch_test_app` |
+| Result | Target operation failed with `psycopg.errors.InsufficientPrivilege: permission denied for table tasks` |
+| Cleanup / restoration | Disposable cleanup and environment restoration reported PASS |
+| Overall disposition | **FAIL — application role grant defect** |
+
+The failure was caused by the disposable `watch_test_app` column-level `INSERT` allow-list omitting `signal_id` and `identity_version`. PR [#250](https://github.com/abtn/Watch-Architecture-Rev2/pull/250) added those two columns to the disposable-only grant and corrected regression assertions to cover the full 15-column allow-list. The grant remains column-scoped; no table-level `INSERT` privilege was added. PR #250's CI demonstrated the grant setup and task insert, but did not itself execute the opt-in CG-01 path end to end.
+
+This Run ID was consumed when the scenario runner was invoked. Preserve the attempt as FAIL; do not retry or rewrite it.
+
+### Attempt 2 — scenario assertions passed; wrapper evidence validation failed
+
+| Field | Observed value |
+|---|---|
+| Formal Run ID | `R8IT-CG01-20261130T093607Z-71cebe92` |
+| Evidence directory | `%LOCALAPPDATA%\Watch-Project\Evidence\CG-01\R8IT-CG01-20261130T093607Z-71cebe92` |
+| UTC start | `2026-11-30T09:36:07Z` (Run ID timestamp) |
+| UTC end | `2026-11-30T09:36:36.2605668Z` |
+| Executable source SHA | `9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5` |
+| Packet | Revision 4; blob `605af431f8260cbdd3ff8c2e8130a2d740bb3ac6` |
+| Wrapper blob at execution | `925fdf06b8ccb23598751943608fb7bf4036a235` |
+| Test node | `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence` |
+| PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
+| Application opt-in | `CG01_APPLICATION_IDENTITY_OPT_IN=1`; `UV_OFFLINE=1` |
+| Runner / targeted test | Exit code `0`; pytest **1 passed in 0.96s** |
+
+**Observed execution checks:**
+
+- Exact detached source SHA and pinned local immutable image: PASS.
+- Migration head/current: both `0020_rw4_task_identity`.
+- Database role observations: migration `watch_migrator`, test bootstrap `watch_test`, application test role `watch_test_app`, and actual application session `watch_test_app`.
+- Ruff and Mypy: PASS.
+- Manifest: `first_result_status="done"`, `first_result_committed_count=2`; one request, commit and completion Event; one EvidenceLink; zero ConfidenceChanges; replay true with matching Task and Outcome IDs; TeamExperienceChunk counts zero before commit, after commit and after replay.
+- Container and captured anonymous-volume cleanup: PASS.
+- Environment restoration and worktree cleanup: PASS.
+
+**Snapshot identity observed in the manifest:**
+
+- `snapshot_ref`: `snap://sha256/3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7`
+- `snapshot_hash`: `sha256:3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7`
+
+The digest itself matched the packet-pinned fixture. The wrapper validation compared the manifest's canonical `sha256:<digest>` value against the bare packet digest, so its strict string comparison necessarily failed. The wrapper therefore ended with `VALIDATION=False` and `VALIDATION_ERROR=Manifest snapshot_hash does not match the packet-pinned fixture hash.`, despite runner exit code zero and passing scenario assertions. This is a wrapper evidence-validation defect, not evidence that the Snapshot content or digest was wrong.
+
+**Retained evidence artifacts:**
+
+- `R8IT-CG01-20261130T093607Z-71cebe92-metadata.txt`
+- `R8IT-CG01-20261130T093607Z-71cebe92-raw-transcript.txt` — SHA-256 `319C5E280EB800292328DAC9C79C4A98140D8325241728738E03BD5C747361F0`
+- `R8IT-CG01-20261130T093607Z-71cebe92-sanitized-excerpt.txt` — SHA-256 `8E338F38073DA54BF7B4BF03DCCCF3529728EEBE2AF8FF57D179130211EE1736`
+
+**Disposition: behavioral test PASS; overall attempt INCONCLUSIVE — WRAPPER EVIDENCE VALIDATION.** Do not upgrade this attempt to PASS: the wrapper's final manifest validation failed. The scenario runner had already been invoked, so this Run ID is consumed. Do not retry under this Run ID, mutate the evidence, or retroactively apply a later wrapper fix to the captured validation result.
+
+### Corrective change and remaining gate
+
+PR [#251](https://github.com/abtn/Watch-Architecture-Rev2/pull/251) reconciled the Revision 4 packet and wrapper to the corrected disposable-grant source baseline `9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5`. PR [#252](https://github.com/abtn/Watch-Architecture-Rev2/pull/252) then corrected snapshot validation to compare both the exact `snap://sha256/<digest>` reference and canonical `sha256:<digest>` hash. Its regression test asserts the exact fixture reference/hash and reads back the Snapshot content. Exact PR-head CI [#2550](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/46392609591) passed. PR #252 was squash-merged at `212174a2b3eb3ae4fc36d9d631080fda19402729`; local verification subsequently confirmed the exact wrapper and test blobs, PowerShell parser success, and a clean worktree.
+
+This correction fixes the validation defect in the current code. It does not rerun the scenario, revalidate the consumed second attempt, or change either attempt's historical disposition. The first attempt remains **FAIL**; the second remains **INCONCLUSIVE**. Any future CG-01 scenario invocation requires a new Run ID and separate explicit authorization against the then-current packet, wrapper, source and evidence contract. C-01 remains separately gated. Project state remains **Pre-R8-ready**; CG-01 protocol-level acceptance and the combined CG-01 + C-01 scope remain open. No production code, persistent database, production role/grant, provider, retrieval/Context, triage/disposition, treatment, scoring, or R8-ready transition was authorized or performed by these attempts or corrective PRs.
