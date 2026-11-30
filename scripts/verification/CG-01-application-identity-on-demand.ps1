@@ -99,6 +99,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "Current main does not contain packet base $PacketBaseSha."
 }
 
+# Pin the exact authorized packet revision, not merely lifecycle keywords.
+$PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
+$resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
+if ($resolvedPacketBlob -cne '38487cf621fe12ad534b91f00b5dc1c63c8c0bba') {
+    throw "CG-01 packet blob mismatch. Expected 38487cf621fe12ad534b91f00b5dc1c63c8c0bba; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+}
 $packetContent = & git show 'HEAD:docs/development/r8-cg01-application-identity-verification-proposal.md'
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not read the CG-01 verification packet from current main.'
@@ -670,7 +676,29 @@ try {
     }
 
     $obs = $manifest.observations
-    if ([int]$obs.first_result_committed_count -ne 2) { throw 'Manifest committed count must equal 2.' }
+    $requiredObservationFields = @(
+        'first_result_status',
+        'first_result_committed_count',
+        'first_result_rejected_count',
+        'first_result_attempt_count'
+    )
+    foreach ($field in $requiredObservationFields) {
+        if ($obs.PSObject.Properties.Name -notcontains $field) {
+            throw "Manifest observation '$field' is missing."
+        }
+    }
+    if ([string]$obs.first_result_status -cne 'done') {
+        throw 'Manifest first_result_status must equal done.'
+    }
+    if ([int]$obs.first_result_committed_count -ne 2) {
+        throw 'Manifest committed count must equal 2.'
+    }
+    if ([int]$obs.first_result_rejected_count -ne 0) {
+        throw 'Manifest rejected count must equal 0.'
+    }
+    if ([int]$obs.first_result_attempt_count -ne 1) {
+        throw 'Manifest attempt count must equal 1.'
+    }
     if ($obs.replay -ne $true) { throw 'Manifest must record replay=true.' }
     if ($obs.replay_task_id -cne $manifest.identities.operator_task_id) { throw 'Replay Task identity differs from first result.' }
     if ($obs.replay_outcome_id -cne $manifest.identities.outcome_id) { throw 'Replay Outcome identity differs from first result.' }
