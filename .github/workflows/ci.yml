@@ -125,11 +125,11 @@ jobs:
           output="$(uv run pytest -q tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence 2>&1)"
           test_exit_code=$?
           set -e
-          printf '%s\\n' "$output"
+          printf '%s\n' "$output"
           if [ "$test_exit_code" -ne 0 ]; then
             exit "$test_exit_code"
           fi
-          observation_count="$(printf '%s\\n' "$output" | grep -c '^APPLICATION_SESSION_ROLE_OBSERVATION=' || true)"
+          observation_count="$(printf '%s\n' "$output" | grep -c '^APPLICATION_SESSION_ROLE_OBSERVATION=' || true)"
           if [ "$observation_count" -ne 1 ]; then
             echo "Expected exactly one actual application-session identity observation; found $observation_count."
             exit 1
