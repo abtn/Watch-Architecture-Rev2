@@ -41,4 +41,4 @@ def test_wrapper_requires_an_explicit_authorized_blob_before_run_id_allocation()
     assert "[string]$AuthorizedWrapperBlobSha" in source
     assert "An explicitly authorized wrapper blob SHA is required" in source
     assert "Assert-CG01WrapperBlobAuthorization" in source
-    assert source.index("Assert-CG01WrapperBlobAuthorization") < source.index("$RunId =")
+    assert source.index("Assert-CG01WrapperBlobAuthorization -AuthorizedSha") < source.index("$RunId =")
