@@ -79,4 +79,6 @@ def test_final_live_main_failure_cleans_preflight_worktree_before_run_id() -> No
     assert "Stop-CG01AfterPreRunIdFailure" in gate
     assert "Remove-CG01OwnedWorktree" in source
     assert "CG01_PRE_RUN_ID_WORKTREE_CLEANUP=PASS" in source
-    assert source.index("Stop-CG01AfterPreRunIdFailure") < source.index("$runTimestamp =")
+    assert source.index("Stop-CG01AfterPreRunIdFailure") < source.index(
+        "$runTimestamp ="
+    )
