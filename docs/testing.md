@@ -2112,3 +2112,12 @@ Revision 6 advanced the packet and wrapper to the persisted EvidenceLink read-ba
 The Revision 6 packet pinned executable source commit `071d3ea9f055f5d57e5867aabd6b4931d97aa722`, which belonged to the PR #255 correction branch. The PR was squash-merged, so that branch commit is not part of `main` ancestry. Revision 7 therefore pins the executable source baseline to the actual squash-merge commit `8b024168dea4807c935144c50187c8c14463d69e`, which contains the corrected test and wrapper. The wrapper is repinned to the exact Revision 7 packet blob and its revision guard is advanced to Revision 7. The wrapper records its own current Git blob SHA dynamically.
 
 This is a source-pin reconciliation only. It does not execute CG-01, allocate a Run ID, change the FAIL/INCONCLUSIVE historical dispositions, authorize C-01, or change Pre-R8-ready status. Exact-head CI and review for the Revision 7 follow-up PR remain pending.
+
+
+---
+
+## CG-01 Revision 8 execution-hardening reconciliation — 2026-11-30
+
+PR [#258](https://github.com/abtn/Watch-Architecture-Rev2/pull/258) was squash-merged at `696905b9898783938dd726947e689295e31d8506`. Its exact-head CI run [#46415834401](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/46415834401) completed successfully, including PowerShell parsing, isolated database provisioning and identity observation, lint, type-check, full tests, and cleanup. The change hardens CG-01 preflight by normalizing the expected GitHub HTTPS origin, requiring the packet-pinned source commit to be an ancestor of current `main`, validating exactly one dynamically assigned PostgreSQL port bound to `127.0.0.1`, and adding an opt-in Python socket guard for loopback-only DNS/TCP/UDP. The guard is not an OS firewall or a complete native-extension sandbox; the frozen CG-01 path remains limited to synthetic fixtures, local SnapshotStore, and loopback PostgreSQL. Any future native network client or external dependency requires OS/container-level egress restriction and another packet revision.
+
+Revision 8 pins the exact PR #258 squash-merge commit, not the PR branch head, and repins the wrapper to the exact Revision 8 packet blob. This is a source and execution-contract reconciliation only. It does not execute CG-01, allocate a Run ID, authorize C-01, upgrade either historical attempt, or change the Pre-R8-ready state. Attempt 1 remains FAIL; attempt 2 remains INCONCLUSIVE. A new, separate explicit authorization is required after the Revision 8 packet and wrapper are merged and synchronized.

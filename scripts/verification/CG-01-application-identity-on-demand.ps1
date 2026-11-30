@@ -18,7 +18,7 @@ if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
 $EvidenceRoot = [System.IO.Path]::GetFullPath($EvidenceRoot)
 
 $PacketBaseSha = 'f1cdccf66f5ce0a18d4fbb967c1d98cd922b26e2'
-$SourceSha = '8b024168dea4807c935144c50187c8c14463d69e'
+$SourceSha = '696905b9898783938dd726947e689295e31d8506'
 $ExpectedOriginPath = '/abtn/Watch-Architecture-Rev2'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 $ExpectedSnapshotHash = '3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7'
@@ -129,8 +129,8 @@ if ($LASTEXITCODE -ne 0) {
 # Pin the exact authorized packet revision, not merely lifecycle keywords.
 $PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
 $resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
-if ($resolvedPacketBlob -cne 'e8b773c03b26f8e5c8d563b5a05a0dd0ca9ce0b0') {
-    throw "CG-01 packet blob mismatch. Expected e8b773c03b26f8e5c8d563b5a05a0dd0ca9ce0b0; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+if ($resolvedPacketBlob -cne '6eb425d115c6aa5d9df54fd426d1492d9118305a') {
+    throw "CG-01 packet blob mismatch. Expected 6eb425d115c6aa5d9df54fd426d1492d9118305a; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
 }
 $WrapperPath = 'scripts/verification/CG-01-application-identity-on-demand.ps1'
 $resolvedWrapperBlob = Get-GitValue @('rev-parse', "HEAD:$WrapperPath")
@@ -144,12 +144,12 @@ if ($LASTEXITCODE -ne 0) {
 
 $packetText = $packetContent -join "`n"
 
-if ($packetText -notmatch '(?m)^\*\*Execution mode:\*\* On demand\.\r?$') {
+if ($packetText -notmatch '(?m)^\*\*Execution mode:\*\* On demand\.(?:[ \t].*)?\r?$') {
     throw 'The on-demand CG-01 packet is not present on current main.'
 }
 
-if ($packetText -notmatch '(?m)^\*\*Revision:\*\* 7\.\r?$') {
-    throw 'The exact CG-01 Revision 7 packet is not present on current main.'
+if ($packetText -notmatch '(?m)^\*\*Revision:\*\* 8\.\r?$') {
+    throw 'The exact CG-01 Revision 8 packet is not present on current main.'
 }
 
 # Verify the essential lifecycle rules remain documented.
