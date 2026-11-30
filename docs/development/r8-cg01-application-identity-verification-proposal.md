@@ -93,11 +93,13 @@ The existing test's assertions and manifest define the frozen expected cardinali
 
 ## 7. Transcript, artifact, and cleanup requirements
 
-Evidence directory (created per invocation):
+Evidence root and per-run directory:
 
-`C:\Users\ABTN\Desktop\Watch-R8-Evidence\CG-01\<generated-RunId>\`
+- Default evidence root: the current user's Local Application Data directory, followed by `Watch-Project\Evidence\CG-01` (on Windows, typically `%LOCALAPPDATA%\Watch-Project\Evidence\CG-01`).
+- Optional override: the Operator may supply `-EvidenceRoot <path>` to the wrapper. The supplied path is treated as the evidence root, not as the per-run directory.
+- Per-invocation evidence directory: `<EvidenceRoot>\<generated-RunId>\`. The wrapper creates this unique child directory only after all technical preflight checks pass and the Run ID is allocated.
 
-The wrapper generates the Run ID from the actual UTC start timestamp plus a uniqueness suffix after all preflight checks pass. It must refuse to overwrite any existing evidence directory or artifact. Preflight refusals before Run ID allocation are not scenario attempts and produce no formal Run ID.
+The wrapper must refuse to overwrite any existing per-run evidence directory or artifact. It verifies that the evidence root is available and writable before Run ID allocation. The Run ID is generated from the actual UTC start timestamp plus a uniqueness suffix. Preflight refusals before Run ID allocation are not scenario attempts and produce no formal Run ID.
 
 Use an immutable raw transcript filename containing the Run ID. Retain the exact command, repository SHA, Run ID, UTC start/end times, Windows/PowerShell/Python/uv/Docker/PostgreSQL versions, image digest, migration revision, all role observations, manifest, native exit markers, and cleanup evidence.
 
