@@ -2,8 +2,8 @@
 
 import socket
 
-from network_isolation import install_loopback_only_network_guard
 import pytest
+from network_isolation import install_loopback_only_network_guard
 
 
 
