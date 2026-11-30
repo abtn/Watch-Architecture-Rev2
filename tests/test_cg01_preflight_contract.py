@@ -46,3 +46,21 @@ def test_wrapper_requires_an_explicit_authorized_blob_before_run_id_allocation(
         source.index("Assert-CG01WrapperBlobAuthorization -AuthorizedSha")
         < source.index("$RunId =")
     )
+
+
+def test_wrapper_checks_live_origin_main_twice_before_run_id_allocation() -> None:
+    source = WRAPPER.read_text(encoding="utf-8")
+    live_check = "git ls-remote --exit-code origin refs/heads/main"
+
+    assert source.count(live_check) == 2
+    assert "refs/remotes/origin/main" not in source
+    assert "function Assert-CG01LiveMainFreshness" in source
+    assert "Expected exactly one live origin/main record" in source
+    assert "RemoteExitCode -ne 0" in source
+    assert "RemoteRecords @($originMainOutput)" in source
+    assert "RemoteRecords @($preRunIdRemoteOutput)" in source
+
+    final_live_check = source.index("-Stage 'PRE_RUN_ID'")
+    run_timestamp = source.index("$runTimestamp =")
+    run_id_allocation = source.index("$RunId =")
+    assert final_live_check < run_timestamp < run_id_allocation
