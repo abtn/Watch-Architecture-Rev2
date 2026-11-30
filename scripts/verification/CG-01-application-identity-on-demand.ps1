@@ -40,6 +40,46 @@ function Get-GitValue {
     return (($value | Out-String).Trim())
 }
 
+function Assert-CG01LiveMainFreshness {
+    param(
+        [string]$ExpectedHead,
+        [string]$ObservedHead,
+        [string[]]$RemoteRecords,
+        [int]$RemoteExitCode,
+        [string]$Stage
+    )
+
+    if ($ExpectedHead -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Expected local main HEAD is not a valid 40-character lowercase commit SHA.'
+    }
+    if ($ObservedHead -cne $ExpectedHead) {
+        throw "Local HEAD changed during CG-01 preflight. Expected $ExpectedHead; observed $ObservedHead."
+    }
+    if ($RemoteExitCode -ne 0) {
+        throw "Could not verify live origin/main during $Stage (git ls-remote exit code $RemoteExitCode). Fail closed."
+    }
+
+    $records = @(
+        $RemoteRecords |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+    if ($records.Count -ne 1) {
+        throw "Expected exactly one live origin/main record during $Stage; found $($records.Count)."
+    }
+
+    $record = [string]$records[0]
+    if ($record -cnotmatch '^([0-9a-f]{40})\trefs/heads/main$') {
+        throw "Live origin/main response is malformed during $Stage."
+    }
+
+    $remoteSha = $Matches[1]
+    if ($remoteSha -cne $ExpectedHead) {
+        throw "Live origin/main advanced or differs during $Stage. Local HEAD is $ExpectedHead; live origin/main is $remoteSha. Sync and review before execution."
+    }
+
+    Write-Host "LIVE_ORIGIN_MAIN_${Stage}_SHA=$remoteSha"
+}
+
 function Get-ProcessEnvState {
     param([string]$Name)
     $vars = [System.Environment]::GetEnvironmentVariables('Process')
@@ -140,11 +180,10 @@ if (@($status).Count -ne 0) {
     throw 'Worktree is dirty. Stop and preserve local changes.'
 }
 
-$originMain = Get-GitValue @('rev-parse', 'refs/remotes/origin/main')
-
-if ($head -ne $originMain) {
-    throw "Local main HEAD $head does not equal fetched origin/main $originMain. Sync and review before execution."
-}
+$originMainOutput = & git ls-remote --exit-code origin refs/heads/main
+$originMainExitCode = $LASTEXITCODE
+$observedHead = Get-GitValue @('rev-parse', 'HEAD')
+Assert-CG01LiveMainFreshness -ExpectedHead $head -ObservedHead $observedHead -RemoteRecords @($originMainOutput) -RemoteExitCode $originMainExitCode -Stage 'PREFLIGHT'
 
 & git merge-base --is-ancestor $PacketBaseSha HEAD
 if ($LASTEXITCODE -ne 0) {
@@ -409,6 +448,11 @@ catch {
 # FORMAL RUN ID ALLOCATION
 # All technical preflight checks have passed.
 # ------------------------------------------------------------
+
+$preRunIdRemoteOutput = & git ls-remote --exit-code origin refs/heads/main
+$preRunIdRemoteExitCode = $LASTEXITCODE
+$preRunIdObservedHead = Get-GitValue @('rev-parse', 'HEAD')
+Assert-CG01LiveMainFreshness -ExpectedHead $head -ObservedHead $preRunIdObservedHead -RemoteRecords @($preRunIdRemoteOutput) -RemoteExitCode $preRunIdRemoteExitCode -Stage 'PRE_RUN_ID'
 
 $runTimestamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 $runSuffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
