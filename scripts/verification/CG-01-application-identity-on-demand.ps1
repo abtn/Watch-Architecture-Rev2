@@ -678,9 +678,7 @@ try {
     $obs = $manifest.observations
     $requiredObservationFields = @(
         'first_result_status',
-        'first_result_committed_count',
-        'first_result_rejected_count',
-        'first_result_attempt_count'
+        'first_result_committed_count'
     )
     foreach ($field in $requiredObservationFields) {
         if ($obs.PSObject.Properties.Name -notcontains $field) {
@@ -693,12 +691,8 @@ try {
     if ([int]$obs.first_result_committed_count -ne 2) {
         throw 'Manifest committed count must equal 2.'
     }
-    if ([int]$obs.first_result_rejected_count -ne 0) {
-        throw 'Manifest rejected count must equal 0.'
-    }
-    if ([int]$obs.first_result_attempt_count -ne 1) {
-        throw 'Manifest attempt count must equal 1.'
-    }
+    # rejected_count == 0 and attempt_count == 1 are asserted by the pinned
+    # test itself; its current JSON manifest does not emit those two fields.
     if ($obs.replay -ne $true) { throw 'Manifest must record replay=true.' }
     if ($obs.replay_task_id -cne $manifest.identities.operator_task_id) { throw 'Replay Task identity differs from first result.' }
     if ($obs.replay_outcome_id -cne $manifest.identities.outcome_id) { throw 'Replay Outcome identity differs from first result.' }
