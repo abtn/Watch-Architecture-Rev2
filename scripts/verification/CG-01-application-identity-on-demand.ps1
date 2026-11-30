@@ -103,7 +103,7 @@ if ($LASTEXITCODE -ne 0) {
 $PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
 $resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
 if ($resolvedPacketBlob -cne '35cbc073eccf62043ae826dbcaae0d2e9a1b812e') {
-    throw "CG-01 packet blob mismatch. Expected 38487cf621fe12ad534b91f00b5dc1c63c8c0bba; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+    throw "CG-01 packet blob mismatch. Expected 35cbc073eccf62043ae826dbcaae0d2e9a1b812e; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
 }
 $packetContent = & git show 'HEAD:docs/development/r8-cg01-application-identity-verification-proposal.md'
 if ($LASTEXITCODE -ne 0) {
