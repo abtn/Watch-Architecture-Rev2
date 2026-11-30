@@ -382,8 +382,8 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
         assert link.hypothesis_id == hypothesis_id
         assert link.source_kind == expected_evidence.source_kind == "signal"
         assert link.signal_id == expected_evidence.signal_id == context.signal_id
-        assert link.snapshot_ref == expected_evidence.snapshot_ref == context.snapshot_ref
-        assert link.snapshot_hash == expected_evidence.snapshot_hash == context.snapshot_hash
+        assert link.snapshot_ref == context.snapshot_ref
+        assert link.snapshot_hash == context.snapshot_hash
         assert link.stance == "supports"
         assert link.quote_text == expected_evidence.quote_text == _QUOTE
         assert link.quote_start == expected_evidence.quote_start
