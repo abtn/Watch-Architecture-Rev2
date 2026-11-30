@@ -64,3 +64,19 @@ def test_wrapper_checks_live_origin_main_twice_before_run_id_allocation() -> Non
     run_timestamp = source.index("$runTimestamp =")
     run_id_allocation = source.index("$RunId =")
     assert final_live_check < run_timestamp < run_id_allocation
+
+
+def test_final_live_main_failure_cleans_preflight_worktree_before_run_id() -> None:
+    source = WRAPPER.read_text(encoding="utf-8")
+    start = source.index("try {\\n    $preRunIdRemoteOutput =")
+    end = source.index("$runTimestamp =", start)
+    gate = source[start:end]
+
+    assert "git ls-remote --exit-code origin refs/heads/main" in gate
+    assert "Get-GitValue @('rev-parse', 'HEAD')" in gate
+    assert "Assert-CG01LiveMainFreshness" in gate
+    assert "catch {" in gate
+    assert "Stop-CG01AfterPreRunIdFailure" in gate
+    assert "Remove-CG01OwnedWorktree" in source
+    assert "CG01_PRE_RUN_ID_WORKTREE_CLEANUP=PASS" in source
+    assert source.index("Stop-CG01AfterPreRunIdFailure") < source.index("$runTimestamp =")
