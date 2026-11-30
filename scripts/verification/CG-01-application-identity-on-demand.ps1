@@ -106,7 +106,7 @@ if ($LASTEXITCODE -ne 0) {
 $PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
 $resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
 if ($resolvedPacketBlob -cne '2c66cbea444b7458bd323d263991ea0cb158cc63') {
-    throw "CG-01 packet blob mismatch. Expected 3613bf5c3f3e524d3b15ca6322314b53dcd8f4d9; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+    throw "CG-01 packet blob mismatch. Expected 2c66cbea444b7458bd323d263991ea0cb158cc63; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
 }
 $WrapperPath = 'scripts/verification/CG-01-application-identity-on-demand.ps1'
 $resolvedWrapperBlob = Get-GitValue @('rev-parse', "HEAD:$WrapperPath")
@@ -124,8 +124,8 @@ if ($packetText -notmatch '\*\*Execution mode:\*\* On demand\.') {
     throw 'The on-demand CG-01 packet is not present on current main.'
 }
 
-if ($packetText -notmatch '\*\*Revision:\*\* 5\.') {
-    throw 'The exact CG-01 Revision 5 packet is not present on current main.'
+if ($packetText -notmatch '\*\*Revision:\*\* 6\.') {
+    throw 'The exact CG-01 Revision 6 packet is not present on current main.'
 }
 
 # Verify the essential lifecycle rules remain documented.
