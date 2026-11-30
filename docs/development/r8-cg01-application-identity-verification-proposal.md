@@ -6,7 +6,7 @@
 **Development state:** Pre-R8-ready.
 **Execution mode:** On demand. No fixed date, time, waiting period, or execution window.
 **Run ID:** Generated uniquely by the wrapper only after all preflight checks pass and immediately before the transcripted attempt begins. The Run ID is recorded in UTC and includes a uniqueness suffix; it is not preassigned or reusable.
-**Executable source baseline:** `2456abb6723f2420b4e6bb0ff0456295b9012050` — correction-branch commit containing the persisted EvidenceLink read-back assertions and manifest fields, based on the PR #250 grant-corrected source.
+**Executable source baseline:** `7a47d0a7a66d898196c5a5499129d27e49eeda02` — correction-branch commit containing the persisted EvidenceLink read-back assertions and manifest fields, based on the PR #250 grant-corrected source.
 **Scenario:** CG-01 only. C-01 remains separately gated.
 
 ## 1. Purpose and decision boundary
