@@ -284,6 +284,29 @@ catch {
     throw "Preflight failed before Run ID allocation: $preflightFailure"
 }
 
+$envNames = @(
+    'WATCH_CG01_USE_APPLICATION_TEST_IDENTITY',
+    'UV_OFFLINE'
+)
+
+$envStates = @{}
+try {
+    foreach ($name in $envNames) {
+        $envStates[$name] = Get-ProcessEnvState $name
+    }
+}
+catch {
+    $environmentCaptureFailure = $_
+    try {
+        Remove-CG01OwnedWorktree $root $worktree $worktreePathWasAbsent
+        Write-Host 'CG01_WORKTREE_CLEANUP=PASS'
+    }
+    catch {
+        $environmentCaptureFailure = "$environmentCaptureFailure; worktree cleanup failed: $($_.ToString())"
+    }
+    throw "Preflight failed before Run ID allocation while capturing process environment state: $environmentCaptureFailure"
+}
+
 # ------------------------------------------------------------
 # FORMAL RUN ID ALLOCATION
 # All technical preflight checks have passed.
@@ -330,16 +353,6 @@ catch {
     }
 
     throw "Run ID $RunId is reserved but evidence initialization failed before runner invocation. Do not reuse this ID. $evidenceInitFailure"
-}
-
-$envNames = @(
-    'WATCH_CG01_USE_APPLICATION_TEST_IDENTITY',
-    'UV_OFFLINE'
-)
-
-$envStates = @{}
-foreach ($name in $envNames) {
-    $envStates[$name] = Get-ProcessEnvState $name
 }
 
 $transcriptStarted = $false
