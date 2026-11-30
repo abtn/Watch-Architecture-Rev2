@@ -102,8 +102,8 @@ if ($LASTEXITCODE -ne 0) {
 # Pin the exact authorized packet revision, not merely lifecycle keywords.
 $PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
 $resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
-if ($resolvedPacketBlob -cne '605af431f8260cbdd3ff8c2e8130a2d740bb3ac6') {
-    throw "CG-01 packet blob mismatch. Expected 605af431f8260cbdd3ff8c2e8130a2d740bb3ac6; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+if ($resolvedPacketBlob -cne 'c604aab6c8e81611622fbd06f312391ebd04f983') {
+    throw "CG-01 packet blob mismatch. Expected c604aab6c8e81611622fbd06f312391ebd04f983; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
 }
 $packetContent = & git show 'HEAD:docs/development/r8-cg01-application-identity-verification-proposal.md'
 if ($LASTEXITCODE -ne 0) {
@@ -114,6 +114,10 @@ $packetText = $packetContent -join "`n"
 
 if ($packetText -notmatch '\*\*Execution mode:\*\* On demand\.') {
     throw 'The on-demand CG-01 packet is not present on current main.'
+}
+
+if ($packetText -notmatch '\*\*Revision:\*\* 5\.') {
+    throw 'The exact CG-01 Revision 5 packet is not present on current main.'
 }
 
 # Verify the essential lifecycle rules remain documented.
