@@ -85,3 +85,14 @@ Therefore:
 - No production role, grant, migration, host, or persistent database is changed.
 
 The CG-01 frozen test now has an explicit, opt-in application-session path: setting `WATCH_CG01_USE_APPLICATION_TEST_IDENTITY=1` resolves `application_session_factory` for the `OperatorApplicationAdapter`, while fixture seeding, durable-state assertions, and cleanup remain on the bootstrap `session_factory`. The default test/CI path remains unchanged and continues to use the bootstrap identity. The opt-in path emits `APPLICATION_SESSION_ROLE_OBSERVATION` from the actual application Session; a runner-level probe is not a substitute. This wiring is preparation only and does not execute or authorize a scenario. The next verification step that proves the end-to-end paths under `watch_test_app` requires a separately reviewed run packet and explicit authorization for each scenario.
+
+
+## 7. CG-01 opt-in loopback-only Python socket guard
+
+The on-demand CG-01 wrapper sets `WATCH_CG01_USE_APPLICATION_TEST_IDENTITY=1` only for its selected pytest invocation. Under that opt-in, the autouse fixture in `tests/conftest.py` installs `tests/network_isolation.py` for the duration of each test.
+
+The guard permits loopback name resolution and socket destinations so the test can connect to its host-published disposable PostgreSQL port. It rejects non-loopback hosts for Python `getaddrinfo` / host-resolution calls, TCP `connect` / `connect_ex`, and UDP `sendto`. Regression tests verify that external DNS, TCP and UDP destinations are rejected while a loopback TCP connection succeeds.
+
+This is a Python socket-API guard, **not an operating-system firewall or a complete sandbox for native extensions**. It does not claim to intercept arbitrary native code that opens sockets outside Python's socket APIs. The frozen CG-01 test path uses synthetic fixture data, a local SnapshotStore, and the loopback PostgreSQL database; it does not configure a live source, invoke a FakeFetcher, or require an external service. Any future change that introduces a native network client or an external dependency must add an OS/container-level egress restriction and revise the execution packet before authorization.
+
+The guard is inactive for ordinary test runs and for the default CI path. It is activated only by the explicit CG-01 application-identity opt-in, and it is not itself an execution authorization.
