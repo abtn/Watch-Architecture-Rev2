@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = [System.IO.Path]::GetFullPath(
-    (Join-Path $PSScriptRoot '..\..')
+    [System.IO.Path]::Combine($PSScriptRoot, '..', '..')
 )
 $wrapperPath = Join-Path $repositoryRoot 'scripts/verification/CG-01-application-identity-on-demand.ps1'
 
