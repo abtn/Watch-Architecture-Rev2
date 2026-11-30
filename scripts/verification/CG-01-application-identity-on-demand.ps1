@@ -18,7 +18,7 @@ if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
 $EvidenceRoot = [System.IO.Path]::GetFullPath($EvidenceRoot)
 
 $PacketBaseSha = 'f1cdccf66f5ce0a18d4fbb967c1d98cd922b26e2'
-$SourceSha = '3d04376edd508b216d7fdd5d63abb6ed71a2bbb9'
+$SourceSha = '9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5'
 $OriginUrl = 'https://github.com/abtn/Watch-Architecture-Rev2'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 $ExpectedSnapshotHash = '3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7'
@@ -102,8 +102,8 @@ if ($LASTEXITCODE -ne 0) {
 # Pin the exact authorized packet revision, not merely lifecycle keywords.
 $PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
 $resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
-if ($resolvedPacketBlob -cne '38487cf621fe12ad534b91f00b5dc1c63c8c0bba') {
-    throw "CG-01 packet blob mismatch. Expected 38487cf621fe12ad534b91f00b5dc1c63c8c0bba; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+if ($resolvedPacketBlob -cne '605af431f8260cbdd3ff8c2e8130a2d740bb3ac6') {
+    throw "CG-01 packet blob mismatch. Expected 605af431f8260cbdd3ff8c2e8130a2d740bb3ac6; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
 }
 $packetContent = & git show 'HEAD:docs/development/r8-cg01-application-identity-verification-proposal.md'
 if ($LASTEXITCODE -ne 0) {
