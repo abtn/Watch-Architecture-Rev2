@@ -117,6 +117,13 @@ jobs:
       - name: Provision bounded disposable application identity
         run: uv run python scripts/provision_disposable_test_app.py
 
+      - name: Verify CG-01 application session identity
+        env:
+          WATCH_CG01_USE_APPLICATION_TEST_IDENTITY: "1"
+        run: >-
+          uv run pytest -q
+          tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence
+
       - name: Observe disposable application connection identity
         run: |
           uv run python -c 'import json, os; from sqlalchemy import create_engine, text; engine = create_engine(os.environ["WATCH_TEST_APP_DATABASE_URL"]); connection = engine.connect(); row = connection.execute(text("select session_user, current_user, version()")).one(); print("APP_TEST_DATABASE_ROLE_OBSERVATION=" + json.dumps(list(row))); connection.close(); engine.dispose()'
