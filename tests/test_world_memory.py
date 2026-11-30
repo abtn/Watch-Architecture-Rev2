@@ -334,6 +334,12 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
             )
         )
     assert experience_before == 0
+    expected_snapshot_digest = (
+        "3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7"
+    )
+    assert context.snapshot_ref == f"snap://sha256/{expected_snapshot_digest}"
+    assert context.snapshot_hash == f"sha256:{expected_snapshot_digest}"
+    assert snapshot_store.read(context.snapshot_ref) == context.content
     hypothesis_id = uuid4()
     operator_request = OperatorUpdateRequest(
         thread_id=context.thread_id,
