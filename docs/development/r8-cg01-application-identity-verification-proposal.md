@@ -6,7 +6,7 @@
 **Development state:** Pre-R8-ready.
 **Execution mode:** On demand. No fixed date, time, waiting period, or execution window.
 **Run ID:** Generated uniquely by the wrapper only after all preflight checks pass and immediately before the transcripted attempt begins. The Run ID is recorded in UTC and includes a uniqueness suffix; it is not preassigned or reusable.
-**Executable source baseline:** `9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5` — squash merge of PR #250; includes the corrected disposable `watch_test_app` task INSERT column grants.
+**Executable source baseline:** `2456abb6723f2420b4e6bb0ff0456295b9012050` — correction-branch commit containing the persisted EvidenceLink read-back assertions and manifest fields, based on the PR #250 grant-corrected source.
 **Scenario:** CG-01 only. C-01 remains separately gated.
 
 ## 1. Purpose and decision boundary
@@ -21,7 +21,7 @@ Historical attempt records are immutable and remain in `docs/testing.md` and `PL
 
 | Element | Pin |
 |---|---|
-| Executable source baseline | `9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5` |
+| Executable source baseline | `2456abb6723f2420b4e6bb0ff0456295b9012050` |
 | CG-01 scope/proof freeze | PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2` |
 | Result-recording protocol | PR #224 merge `6c9732b41f3a701ecb11ce2b4bbab7a6e40badc4` |
 | Disposable PostgreSQL runner | PR #225 merge `b5d6a79c85e30f0dd41ed40b5c86e3fb7a60e001`, extended by PRs #229, #231, and #236 |
