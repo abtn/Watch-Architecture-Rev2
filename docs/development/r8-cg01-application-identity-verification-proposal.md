@@ -1,8 +1,8 @@
 # CG-01 verification under the disposable non-superuser application identity
 
-**Status:** Revision 5 — reconciled historical record and current execution contract; no execution is authorized.
-**Revision:** 5.
-**Supersedes:** Revision 4 (retained in Git history; its historical execution pins are not current authorization).
+**Status:** Revision 6 — persisted EvidenceLink read-back contract correction; no execution is authorized.
+**Revision:** 6.
+**Supersedes:** Revision 5 (retained in Git history; its historical execution pins are not current authorization).
 **Development state:** Pre-R8-ready.
 **Execution mode:** On demand. No fixed date, time, waiting period, or execution window.
 **Run ID:** Generated uniquely by the wrapper only after all preflight checks pass and immediately before the transcripted attempt begins. The Run ID is recorded in UTC and includes a uniqueness suffix; it is not preassigned or reusable.
@@ -11,7 +11,7 @@
 
 ## 1. Purpose and decision boundary
 
-This packet records the bounded CG-01 application-identity verification history and defines the exact technical contract for any separately authorized future attempt. PR #243 provisioned the disposable `watch_test_app` identity and bounded grants/lock helpers; PR #244 added the opt-in application-session path; PR #250 corrected the missing `signal_id` and `identity_version` task INSERT grants and added regression assertions. Two subsequent authorized scenario attempts have now exercised the path: the first is FAIL (grant denial), and the second is INCONCLUSIVE (the targeted test passed, but the wrapper rejected the manifest's canonical snapshot hash). Neither historical disposition is upgraded by later code corrections.
+This packet records the bounded CG-01 application-identity verification history and defines the exact technical contract for any separately authorized future attempt. Revision 6 closes a source-review gap by requiring persisted EvidenceLink provenance and quote-offset read-back assertions, manifest emission, and wrapper validation; it does not authorize execution. PR #243 provisioned the disposable `watch_test_app` identity and bounded grants/lock helpers; PR #244 added the opt-in application-session path; PR #250 corrected the missing `signal_id` and `identity_version` task INSERT grants and added regression assertions. Two subsequent authorized scenario attempts have now exercised the path: the first is FAIL (grant denial), and the second is INCONCLUSIVE (the targeted test passed, but the wrapper rejected the manifest's canonical snapshot hash). Neither historical disposition is upgraded by later code corrections.
 
 The test now keeps fixture creation, pre/post durable-state inspection, and fixture cleanup on the bootstrap `session_factory`. Only the `OperatorApplicationAdapter` uses `application_session_factory` when `WATCH_CG01_USE_APPLICATION_TEST_IDENTITY=1`. The default test/CI path remains unchanged and continues to use the bootstrap identity.
 
@@ -34,7 +34,7 @@ Historical attempt records are immutable and remain in `docs/testing.md` and `PL
 | Migration revision | Sole head/current expected: `0020_rw4_task_identity` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 
-The scenario contract remains unchanged. The explicit environment-variable opt-in still selects the Operator adapter's application session factory. PR #250 corrects the disposable app role's explicit `tasks` INSERT column list to include `signal_id` and `identity_version`; PR #252 corrects canonical snapshot hash validation to compare the `sha256:`-prefixed manifest value as well as the `snap://sha256/` reference, and adds a regression assertion. PR #252's exact-head CI validates the correction and repository suite. It does not constitute a new end-to-end CG-01 attempt and does not upgrade either historical attempt.
+The application-identity scenario boundary remains unchanged. The explicit environment-variable opt-in still selects the Operator adapter's application session factory. Revision 6 strengthens the evidence contract: the test must compare persisted EvidenceLink fields to the submitted proposal and exact Snapshot bytes, and the wrapper must independently validate those emitted values. PR #250 corrects the disposable app role's explicit `tasks` INSERT column list to include `signal_id` and `identity_version`; PR #252 corrects canonical snapshot hash validation to compare the `sha256:`-prefixed manifest value as well as the `snap://sha256/` reference, and adds a regression assertion. PR #252's exact-head CI validates the correction and repository suite. It does not constitute a new end-to-end CG-01 attempt and does not upgrade either historical attempt.
 
 ## 3. Exact scenario invocation
 
@@ -88,12 +88,12 @@ Record each item separately, with exact identifiers/counts and evidence locators
 2. TeamExperienceChunk count is exactly zero before the operation.
 3. Operator request Task is created through Control Room with exactly one `operator_update_requested` Event.
 4. Operator operation succeeds: Task status `done`, `committed_count=2`, `rejected_count=0`, `attempt_count=1`.
-5. Exactly one low-confidence active Hypothesis and one EvidenceLink are created. The EvidenceLink must match the expected Signal/Snapshot, quote, hash, and exact offsets.
+5. Exactly one low-confidence active Hypothesis and one EvidenceLink are created. Read the persisted EvidenceLink back through the bootstrap session and require `source_kind = signal`, the exact same-Team `signal_id`, exact `snapshot_ref` and canonical `snapshot_hash`, exact quote text, and exact `quote_start`/`quote_end` copied from the submitted proposal. Verify that slicing the immutable Snapshot bytes at those offsets decodes to the exact quote. The manifest must emit these persisted fields under `identities.evidence_link`; the wrapper must validate each field against the packet-pinned fixture and require its Signal identity to equal `identities.signal_id`.
 6. Exactly one `operator_update_committed` Event, one task-completion Event, and one TaskExecution Outcome exist for the Operator Task.
 7. TeamExperienceChunk remains exactly zero after the first commit.
 8. Exact replay returns the same Task and Outcome identities; it creates no duplicate business writes, request/commit/completion Events, EvidenceLink, or ConfidenceChange.
 9. TeamExperienceChunk remains exactly zero after replay.
-10. Preserve the generated `R8_IDENTITY_MANIFEST=` line verbatim. Parse a copy of the JSON suffix only; do not reconstruct or edit the raw line.
+10. Preserve the generated `R8_IDENTITY_MANIFEST=` line verbatim. Parse a copy of the JSON suffix only; do not reconstruct or edit the raw line. Include `rejected_count` and `attempt_count` in observations, and require exactly `0` and `1`, respectively. The persisted `identities.evidence_link` object must include `source_kind`, `signal_id`, `snapshot_ref`, `snapshot_hash`, `quote_text`, `quote_start`, and `quote_end`.
 
 The existing test's assertions and manifest define the frozen expected cardinalities. A zero exit code alone is not PASS.
 
@@ -122,7 +122,7 @@ No persistent `watch` database, production credential, live source/provider, or 
 
 ## 8. Authorization status and stop conditions
 
-This is Revision 5 and supersedes Revision 4 as the current packet text. Revision 4's historical contents remain available in Git history. Revision 5 incorporates the two actual November 30 attempts and subsequent PR #252 validation correction. Both Run IDs remain consumed and immutable; neither may be reused. The historical dispositions are: `R8IT-CG01-20261130T083842Z-53d81d5b` = FAIL; `R8IT-CG01-20261130T093607Z-71cebe92` = INCONCLUSIVE.
+This is Revision 6 and supersedes Revision 5 as the current packet text. Revisions 4 and 5 remain available in Git history. Revision 6 incorporates the two actual November 30 attempts, subsequent PR #252 validation correction, and the persisted EvidenceLink read-back/manifest validation contract correction. Both Run IDs remain consumed and immutable; neither may be reused. The historical dispositions are: `R8IT-CG01-20261130T083842Z-53d81d5b` = FAIL; `R8IT-CG01-20261130T093607Z-71cebe92` = INCONCLUSIVE.
 
 **On-demand execution rule:**
 
@@ -134,7 +134,7 @@ This is Revision 5 and supersedes Revision 4 as the current packet text. Revisio
 - Once the scenario runner has been invoked, that Run ID is consumed regardless of PASS, FAIL, INCONCLUSIVE, BLOCKED, or ABORTED outcome. Preserve its evidence and do not retry under that Run ID.
 - A second scenario invocation, changed execution scope, or retry after runner invocation requires a new Run ID and separate explicit authorization.
 
-**Execution is not authorized by this Revision 5 packet, its wrapper, PR #250, PR #252, their CI runs, or this documentation reconciliation.** The authorizations for both historical attempts were consumed. A future CG-01 scenario invocation requires a new, separate, explicit Operator authorization that names the exact merged Revision 5 packet blob, exact wrapper blob, executable source SHA, test node, command, image, fixture, identity contract, evidence rules, transcript requirements, and cleanup requirements. That authorization must be given after these exact revisions are merged and synchronized. No current authorization exists; do not set the opt-in variable, allocate a Run ID, or invoke the runner.
+**Execution is not authorized by this Revision 6 packet, its wrapper, prior PRs or their CI runs, or this documentation reconciliation.** The authorizations for both historical attempts were consumed. A future CG-01 scenario invocation requires a new, separate, explicit Operator authorization that names the exact merged Revision 6 packet blob, exact wrapper blob, executable source SHA, test node, command, image, fixture, identity contract, persisted EvidenceLink fields and offsets, manifest rules, transcript requirements, and cleanup requirements. That authorization must be given after these exact revisions are merged and synchronized. No current authorization exists; do not set the opt-in variable, allocate a Run ID, or invoke the runner.
 
 Any change to the source SHA, test node, command, image, fixture contract, application identity, or evidence/cleanup contract requires this packet to be revised and approved again. The wrapper's generated Run ID and actual UTC timestamps are execution records, not preconditions or scheduling constraints. C-01 remains separately gated.
 
