@@ -1,7 +1,7 @@
 """Regression tests for the CG-01 packet heading guards in the PowerShell wrapper."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 WRAPPER = (
     Path(__file__).resolve().parents[1]
