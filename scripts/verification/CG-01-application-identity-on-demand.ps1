@@ -81,8 +81,32 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $pathTrimChars = [char[]]@('\', '/')
-if ($origin -ne $OriginUrl) {
-    throw "Unexpected origin: $origin"
+$originUri = $null
+if (-not [System.Uri]::TryCreate(
+    $origin.Trim(),
+    [System.UriKind]::Absolute,
+    [ref]$originUri
+)) {
+    throw "Origin is not a valid absolute URL: $origin"
+}
+$originPath = $originUri.AbsolutePath.TrimEnd('/')
+if ($originPath.EndsWith('.git', [System.StringComparison]::OrdinalIgnoreCase)) {
+    $originPath = $originPath.Substring(0, $originPath.Length - 4)
+}
+if (
+    $originUri.Scheme -ne 'https' -or
+    $originUri.Host -ne 'github.com' -or
+    -not $originUri.IsDefaultPort -or
+    $originUri.UserInfo -or
+    $originUri.Query -or
+    $originUri.Fragment -or
+    -not [string]::Equals(
+        $originPath,
+        '/abtn/Watch-Architecture-Rev2',
+        [System.StringComparison]::OrdinalIgnoreCase
+    )
+) {
+    throw "Unexpected origin URL: $origin"
 }
 if ($branch -ne 'main') {
     throw "Expected main branch, found '$branch'."
@@ -145,6 +169,12 @@ foreach ($check in $packetLifecycleChecks) {
 $resolvedSource = Get-GitValue @('rev-parse', "$SourceSha^{commit}")
 if ($resolvedSource -ne $SourceSha) {
     throw 'Executable source SHA did not resolve exactly.'
+}
+
+& git merge-base --is-ancestor $SourceSha HEAD
+$sourceAncestorExitCode = $LASTEXITCODE
+if ($sourceAncestorExitCode -ne 0) {
+    throw "Executable source $SourceSha is not an ancestor of current main HEAD $head."
 }
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
