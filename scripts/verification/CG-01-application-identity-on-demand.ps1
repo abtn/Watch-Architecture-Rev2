@@ -19,7 +19,7 @@ $EvidenceRoot = [System.IO.Path]::GetFullPath($EvidenceRoot)
 
 $PacketBaseSha = 'f1cdccf66f5ce0a18d4fbb967c1d98cd922b26e2'
 $SourceSha = '8b024168dea4807c935144c50187c8c14463d69e'
-$OriginUrl = 'https://github.com/abtn/Watch-Architecture-Rev2'
+$ExpectedOriginPath = '/abtn/Watch-Architecture-Rev2'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 $ExpectedSnapshotHash = '3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7'
 $ExpectedQuote = 'supply increased by 5 percent'
@@ -102,7 +102,7 @@ if (
     $originUri.Fragment -or
     -not [string]::Equals(
         $originPath,
-        '/abtn/Watch-Architecture-Rev2',
+        $ExpectedOriginPath,
         [System.StringComparison]::OrdinalIgnoreCase
     )
 ) {
