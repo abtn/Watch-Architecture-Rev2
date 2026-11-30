@@ -32,6 +32,8 @@ The scenario contract and assertions are unchanged. The only behavior selection 
 
 ## 3. Exact scenario invocation
 
+Repository-controlled execution wrapper: [`scripts/verification/CG-01-application-identity-on-demand.ps1`](../../scripts/verification/CG-01-application-identity-on-demand.ps1). The wrapper is a companion implementation of this packet's local preflight, invocation, evidence, and cleanup procedure. Its presence in the repository does not authorize execution; the exact wrapper and packet still require separate explicit Operator authorization.
+
 - Test node: `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence`.
 - Run type: one authorized local technical run, not a campaign.
 - Checkout: detached at the exact executable source SHA above; do not run from a moving branch.
