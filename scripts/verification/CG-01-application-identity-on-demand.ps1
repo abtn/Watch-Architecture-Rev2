@@ -1,9 +1,17 @@
 [CmdletBinding()]
 param(
-    [string]$EvidenceRoot
+    [string]$EvidenceRoot,
+    [string]$AuthorizedWrapperBlobSha
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($AuthorizedWrapperBlobSha)) {
+    throw 'An explicitly authorized wrapper blob SHA is required. Supply -AuthorizedWrapperBlobSha with the exact 40-character lowercase Git blob SHA.'
+}
+if ($AuthorizedWrapperBlobSha -cnotmatch '^[0-9a-f]{40}$') {
+    throw 'Authorized wrapper blob SHA must be exactly 40 lowercase hexadecimal characters.'
+}
 
 # On-demand CG-01 execution wrapper. No fixed execution date or time.
 # EvidenceRoot may be supplied by the Operator; otherwise use the current
@@ -55,6 +63,23 @@ function Restore-ProcessEnv {
     if ($isSet -ne $State.WasSet) { throw "Environment presence was not restored: $Name" }
     if ($isSet -and [string]$now[$Name] -cne $State.Value) {
         throw "Environment value was not restored: $Name"
+    }
+}
+
+function Assert-CG01WrapperBlobAuthorization {
+    param(
+        [string]$AuthorizedSha,
+        [string]$ObservedSha
+    )
+
+    if ($AuthorizedSha -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Authorized wrapper blob SHA must be exactly 40 lowercase hexadecimal characters.'
+    }
+    if ($ObservedSha -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Resolved wrapper blob SHA must be exactly 40 lowercase hexadecimal characters.'
+    }
+    if ($ObservedSha -cne $AuthorizedSha) {
+        throw "CG-01 wrapper blob SHA is not authorized. Authorized '$AuthorizedSha'; observed '$ObservedSha'."
     }
 }
 
@@ -134,9 +159,7 @@ if ($resolvedPacketBlob -cne '6eb425d115c6aa5d9df54fd426d1492d9118305a') {
 }
 $WrapperPath = 'scripts/verification/CG-01-application-identity-on-demand.ps1'
 $resolvedWrapperBlob = Get-GitValue @('rev-parse', "HEAD:$WrapperPath")
-if ($resolvedWrapperBlob.Length -ne 40 -or $resolvedWrapperBlob -cmatch '[^0-9a-f]') {
-    throw 'Could not resolve the exact CG-01 wrapper blob SHA.'
-}
+Assert-CG01WrapperBlobAuthorization -AuthorizedSha $AuthorizedWrapperBlobSha -ObservedSha $resolvedWrapperBlob
 $packetContent = & git show 'HEAD:docs/development/r8-cg01-application-identity-verification-proposal.md'
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not read the CG-01 verification packet from current main.'
