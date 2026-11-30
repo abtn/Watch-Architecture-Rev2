@@ -106,6 +106,11 @@ def application_session_factory(
         row = connection.execute(
             text("SELECT session_user, current_user, version()")
         ).one()
+        if row[0] != "watch_test_app" or row[1] != "watch_test_app":
+            raise AssertionError(
+                "Application Session must authenticate and execute as watch_test_app; "
+                f"observed session_user={row[0]!r}, current_user={row[1]!r}"
+            )
         print(
             "APPLICATION_SESSION_ROLE_OBSERVATION="
             + json.dumps(list(row))
