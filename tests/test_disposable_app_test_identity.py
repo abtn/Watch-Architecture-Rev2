@@ -152,20 +152,30 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 "current_user, 'public.tasks', 'id', 'UPDATE')"
             )
         ) is False
-        for column in ("signal_id", "identity_version"):
+        for column in (
+            "id",
+            "team_id",
+            "task_type",
+            "signal_id",
+            "identity_version",
+            "status",
+            "attempt_count",
+            "policy_version",
+            "objective_id",
+            "plan_id",
+            "plan_action_id",
+            "allowed_writes",
+            "budget",
+            "completed_at",
+            "max_attempts",
+        ):
             assert connection.scalar(
                 text(
                     "SELECT has_column_privilege("
                     "current_user, 'public.tasks', :column, 'INSERT')"
                 ),
                 {"column": column},
-            ) is False
-        assert connection.scalar(
-            text(
-                "SELECT has_column_privilege("
-                "current_user, 'public.tasks', 'id', 'INSERT')"
-            )
-        )
+            ), f"watch_test_app lacks tasks.{column} INSERT privilege"
         assert connection.scalar(
             text(
                 "SELECT has_column_privilege("
