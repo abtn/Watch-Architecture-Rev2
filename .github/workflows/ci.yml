@@ -76,6 +76,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Parse PowerShell verification scripts
+        shell: pwsh
+        run: |
+          $paths = @(
+            'scripts/test-disposable-postgres.ps1'
+            'scripts/verification/CG-01-application-identity-on-demand.ps1'
+          )
+          foreach ($path in $paths) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $path),
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | Format-List
+              throw "PowerShell syntax errors found in $path"
+            }
+          }
+
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
         with:
