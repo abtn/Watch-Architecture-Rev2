@@ -2065,7 +2065,7 @@ This Run ID was consumed when the scenario runner was invoked. Preserve the atte
 | Test node | `tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 | Application opt-in | `CG01_APPLICATION_IDENTITY_OPT_IN=1`; `UV_OFFLINE=1` |
-| UTC end / runner | Runner exit code `0`; targeted pytest **1 passed in 0.96s** |
+| Runner / targeted test | Exit code `0`; pytest **1 passed in 0.96s** |
 
 **Observed execution checks:**
 
