@@ -120,11 +120,11 @@ if ($LASTEXITCODE -ne 0) {
 
 $packetText = $packetContent -join "`n"
 
-if ($packetText -notmatch '\*\*Execution mode:\*\* On demand\.') {
+if ($packetText -notmatch '(?m)^\*\*Execution mode:\*\* On demand\.\r?$') {
     throw 'The on-demand CG-01 packet is not present on current main.'
 }
 
-if ($packetText -notmatch '\*\*Revision:\*\* 7\.') {
+if ($packetText -notmatch '(?m)^\*\*Revision:\*\* 7\.\r?$') {
     throw 'The exact CG-01 Revision 7 packet is not present on current main.'
 }
 
