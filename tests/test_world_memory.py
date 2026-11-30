@@ -341,6 +341,7 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
     assert context.snapshot_hash == f"sha256:{expected_snapshot_digest}"
     assert snapshot_store.read(context.snapshot_ref) == context.content
     hypothesis_id = uuid4()
+    evidence_proposal = _quote_proposal(context, hypothesis_id)
     operator_request = OperatorUpdateRequest(
         thread_id=context.thread_id,
         idempotency_key=uuid4(),
@@ -351,7 +352,7 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
                 hypothesis_id=hypothesis_id,
                 statement="Supply is increasing.",
             ),
-            _quote_proposal(context, hypothesis_id),
+            evidence_proposal,
         ],
     )
     operator_session_factory = session_factory
@@ -378,7 +379,7 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
             )
         )
         assert link is not None
-        expected_evidence = operator_request.proposals[1]
+        expected_evidence = evidence_proposal
         assert link.hypothesis_id == hypothesis_id
         assert link.source_kind == expected_evidence.source_kind == "signal"
         assert link.signal_id == expected_evidence.signal_id == context.signal_id
