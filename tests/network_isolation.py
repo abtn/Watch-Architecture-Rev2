@@ -56,7 +56,9 @@ def install_loopback_only_network_guard(monkeypatch) -> None:
         if sock.family == socket.AF_UNIX:
             return
         if not isinstance(address, tuple) or not address:
-            raise OSError("CG-01 network isolation rejected an unknown socket destination")
+            raise OSError(
+                "CG-01 network isolation rejected an unknown socket destination"
+            )
         _assert_loopback_host(address[0])
 
     def guarded_connect(sock, address):
