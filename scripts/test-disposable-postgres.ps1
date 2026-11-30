@@ -59,9 +59,26 @@ $containerCreated = $false
 try {
     Invoke-Checked -Command "docker" -Arguments @("run", "-d", "--name", $containerName, "-e", "POSTGRES_DB=$database", "-e", "POSTGRES_USER=$adminUser", "-e", "POSTGRES_PASSWORD=$adminPassword", "-p", "127.0.0.1::5432", $Image)
     $containerCreated = $true
-    $portMapping = (& docker port $containerName "5432/tcp").Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $portMapping) { throw "Could not determine disposable PostgreSQL host port." }
-    $hostPort = ($portMapping -split ":")[-1]
+    $portOutput = & docker port $containerName "5432/tcp"
+    $portExitCode = $LASTEXITCODE
+    if ($portExitCode -ne 0) { throw "Could not inspect disposable PostgreSQL port mapping." }
+    $portMappings = @(
+        $portOutput |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ }
+    )
+    if ($portMappings.Count -ne 1) {
+        throw "Expected exactly one published PostgreSQL port mapping; found $($portMappings.Count)."
+    }
+    $portMatch = [regex]::Match($portMappings[0], '^127\.0\.0\.1:(\d+)$')
+    if (-not $portMatch.Success) {
+        throw "PostgreSQL port must be bound only to IPv4 loopback; observed '$($portMappings[0])'."
+    }
+    $hostPort = [int]::Parse($portMatch.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)
+    if ($hostPort -lt 1 -or $hostPort -gt 65535 -or $hostPort -eq 5432) {
+        throw "Docker returned an invalid or non-dynamic PostgreSQL host port: $hostPort"
+    }
+    Write-Host "POSTGRES_HOST_PORT=$hostPort"
     $adminDatabaseUrl = "postgresql+psycopg://" + $adminUser + ":" + $adminPassword + "@127.0.0.1:" + $hostPort + "/" + $database
     $migratorDatabaseUrl = "postgresql+psycopg://watch_migrator:" + $migratorPassword + "@127.0.0.1:" + $hostPort + "/" + $database
     $testAppDatabaseUrl = "postgresql+psycopg://watch_test_app:" + $testAppPassword + "@127.0.0.1:" + $hostPort + "/" + $database

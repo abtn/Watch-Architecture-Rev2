@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from _database_config import resolve_test_database_url
+from network_isolation import install_loopback_only_network_guard
 from sqlalchemy import Engine, create_engine, delete, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -79,6 +80,13 @@ def application_database_engine() -> Iterator[Engine]:
         yield engine
     finally:
         engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def cg01_loopback_only_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deny non-loopback Python socket access during the opted-in CG-01 run."""
+    if os.environ.get("WATCH_CG01_USE_APPLICATION_TEST_IDENTITY") == "1":
+        install_loopback_only_network_guard(monkeypatch)
 
 
 class ApplicationTestSession(Session):
