@@ -13,7 +13,7 @@ This packet addresses the remaining R8-ready entry gap: the frozen CG-01 applica
 
 The test now keeps fixture creation, pre/post durable-state inspection, and fixture cleanup on the bootstrap `session_factory`. Only the `OperatorApplicationAdapter` uses `application_session_factory` when `WATCH_CG01_USE_APPLICATION_TEST_IDENTITY=1`. The default test/CI path remains unchanged and continues to use the bootstrap identity.
 
-This packet proposes exactly one new bounded CG-01 attempt. It does not reconstruct, replace, or upgrade any historical CG-01 record. Historical Run IDs and dispositions remain immutable and INCONCLUSIVE. It does not authorize C-01, a campaign, R8-ready entry, or any production identity/grant change.
+This packet proposes exactly one new bounded CG-01 attempt. It does not reconstruct, replace, or upgrade any historical CG-01 record. The previously completed CG-01 attempt remains FAIL under its consumed Run ID; its evidence and disposition are immutable. Other historical CG-01/C-01 records retain their original dispositions. It does not authorize C-01, a campaign, R8-ready entry, or any production identity/grant change.
 
 ## 2. Pinned contract and executable baseline
 
