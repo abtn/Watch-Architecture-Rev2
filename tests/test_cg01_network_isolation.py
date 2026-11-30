@@ -2,9 +2,9 @@
 
 import socket
 
+from network_isolation import install_loopback_only_network_guard
 import pytest
 
-from network_isolation import install_loopback_only_network_guard
 
 
 def test_network_guard_rejects_external_name_resolution(monkeypatch) -> None:
