@@ -341,6 +341,7 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
     assert context.snapshot_hash == f"sha256:{expected_snapshot_digest}"
     assert snapshot_store.read(context.snapshot_ref) == context.content
     hypothesis_id = uuid4()
+    evidence_proposal = _quote_proposal(context, hypothesis_id)
     operator_request = OperatorUpdateRequest(
         thread_id=context.thread_id,
         idempotency_key=uuid4(),
@@ -351,7 +352,7 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
                 hypothesis_id=hypothesis_id,
                 statement="Supply is increasing.",
             ),
-            _quote_proposal(context, hypothesis_id),
+            evidence_proposal,
         ],
     )
     operator_session_factory = session_factory
@@ -378,10 +379,20 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
             )
         )
         assert link is not None
+        expected_evidence = evidence_proposal
         assert link.hypothesis_id == hypothesis_id
-        assert link.stance == "supports"
-        assert link.quote_text == _QUOTE
+        assert link.source_kind == expected_evidence.source_kind == "signal"
+        assert link.signal_id == expected_evidence.signal_id == context.signal_id
+        assert link.snapshot_ref == context.snapshot_ref
         assert link.snapshot_hash == context.snapshot_hash
+        assert link.stance == "supports"
+        assert link.quote_text == expected_evidence.quote_text == _QUOTE
+        assert link.quote_start == expected_evidence.quote_start
+        assert link.quote_end == expected_evidence.quote_end
+        assert (
+            context.content[link.quote_start : link.quote_end].decode("utf-8")
+            == link.quote_text
+        )
         commit_event = session.scalar(
             select(Event).where(
                 Event.task_id == result.task_id,
@@ -513,6 +524,15 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
                     "operator_task_id": str(result.task_id),
                     "hypothesis_id": str(hypothesis_id),
                     "evidence_link_id": str(link.id),
+                    "evidence_link": {
+                        "source_kind": link.source_kind,
+                        "signal_id": str(link.signal_id),
+                        "snapshot_ref": link.snapshot_ref,
+                        "snapshot_hash": link.snapshot_hash,
+                        "quote_text": link.quote_text,
+                        "quote_start": link.quote_start,
+                        "quote_end": link.quote_end,
+                    },
                     "outcome_id": str(result.outcome_id),
                     "request_event_ids": [str(event.id) for event in request_events],
                     "commit_event_ids": [str(event.id) for event in commit_events],
@@ -524,6 +544,8 @@ def test_operator_update_creates_low_hypothesis_and_verified_evidence(
                 "observations": {
                     "first_result_status": result.task_status,
                     "first_result_committed_count": result.committed_count,
+                    "rejected_count": result.rejected_count,
+                    "attempt_count": result.attempt_count,
                     "replay": replay.replayed,
                     "replay_task_id": str(replay.task_id),
                     "replay_outcome_id": str(replay.outcome_id),

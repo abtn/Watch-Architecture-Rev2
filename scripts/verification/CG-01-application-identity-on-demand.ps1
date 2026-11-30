@@ -18,10 +18,13 @@ if ([string]::IsNullOrWhiteSpace($EvidenceRoot)) {
 $EvidenceRoot = [System.IO.Path]::GetFullPath($EvidenceRoot)
 
 $PacketBaseSha = 'f1cdccf66f5ce0a18d4fbb967c1d98cd922b26e2'
-$SourceSha = '9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5'
+$SourceSha = '071d3ea9f055f5d57e5867aabd6b4931d97aa722'
 $OriginUrl = 'https://github.com/abtn/Watch-Architecture-Rev2'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 $ExpectedSnapshotHash = '3a2402cdd06ea69a99d6cd7eb0bf258114f73ba8369e38b10e5d665641f4cee7'
+$ExpectedQuote = 'supply increased by 5 percent'
+$ExpectedQuoteStart = 15
+$ExpectedQuoteEnd = 44
 function Get-GitValue {
     param([string[]]$GitArgs)
     $value = & git @GitArgs
@@ -102,8 +105,13 @@ if ($LASTEXITCODE -ne 0) {
 # Pin the exact authorized packet revision, not merely lifecycle keywords.
 $PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
 $resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
-if ($resolvedPacketBlob -cne 'd02742b0e6eb111bd8da7b178d70cb378432a093') {
-    throw "CG-01 packet blob mismatch. Expected d02742b0e6eb111bd8da7b178d70cb378432a093; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+if ($resolvedPacketBlob -cne '2c66cbea444b7458bd323d263991ea0cb158cc63') {
+    throw "CG-01 packet blob mismatch. Expected 2c66cbea444b7458bd323d263991ea0cb158cc63; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+}
+$WrapperPath = 'scripts/verification/CG-01-application-identity-on-demand.ps1'
+$resolvedWrapperBlob = Get-GitValue @('rev-parse', "HEAD:$WrapperPath")
+if ($resolvedWrapperBlob.Length -ne 40 -or $resolvedWrapperBlob -cmatch '[^0-9a-f]') {
+    throw 'Could not resolve the exact CG-01 wrapper blob SHA.'
 }
 $packetContent = & git show 'HEAD:docs/development/r8-cg01-application-identity-verification-proposal.md'
 if ($LASTEXITCODE -ne 0) {
@@ -116,8 +124,8 @@ if ($packetText -notmatch '\*\*Execution mode:\*\* On demand\.') {
     throw 'The on-demand CG-01 packet is not present on current main.'
 }
 
-if ($packetText -notmatch '\*\*Revision:\*\* 5\.') {
-    throw 'The exact CG-01 Revision 5 packet is not present on current main.'
+if ($packetText -notmatch '\*\*Revision:\*\* 6\.') {
+    throw 'The exact CG-01 Revision 6 packet is not present on current main.'
 }
 
 # Verify the essential lifecycle rules remain documented.
@@ -415,6 +423,8 @@ try {
     Write-Host "REPOSITORY_ROOT=$root"
     Write-Host "ORIGIN=$origin"
     Write-Host "MAIN_HEAD=$head"
+    Write-Host "PACKET_BLOB_SHA=$resolvedPacketBlob"
+    Write-Host "WRAPPER_BLOB_SHA=$resolvedWrapperBlob"
     Write-Host "EXECUTABLE_SOURCE_SHA=$SourceSha"
     Write-Host "POSTGRES_IMAGE=$Image"
     Write-Host "WINDOWS_VERSION=$([Environment]::OSVersion.Version)"
@@ -582,6 +592,8 @@ if (-not $transcriptStarted -or -not (Test-Path -LiteralPath $RawTranscript)) {
         "RUN_ID_STATE=$runIdState",
         "SCENARIO_ATTEMPT_STARTED=$([string]$scenarioAttemptStarted)",
         "EXECUTABLE_SOURCE_SHA=$SourceSha",
+        "PACKET_BLOB_SHA=$resolvedPacketBlob",
+        "WRAPPER_BLOB_SHA=$resolvedWrapperBlob",
         'VALIDATION=NOT_RUN',
         "INITIALIZATION_FAILURE=$failure",
         "CLEANUP_FAILURES=$($cleanupFailures -join ' | ')",
@@ -651,6 +663,13 @@ try {
         }
     }
 
+    foreach ($pin in @(@{ Prefix = 'PACKET_BLOB_SHA='; Value = $resolvedPacketBlob }, @{ Prefix = 'WRAPPER_BLOB_SHA='; Value = $resolvedWrapperBlob })) {
+        $pinLine = Get-ExactlyOneLine $pin.Prefix
+        if ($pinLine.Substring($pin.Prefix.Length) -cne $pin.Value) {
+            throw "$($pin.Prefix) does not match the preflight-resolved Git blob."
+        }
+    }
+
     $manifestLine = Get-ExactlyOneLine 'R8_IDENTITY_MANIFEST='
     $manifestJson = $manifestLine.Substring('R8_IDENTITY_MANIFEST='.Length)
     $manifest = $manifestJson | ConvertFrom-Json
@@ -674,6 +693,27 @@ try {
         throw 'Manifest snapshot_hash does not match the packet-pinned fixture hash.'
     }
 
+    $evidenceLink = $manifest.identities.evidence_link
+    if ($null -eq $evidenceLink) { throw 'Manifest persisted EvidenceLink object is missing.' }
+    if ($evidenceLink.source_kind -cne 'signal') { throw 'Persisted EvidenceLink source_kind must equal signal.' }
+    Assert-ManifestGuid $evidenceLink.signal_id 'evidence_link.signal_id'
+    if ($evidenceLink.signal_id -cne $manifest.identities.signal_id) {
+        throw 'Persisted EvidenceLink Signal identity differs from the fixture Signal identity.'
+    }
+    if ($evidenceLink.snapshot_ref -cne $expectedSnapshotRef) {
+        throw 'Persisted EvidenceLink snapshot_ref does not match the packet-pinned fixture.'
+    }
+    if ($evidenceLink.snapshot_hash -cne $expectedCanonicalSnapshotHash) {
+        throw 'Persisted EvidenceLink snapshot_hash does not match the packet-pinned fixture.'
+    }
+    if ($evidenceLink.quote_text -cne $ExpectedQuote) {
+        throw 'Persisted EvidenceLink quote_text does not match the packet-pinned quote.'
+    }
+    if ([int]$evidenceLink.quote_start -ne $ExpectedQuoteStart -or
+        [int]$evidenceLink.quote_end -ne $ExpectedQuoteEnd) {
+        throw 'Persisted EvidenceLink quote offsets do not match the exact Snapshot byte-content offsets.'
+    }
+
     foreach ($field in @('request_event_ids', 'commit_event_ids', 'completion_event_ids', 'durable_outcome_ids')) {
         $values = @($manifest.identities.$field)
         if ($values.Count -ne 1) { throw "Manifest identities.$field must contain exactly one ID." }
@@ -686,7 +726,9 @@ try {
     $obs = $manifest.observations
     $requiredObservationFields = @(
         'first_result_status',
-        'first_result_committed_count'
+        'first_result_committed_count',
+        'rejected_count',
+        'attempt_count'
     )
     foreach ($field in $requiredObservationFields) {
         if ($obs.PSObject.Properties.Name -notcontains $field) {
@@ -699,8 +741,8 @@ try {
     if ([int]$obs.first_result_committed_count -ne 2) {
         throw 'Manifest committed count must equal 2.'
     }
-    # rejected_count == 0 and attempt_count == 1 are asserted by the pinned
-    # test itself; its current JSON manifest does not emit those two fields.
+    if ([int]$obs.rejected_count -ne 0) { throw 'Manifest rejected_count must equal zero.' }
+    if ([int]$obs.attempt_count -ne 1) { throw 'Manifest attempt_count must equal one.' }
     if ($obs.replay -ne $true) { throw 'Manifest must record replay=true.' }
     if ($obs.replay_task_id -cne $manifest.identities.operator_task_id) { throw 'Replay Task identity differs from first result.' }
     if ($obs.replay_outcome_id -cne $manifest.identities.outcome_id) { throw 'Replay Outcome identity differs from first result.' }
@@ -786,6 +828,8 @@ $excerptHash = (Get-FileHash -LiteralPath $SanitizedExcerpt -Algorithm SHA256).H
 $metadata = @(
     "RUN_ID=$RunId",
     "EXECUTABLE_SOURCE_SHA=$SourceSha",
+    "PACKET_BLOB_SHA=$resolvedPacketBlob",
+    "WRAPPER_BLOB_SHA=$resolvedWrapperBlob",
     "RAW_TRANSCRIPT=$RawTranscript",
     "RAW_TRANSCRIPT_SHA256=$rawHash",
     "SANITIZED_EXCERPT=$SanitizedExcerpt",
