@@ -61,12 +61,24 @@ def test_packet_heading_guards_reject_wrong_revision() -> None:
     assert not re.search(revision_pattern, wrong_packet, re.MULTILINE)
 
 
+def test_packet_heading_guards_reject_wrong_execution_mode() -> None:
+    mode_pattern, _ = _packet_heading_patterns()
+    packet = _actual_packet()
+    wrong_mode = re.sub(
+        r"(?m)^(\\*\\*Execution mode:\\*\\* ).*$",
+        r"\\g<1>Scheduled.",
+        packet,
+        count=1,
+    )
+    assert not re.search(mode_pattern, wrong_mode, re.MULTILINE)
+
+
 def test_packet_heading_guards_require_actual_headings() -> None:
     mode_pattern, revision_pattern = _packet_heading_patterns()
     packet = (
-        "# CG-01 packet\r\n"
-        "Historical note: **Revision:** 8.\r\n"
-        "Historical note: **Execution mode:** On demand.\r\n"
+        "# CG-01 packet\\r\\n"
+        "Historical note: **Revision:** 8.\\r\\n"
+        "Historical note: **Execution mode:** On demand.\\r\\n"
     )
     assert not re.search(mode_pattern, packet, re.MULTILINE)
     assert not re.search(revision_pattern, packet, re.MULTILINE)
