@@ -1,15 +1,15 @@
 # CG-01 verification under the disposable non-superuser application identity
 
-**Status:** Revision 3 prepared; awaiting explicit Operator authorization for one bounded on-demand execution.
+**Status:** Revision 4 prepared; requires fresh explicit Operator authorization for one bounded on-demand execution.
 **Development state:** Pre-R8-ready.
 **Execution mode:** On demand. No fixed date, time, waiting period, or execution window.
 **Run ID:** Generated uniquely by the wrapper only after all preflight checks pass and immediately before the transcripted attempt begins. The Run ID is recorded in UTC and includes a uniqueness suffix; it is not preassigned or reusable.
-**Executable source baseline:** `3d04376edd508b216d7fdd5d63abb6ed71a2bbb9` — squash merge of PR #244.
+**Executable source baseline:** `9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5` — squash merge of PR #250; includes the corrected disposable `watch_test_app` task INSERT column grants.
 **Scenario:** CG-01 only. C-01 remains separately gated.
 
 ## 1. Purpose and decision boundary
 
-This packet addresses the remaining R8-ready entry gap: the frozen CG-01 application path has not yet been demonstrated under the disposable, non-superuser `watch_test_app` identity. PR #243 provisioned that identity and its bounded grants/lock helpers. PR #244 added an opt-in path in the frozen CG-01 test.
+This packet addresses the remaining R8-ready entry gap: the frozen CG-01 application path has not yet passed under the disposable, non-superuser `watch_test_app` identity. PR #243 provisioned that identity and its bounded grants/lock helpers. PR #244 added the opt-in application-session path. The first authorized CG-01 attempt exercised that path but failed because the explicit `tasks` INSERT grant omitted `signal_id` and `identity_version`; PR #250 corrected those disposable-only column grants and added regression assertions.
 
 The test now keeps fixture creation, pre/post durable-state inspection, and fixture cleanup on the bootstrap `session_factory`. Only the `OperatorApplicationAdapter` uses `application_session_factory` when `WATCH_CG01_USE_APPLICATION_TEST_IDENTITY=1`. The default test/CI path remains unchanged and continues to use the bootstrap identity.
 
@@ -19,16 +19,17 @@ This packet proposes exactly one new bounded CG-01 attempt. It does not reconstr
 
 | Element | Pin |
 |---|---|
-| Executable source baseline | `3d04376edd508b216d7fdd5d63abb6ed71a2bbb9` |
+| Executable source baseline | `9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5` |
 | CG-01 scope/proof freeze | PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2` |
 | Result-recording protocol | PR #224 merge `6c9732b41f3a701ecb11ce2b4bbab7a6e40badc4` |
 | Disposable PostgreSQL runner | PR #225 merge `b5d6a79c85e30f0dd41ed40b5c86e3fb7a60e001`, extended by PRs #229, #231, and #236 |
 | Disposable app identity and scoped lock helpers | PR #243 merge `3ce75202622d0552c0fa34a6c5c01fa058e8b7a7` |
 | CG-01 opt-in application session path | PR #244 merge `3d04376edd508b216d7fdd5d63abb6ed71a2bbb9` |
+| Disposable app task INSERT grant correction and regression assertions | PR #250 merge `9f64d6c0d87dc5f3ffae6360e190bdeaeeb749a5` |
 | Migration revision | Sole head/current expected: `0020_rw4_task_identity` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 
-The scenario contract and assertions are unchanged. The only behavior selection added is the explicit environment-variable opt-in for the Operator adapter's session factory. The PR #244 CI run validates the default path and repository suite; it is not evidence that the opt-in app-identity branch has executed.
+The scenario contract remains unchanged. The explicit environment-variable opt-in still selects the Operator adapter's application session factory. PR #250 corrects the disposable app role's explicit `tasks` INSERT column list to include `signal_id` and `identity_version`, and its regression test verifies the complete granted column set. The PR #250 CI run validates the corrected grant setup and repository suite; it is not evidence that the opt-in CG-01 application path has passed end to end.
 
 ## 3. Exact scenario invocation
 
@@ -116,7 +117,7 @@ No persistent `watch` database, production credential, live source/provider, or 
 
 ## 8. Authorization status and stop conditions
 
-This is Revision 3. It replaces the prior scheduled packet, including the fixed Run ID `R8IT-CG01-20261130T080000Z-01` and planned UTC start `2026-11-30T08:00:00Z`. The fixed Run ID is retired and must not be used. No CG-01 scenario execution occurred under that packet; the earlier attempt was rejected by the time gate before the runner started.
+This is Revision 4. It replaces the prior scheduled packet, including the fixed Run ID `R8IT-CG01-20261130T080000Z-01` and planned UTC start `2026-11-30T08:00:00Z`. The fixed Run ID is retired and must not be used. No CG-01 scenario execution occurred under that packet; the earlier attempt was rejected by the time gate before the runner started.
 
 **On-demand execution rule:**
 
@@ -128,8 +129,8 @@ This is Revision 3. It replaces the prior scheduled packet, including the fixed 
 - Once the scenario runner has been invoked, that Run ID is consumed regardless of PASS, FAIL, INCONCLUSIVE, BLOCKED, or ABORTED outcome. Preserve its evidence and do not retry under that Run ID.
 - A second scenario invocation, changed execution scope, or retry after runner invocation requires a new Run ID and separate explicit authorization.
 
-**Execution is not authorized by this proposal or by PR #244.** The Operator must explicitly approve this exact on-demand packet, including the source SHA, test node, command, image, fixture, application identity, evidence-generation rules, transcript requirements, and cleanup requirements, before the opt-in variable is set or the scenario is invoked.
+**Execution is not authorized by this proposal or by PR #250.** The previous one-run authorization was consumed by the failed attempt; it does not authorize a retry. The Operator must explicitly approve this exact Revision 4 on-demand packet, including the updated source SHA, test node, command, image, fixture, application identity, evidence-generation rules, transcript requirements, and cleanup requirements, before the opt-in variable is set or the scenario is invoked.
 
 Any change to the source SHA, test node, command, image, fixture contract, application identity, or evidence/cleanup contract requires this packet to be revised and approved again. The wrapper's generated Run ID and actual UTC timestamps are execution records, not preconditions or scheduling constraints. C-01 remains separately gated.
 
-**Current disposition:** adaptation merged; end-to-end execution under `watch_test_app` not yet performed; historical CG-01/C-01 records remain INCONCLUSIVE; combined technical scope not fully passed; project remains Pre-R8-ready.
+**Current disposition:** the first authorized CG-01 attempt is FAIL: the actual `watch_test_app` application session was observed, but its task INSERT was denied because two required columns were absent from the disposable role's explicit grant. PR #250 corrects that grant and adds regression coverage; the corrected end-to-end CG-01 path has not yet been executed. The failed Run ID remains consumed and immutable. C-01 remains separately gated; combined technical scope has not passed; project remains Pre-R8-ready.
