@@ -70,10 +70,11 @@ try {
     if ($portMappings.Count -ne 1) {
         throw "Expected exactly one published PostgreSQL port mapping; found $($portMappings.Count)."
     }
-    if ($portMappings[0] -notmatch '^127\.0\.0\.1:(\d+)$') {
+    $portMatch = [regex]::Match($portMappings[0], '^127\.0\.0\.1:(\d+)$')
+    if (-not $portMatch.Success) {
         throw "PostgreSQL port must be bound only to IPv4 loopback; observed '$($portMappings[0])'."
     }
-    $hostPort = [int]::Parse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture)
+    $hostPort = [int]::Parse($portMatch.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)
     if ($hostPort -lt 1 -or $hostPort -gt 65535 -or $hostPort -eq 5432) {
         throw "Docker returned an invalid or non-dynamic PostgreSQL host port: $hostPort"
     }
