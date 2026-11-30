@@ -662,11 +662,11 @@ try {
         Assert-ManifestGuid $manifest.identities.$field $field
     }
     $expectedSnapshotRef = "snap://sha256/$ExpectedSnapshotHash"
-    $expectedSnapshotHash = "sha256:$ExpectedSnapshotHash"
+    $expectedCanonicalSnapshotHash = "sha256:$ExpectedSnapshotHash"
     if ($manifest.identities.snapshot_ref -cne $expectedSnapshotRef) {
         throw 'Manifest snapshot_ref does not match the packet-pinned fixture hash.'
     }
-    if ($manifest.identities.snapshot_hash -cne $expectedSnapshotHash) {
+    if ($manifest.identities.snapshot_hash -cne $expectedCanonicalSnapshotHash) {
         throw 'Manifest snapshot_hash does not match the packet-pinned fixture hash.'
     }
 
