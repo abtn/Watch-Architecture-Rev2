@@ -128,10 +128,10 @@ def main() -> int:
                     (
                         "tasks",
                         "INSERT",
-                        "id, team_id, task_type, status, attempt_count, "
-                        "policy_version, objective_id, plan_id, plan_action_id, "
-                        "allowed_writes, budget, "
-                        "completed_at, max_attempts",
+                        "id, team_id, task_type, signal_id, identity_version, status, "
+                        "attempt_count, policy_version, objective_id, plan_id, "
+                        "plan_action_id, allowed_writes, budget, completed_at, "
+                        "max_attempts",
                     ),
                     ("tasks", "UPDATE", "status, attempt_count, completed_at"),
                     (
