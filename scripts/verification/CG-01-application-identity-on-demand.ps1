@@ -661,8 +661,12 @@ try {
         if (-not $manifest.identities.$field) { throw "Manifest identity '$field' is missing." }
         Assert-ManifestGuid $manifest.identities.$field $field
     }
-    if (-not $manifest.identities.snapshot_ref) { throw 'Manifest snapshot_ref is missing.' }
-    if ($manifest.identities.snapshot_hash -cne $ExpectedSnapshotHash) {
+    $expectedSnapshotRef = "snap://sha256/$ExpectedSnapshotHash"
+    $expectedCanonicalSnapshotHash = "sha256:$ExpectedSnapshotHash"
+    if ($manifest.identities.snapshot_ref -cne $expectedSnapshotRef) {
+        throw 'Manifest snapshot_ref does not match the packet-pinned fixture hash.'
+    }
+    if ($manifest.identities.snapshot_hash -cne $expectedCanonicalSnapshotHash) {
         throw 'Manifest snapshot_hash does not match the packet-pinned fixture hash.'
     }
 
