@@ -68,7 +68,7 @@ def test_wrapper_checks_live_origin_main_twice_before_run_id_allocation() -> Non
 
 def test_final_live_main_failure_cleans_preflight_worktree_before_run_id() -> None:
     source = WRAPPER.read_text(encoding="utf-8")
-    start = source.index("try {\\n    $preRunIdRemoteOutput =")
+    start = source.index("try {\n    $preRunIdRemoteOutput =")
     end = source.index("$runTimestamp =", start)
     gate = source[start:end]
 
