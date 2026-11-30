@@ -421,6 +421,25 @@ catch {
     throw "Preflight failed before Run ID allocation: $preflightFailure"
 }
 
+function Stop-CG01AfterPreRunIdFailure {
+    param(
+        [object]$Failure,
+        [string]$RepositoryRoot,
+        [string]$WorktreePath,
+        [bool]$PathWasAbsent
+    )
+
+    try {
+        Remove-CG01OwnedWorktree $RepositoryRoot $WorktreePath $PathWasAbsent
+        Write-Host 'CG01_PRE_RUN_ID_WORKTREE_CLEANUP=PASS'
+    }
+    catch {
+        throw "Final live origin/main check failed before Run ID allocation: $Failure. Worktree cleanup also failed: $($_.ToString())"
+    }
+
+    throw "Final live origin/main check failed before Run ID allocation; temporary worktree cleanup was verified. $Failure"
+}
+
 $envNames = @(
     'WATCH_CG01_USE_APPLICATION_TEST_IDENTITY',
     'UV_OFFLINE'
@@ -449,10 +468,15 @@ catch {
 # All technical preflight checks have passed.
 # ------------------------------------------------------------
 
-$preRunIdRemoteOutput = & git ls-remote --exit-code origin refs/heads/main
-$preRunIdRemoteExitCode = $LASTEXITCODE
-$preRunIdObservedHead = Get-GitValue @('rev-parse', 'HEAD')
-Assert-CG01LiveMainFreshness -ExpectedHead $head -ObservedHead $preRunIdObservedHead -RemoteRecords @($preRunIdRemoteOutput) -RemoteExitCode $preRunIdRemoteExitCode -Stage 'PRE_RUN_ID'
+try {
+    $preRunIdRemoteOutput = & git ls-remote --exit-code origin refs/heads/main
+    $preRunIdRemoteExitCode = $LASTEXITCODE
+    $preRunIdObservedHead = Get-GitValue @('rev-parse', 'HEAD')
+    Assert-CG01LiveMainFreshness -ExpectedHead $head -ObservedHead $preRunIdObservedHead -RemoteRecords @($preRunIdRemoteOutput) -RemoteExitCode $preRunIdRemoteExitCode -Stage 'PRE_RUN_ID'
+}
+catch {
+    Stop-CG01AfterPreRunIdFailure -Failure $_ -RepositoryRoot $root -WorktreePath $worktree -PathWasAbsent $worktreePathWasAbsent
+}
 
 $runTimestamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 $runSuffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
