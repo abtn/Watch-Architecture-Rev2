@@ -124,12 +124,12 @@ Assert-Blob $RunnerPath $RunnerBlobSha
 $wrapperBlob = Get-GitValue @('rev-parse', "HEAD:scripts/verification/C-01-one-source-evidence-on-demand.ps1")
 if ($wrapperBlob -cne $AuthorizedWrapperBlobSha) { throw "Wrapper blob is not authorized. Expected $AuthorizedWrapperBlobSha; observed $wrapperBlob." }
 if ($UseApplicationTestIdentity) {
-    $sourceTestBlob = Get-GitValue @('rev-parse', "$SourceSha`:$TestPath")
+    $sourceTestBlob = Get-GitValue @('rev-parse', ('{0}:{1}' -f $SourceSha, $TestPath))
     if ($sourceTestBlob -cne $TestBlobSha) {
         throw 'Application-identity opt-in refused before Run ID allocation: pinned source test blob does not match the authorized test blob.'
     }
     $sourceTest = Get-GitValue @('show', "$SourceSha`:$TestPath")
-    $sourceConftest = Get-GitValue @('show', "$SourceSha`:tests/conftest.py")
+    $sourceConftest = Get-GitValue @('show', ('{0}:{1}' -f $SourceSha, 'tests/conftest.py'))
     if ($sourceTest -notmatch 'c01_session_factory' -or
         $sourceConftest -notmatch 'WATCH_C01_USE_APPLICATION_TEST_IDENTITY' -or
         $sourceConftest -notmatch 'application_session_factory') {
