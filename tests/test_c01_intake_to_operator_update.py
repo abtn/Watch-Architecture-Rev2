@@ -3,8 +3,10 @@
 from __future__ import annotations  # noqa: I001
 
 import json
+import os
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -69,6 +71,10 @@ def _operator_principal(team_id: UUID) -> TrustedOperatorPrincipal:
     )
 
 
+@pytest.mark.skipif(
+    os.environ.get("WATCH_C01_ON_DEMAND_EXECUTION") != "1",
+    reason="C-01 is on-demand only; execute only through its authorized wrapper",
+)
 def test_c01_configured_source_intake_then_operator_update(
     session_factory: sessionmaker[Session],
     c01_session_factory: sessionmaker[Session],
