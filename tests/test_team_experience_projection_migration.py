@@ -601,7 +601,7 @@ def test_real_0016_migration_blocks_legacy_projection_until_application_rebuild(
         for passage in passages
     )
 
-    repeated = indexer.rebuild_all(now=now)
+    repeated = indexer.rebuild_all()
     repeated_result = next(
         entry
         for entry in repeated
