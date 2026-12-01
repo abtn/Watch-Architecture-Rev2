@@ -101,6 +101,10 @@ jobs:
             }
           }
 
+      - name: Test C-01 non-scenario preflight refusal
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-nonscenario.ps1
+
       - name: Test CG-01 wrapper blob authorization contract
         shell: pwsh
         run: ./tests/verification/test-cg01-wrapper-authorization.ps1
