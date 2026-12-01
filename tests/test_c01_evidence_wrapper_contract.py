@@ -80,3 +80,4 @@ def test_c01_wrapper_application_identity_opt_in_is_explicit_and_restored() -> N
     assert "C01_APPLICATION_IDENTITY_ENV_RESTORATION=PASS" in wrapper
     assert "Expected exactly one APPLICATION_SESSION_ROLE_OBSERVATION" in wrapper
     assert "APPLICATION_TEST_IDENTITY_OPT_IN=$([string]$UseApplicationTestIdentity)" in wrapper
+    assert "APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD" in wrapper
