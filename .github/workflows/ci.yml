@@ -84,6 +84,7 @@ jobs:
             'scripts/verification/CG-01-application-identity-on-demand.ps1'
             'tests/verification/test-cg01-wrapper-authorization.ps1'
             'tests/verification/test-cg01-live-main-freshness.ps1'
+            'tests/verification/test-disposable-runner-cleanup.ps1'
           )
           foreach ($path in $paths) {
             $tokens = $null
@@ -106,6 +107,10 @@ jobs:
       - name: Test CG-01 live main freshness contract
         shell: pwsh
         run: ./tests/verification/test-cg01-live-main-freshness.ps1
+
+      - name: Test disposable runner cleanup behavior
+        shell: pwsh
+        run: ./tests/verification/test-disposable-runner-cleanup.ps1
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2

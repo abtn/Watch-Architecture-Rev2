@@ -77,3 +77,40 @@ Assert-Rejected {
 } 'Local HEAD changed'
 
 Write-Host 'CG01_LIVE_MAIN_FRESHNESS_TEST=PASS'
+
+
+$cleanupFunctionAst = $ast.Find(
+    {
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'Stop-CG01AfterPreRunIdFailure'
+    },
+    $true
+)
+if ($null -eq $cleanupFunctionAst) {
+    throw 'Could not locate the production pre-Run-ID cleanup failure handler.'
+}
+. ([scriptblock]::Create($cleanupFunctionAst.Extent.Text))
+
+$script:cleanupCalls = 0
+function Remove-CG01OwnedWorktree {
+    param($RepositoryRoot, $WorktreePath, $PathWasAbsent)
+    $script:cleanupCalls++
+}
+
+Assert-Rejected {
+    Stop-CG01AfterPreRunIdFailure -Failure 'simulated remote mismatch' -RepositoryRoot 'repo' -WorktreePath 'temp-worktree' -PathWasAbsent $true
+} 'temporary worktree cleanup was verified'
+if ($script:cleanupCalls -ne 1) {
+    throw "Expected one cleanup attempt after freshness refusal; observed $script:cleanupCalls."
+}
+
+function Remove-CG01OwnedWorktree {
+    param($RepositoryRoot, $WorktreePath, $PathWasAbsent)
+    throw 'simulated cleanup failure'
+}
+Assert-Rejected {
+    Stop-CG01AfterPreRunIdFailure -Failure 'simulated remote mismatch' -RepositoryRoot 'repo' -WorktreePath 'temp-worktree' -PathWasAbsent $true
+} 'Worktree cleanup also failed'
+
+Write-Host 'CG01_PRE_RUN_ID_CLEANUP_FAILURE_TEST=PASS'
