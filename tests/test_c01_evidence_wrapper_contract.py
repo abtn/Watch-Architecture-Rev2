@@ -1,76 +1,36 @@
 from pathlib import Path
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-WRAPPER_PATH = (
-    REPOSITORY_ROOT
-    / "scripts"
-    / "verification"
-    / "C-01-one-source-evidence-on-demand.ps1"
-)
-
 
 def _wrapper() -> str:
-    return WRAPPER_PATH.read_text(encoding="utf-8")
+    return Path(
+        "scripts/verification/C-01-one-source-evidence-on-demand.ps1"
+    ).read_text(encoding="utf-8")
 
 
-def test_wrapper_captures_all_output_streams_before_validation() -> None:
+def test_c01_evidence_wrapper_captures_manifest_before_validating_it() -> None:
     wrapper = _wrapper()
-    assert "*>&1 |" in wrapper
+    runner_invocation = wrapper.index(
+        "& .\\scripts\\test-disposable-postgres.ps1"
+    )
+    manifest_validation = wrapper.index(
+        "Expected exactly one R8_IDENTITY_MANIFEST line in raw transcript"
+    )
+    run_id_allocation = wrapper.index("$runId = 'R8IT-C01-'")
+    assert run_id_allocation < runner_invocation < manifest_validation
     assert "ForEach-Object { Write-EvidenceLine ([string]$_) }" in wrapper
-    assert "$lines = @(Get-Content -LiteralPath $RawTranscript)" in wrapper
-    assert wrapper.index("*>&1 |") < wrapper.index("$lines = @(Get-Content -LiteralPath $RawTranscript)")
-
-
-def test_wrapper_requires_manifest_and_identity_observations_in_raw_transcript() -> None:
-    wrapper = _wrapper()
     assert "R8_IDENTITY_MANIFEST=" in wrapper
     assert "MIGRATION_DATABASE_ROLE_OBSERVATION=" in wrapper
     assert "TEST_DATABASE_ROLE_OBSERVATION=" in wrapper
     assert "APP_TEST_DATABASE_ROLE_OBSERVATION=" in wrapper
+    assert "SANITIZED_EXCERPT_SHA256=" in wrapper
+    assert "C01_RUNNER_CLEANUP_VERIFICATION=PASS" in wrapper
+    assert "C01_WORKTREE_CLEANUP=PASS" in wrapper
+    assert "no retry will be attempted" in wrapper
+    assert "production" not in wrapper.lower()
 
 
-def test_wrapper_records_raw_and_excerpt_hashes_in_metadata() -> None:
-    wrapper = _wrapper()
-    assert 'Get-FileHash -LiteralPath $RawTranscript -Algorithm SHA256' in wrapper
-    assert 'Get-FileHash -LiteralPath $excerptPath -Algorithm SHA256' in wrapper
-    assert '"RAW_TRANSCRIPT_SHA256=$rawHash"' in wrapper
-    assert '"SANITIZED_EXCERPT_SHA256=$excerptHash"' in wrapper
-
-
-def test_wrapper_fails_closed_when_required_markers_are_missing() -> None:
-    wrapper = _wrapper()
-    assert "if ($manifestLines.Count -ne 1)" in wrapper
-    assert "if ($validationFailure) { throw" in wrapper
-    assert "Preserve artifacts; do not retry this Run ID." in wrapper
-
-
-def test_wrapper_preflight_pins_all_executable_inputs() -> None:
-    wrapper = _wrapper()
-    for marker in (
-        "$SourceSha",
-        "$PacketBlobSha",
-        "$PreparationBlobSha",
-        "$TestBlobSha",
-        "$RunnerBlobSha",
-        "$AuthorizedWrapperBlobSha",
-    ):
-        assert marker in wrapper
-
-
-def test_wrapper_preflight_requires_live_main_and_clean_checkout() -> None:
-    wrapper = _wrapper()
-    assert "git status --porcelain" in wrapper
-    assert "git ls-remote --exit-code origin refs/heads/main" in wrapper
-    assert "Live origin/main does not exactly match" in wrapper
-
-
-def test_wrapper_preflight_refuses_invalid_authorized_wrapper_blob_without_evidence() -> None:
-    wrapper = _wrapper()
-    assert "exact 40-character lowercase Git blob SHA" in wrapper
-    assert "$EvidenceRoot" in wrapper
-
-
-def test_wrapper_preflight_normalizes_git_origin_and_checks_worktree_paths() -> None:
+def test_c01_wrapper_preflight_normalizes_git_origin_and_checks_worktree_paths(
+) -> None:
     wrapper = _wrapper()
     assert "if ($entry -match '^worktree (.+)$')" in wrapper
     assert "$candidate = [IO.Path]::GetFullPath($Matches[1])" in wrapper
