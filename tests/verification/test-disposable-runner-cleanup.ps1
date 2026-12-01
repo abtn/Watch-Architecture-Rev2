@@ -29,6 +29,72 @@ if ($null -eq $functionAst) {
 }
 . ([scriptblock]::Create($functionAst.Extent.Text))
 
+# Process environment restoration tries every variable and reports failures.
+$restoreNames = @(
+    'WATCH_CG01_CLEANUP_RESTORE_FAIL_TEST',
+    'WATCH_CG01_CLEANUP_RESTORE_OK_TEST',
+    'WATCH_CG01_CLEANUP_RESTORE_UNSET_TEST'
+)
+$initialEnvironment = [System.Environment]::GetEnvironmentVariables('Process')
+$initialStates = @{}
+foreach ($name in $restoreNames) {
+    $wasSet = $initialEnvironment.Contains($name)
+    $initialStates[$name] = [pscustomobject]@{
+        WasSet = $wasSet
+        Value = if ($wasSet) { [string]$initialEnvironment[$name] } else { $null }
+    }
+}
+
+try {
+    Microsoft.PowerShell.Management\Set-Item -LiteralPath 'Env:\WATCH_CG01_CLEANUP_RESTORE_FAIL_TEST' -Value 'temporary-fail'
+    Microsoft.PowerShell.Management\Set-Item -LiteralPath 'Env:\WATCH_CG01_CLEANUP_RESTORE_OK_TEST' -Value 'temporary-ok'
+    Microsoft.PowerShell.Management\Set-Item -LiteralPath 'Env:\WATCH_CG01_CLEANUP_RESTORE_UNSET_TEST' -Value 'temporary-unset'
+
+    $expectedStates = @{
+        WATCH_CG01_CLEANUP_RESTORE_FAIL_TEST = [pscustomobject]@{ WasSet = $true; Value = 'original-fail' }
+        WATCH_CG01_CLEANUP_RESTORE_OK_TEST = [pscustomobject]@{ WasSet = $true; Value = 'original-ok' }
+        WATCH_CG01_CLEANUP_RESTORE_UNSET_TEST = [pscustomobject]@{ WasSet = $false; Value = $null }
+    }
+    $script:restoreFailureName = 'WATCH_CG01_CLEANUP_RESTORE_FAIL_TEST'
+    function Set-Item {
+        [CmdletBinding()]
+        param([string]$LiteralPath, [object]$Value)
+        if ($LiteralPath -ceq "Env:\$script:restoreFailureName") {
+            throw 'Simulated environment restoration failure.'
+        }
+        Microsoft.PowerShell.Management\Set-Item -LiteralPath $LiteralPath -Value $Value -ErrorAction Stop
+    }
+
+    $restoreFailures = @(
+        Restore-TrackedProcessEnvironment -Names $restoreNames -OriginalEnvironment $expectedStates
+    )
+    if (@($restoreFailures | Where-Object { $_ -like '*WATCH_CG01_CLEANUP_RESTORE_FAIL_TEST*' }).Count -eq 0) {
+        throw 'A failed environment-variable restoration was not reported.'
+    }
+
+    $afterRestore = [System.Environment]::GetEnvironmentVariables('Process')
+    if ([string]$afterRestore['WATCH_CG01_CLEANUP_RESTORE_OK_TEST'] -cne 'original-ok') {
+        throw 'Restoration stopped after the first variable failed; the next variable was not restored.'
+    }
+    if ($afterRestore.Contains('WATCH_CG01_CLEANUP_RESTORE_UNSET_TEST')) {
+        throw 'The originally unset process variable was not removed.'
+    }
+}
+finally {
+    if (Test-Path Function:\Set-Item) {
+        Remove-Item Function:\Set-Item -ErrorAction SilentlyContinue
+    }
+    foreach ($name in $restoreNames) {
+        $saved = $initialStates[$name]
+        if ($saved.WasSet) {
+            Microsoft.PowerShell.Management\Set-Item -LiteralPath "Env:\$name" -Value $saved.Value -ErrorAction Stop
+        }
+        else {
+            Microsoft.PowerShell.Management\Remove-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 $script:dockerScenario = 'success'
 $script:dockerCalls = @()
 $script:containerListCalls = 0
