@@ -84,3 +84,13 @@ def test_c01_wrapper_application_identity_opt_in_is_explicit_and_restored() -> N
         in wrapper
     )
     assert "APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD" in wrapper
+
+
+def test_c01_wrapper_refuses_app_identity_opt_in_before_run_id_when_source_is_unwired() -> None:
+    wrapper = _wrapper()
+    guard = wrapper.index("if ($UseApplicationTestIdentity) {")
+    allocation = wrapper.index("$runId = 'R8IT-C01-'")
+    assert guard < allocation
+    assert "pinned source test blob does not match the authorized test blob" in wrapper
+    assert "pinned executable source does not wire the C-01 scenario through application_session_factory" in wrapper
+    assert 'Get-GitValue @(\'show\', "$SourceSha`:$TestPath")' in wrapper
