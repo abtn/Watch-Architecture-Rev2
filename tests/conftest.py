@@ -82,10 +82,28 @@ def application_database_engine() -> Iterator[Engine]:
         engine.dispose()
 
 
+@pytest.fixture
+def c01_session_factory(
+    request: pytest.FixtureRequest,
+    session_factory: sessionmaker[Session],
+) -> sessionmaker[Session]:
+    """Use the app identity only for an explicitly opted-in C-01 run."""
+    from tests.c01_application_identity import resolve_c01_session_factory
+
+    return resolve_c01_session_factory(
+        request,
+        session_factory,
+        enabled=os.environ.get("WATCH_C01_USE_APPLICATION_TEST_IDENTITY") == "1",
+    )
+
+
 @pytest.fixture(autouse=True)
 def cg01_loopback_only_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Deny non-loopback Python socket access during the opted-in CG-01 run."""
-    if os.environ.get("WATCH_CG01_USE_APPLICATION_TEST_IDENTITY") == "1":
+    """Deny non-loopback Python socket access during opted-in identity runs."""
+    if (
+        os.environ.get("WATCH_CG01_USE_APPLICATION_TEST_IDENTITY") == "1"
+        or os.environ.get("WATCH_C01_USE_APPLICATION_TEST_IDENTITY") == "1"
+    ):
         install_loopback_only_network_guard(monkeypatch)
 
 

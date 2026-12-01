@@ -3,8 +3,10 @@
 from __future__ import annotations  # noqa: I001
 
 import json
+import os
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -69,8 +71,13 @@ def _operator_principal(team_id: UUID) -> TrustedOperatorPrincipal:
     )
 
 
+@pytest.mark.skipif(
+    os.environ.get("WATCH_C01_ON_DEMAND_EXECUTION") != "1",
+    reason="C-01 is on-demand only; execute only through its authorized wrapper",
+)
 def test_c01_configured_source_intake_then_operator_update(
     session_factory: sessionmaker[Session],
+    c01_session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
 ) -> None:
     team_id, policy_id, objective_id, strategy_task_id, plan_task_id, thread_id = (
@@ -163,19 +170,19 @@ def test_c01_configured_source_intake_then_operator_update(
             )
         assert experience_before == 0
 
-        runtime = TaskRuntime(session_factory, snapshot_store)
+        runtime = TaskRuntime(c01_session_factory, snapshot_store)
 
         # Accept one ordinary nested Strategy proposal against the pinned
         # policy, then materialize the Plan and its source Task through the
         # existing PlanService -> Control Room path.
         runtime.admit(strategy_task_id)
-        assessment = StateAssessmentBuilder(session_factory).build(objective_id)
+        assessment = StateAssessmentBuilder(c01_session_factory).build(objective_id)
         strategy_context = StrategyContext(str(strategy_task_id), assessment)
         strategy_proposal = FakeStrategyWorker().propose(strategy_context)
         assert len(strategy_proposal.candidate_actions) == 1
         assert strategy_proposal.candidate_actions[0].origin_url == origin_url
         assert strategy_proposal.candidate_actions[0].source_type == "rss"
-        strategy_result = StrategyService(session_factory).submit(
+        strategy_result = StrategyService(c01_session_factory).submit(
             strategy_task_id, strategy_proposal, assessment
         )
         assert strategy_result.accepted
@@ -195,7 +202,7 @@ def test_c01_configured_source_intake_then_operator_update(
             accepted_event = session.get(Event, strategy_result.event_id)
             assert accepted_event is not None
             proposal_hash = accepted_event.payload["proposal_hash"]
-        plan_result = PlanService(session_factory).create(
+        plan_result = PlanService(c01_session_factory).create(
             task_id=plan_task_id,
             accepted_event_id=strategy_result.event_id,
             proposal_hash=proposal_hash,
@@ -240,7 +247,7 @@ def test_c01_configured_source_intake_then_operator_update(
 
         fetcher = FakeFetcher(_CONTENT)
         dispatch_result = TaskDispatcher(
-            session_factory, snapshot_store, fetcher
+            c01_session_factory, snapshot_store, fetcher
         ).dispatch(source_task_id)
         assert dispatch_result.status == "done"
         assert dispatch_result.result_category == "success_signal_created"
@@ -343,7 +350,7 @@ def test_c01_configured_source_intake_then_operator_update(
                 ),
             ],
         )
-        adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+        adapter = OperatorApplicationAdapter(c01_session_factory, snapshot_store)
         operator_result = adapter.operator_update(
             _operator_principal(team_id), request
         )

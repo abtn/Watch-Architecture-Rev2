@@ -70,3 +70,30 @@ def test_execution_and_cleanup_failures_are_both_preserved() -> None:
         'if ($CleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s):'
         in wrapper
     )
+
+
+def test_c01_wrapper_application_identity_opt_in_is_explicit_and_restored() -> None:
+    wrapper = _wrapper()
+    assert "[switch]$UseApplicationTestIdentity" in wrapper
+    assert "C01_APPLICATION_TEST_IDENTITY_OPT_IN=" in wrapper
+    assert "WATCH_C01_USE_APPLICATION_TEST_IDENTITY = '1'" in wrapper
+    assert "C01_APPLICATION_IDENTITY_ENV_RESTORATION=PASS" in wrapper
+    assert "Expected exactly one APPLICATION_SESSION_ROLE_OBSERVATION" in wrapper
+    assert (
+        "APPLICATION_TEST_IDENTITY_OPT_IN=$([string]$UseApplicationTestIdentity)"
+        in wrapper
+    )
+    assert "APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD" in wrapper
+
+
+def test_c01_wrapper_rejects_unwired_app_identity_before_run_id() -> None:
+    wrapper = _wrapper()
+    guard = wrapper.index("if ($UseApplicationTestIdentity) {")
+    allocation = wrapper.index("$runId = 'R8IT-C01-'")
+    assert guard < allocation
+    assert "pinned source test blob does not match the authorized test blob" in wrapper
+    assert (
+        "pinned executable source does not wire the C-01 scenario "
+        "through application_session_factory"
+    ) in wrapper
+    assert "('{0}:{1}' -f $SourceSha, $TestPath)" in wrapper
