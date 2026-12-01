@@ -97,6 +97,9 @@ def test_disposable_runner_cleans_up_after_any_docker_run_attempt() -> None:
     assert docker_run < cleanup_gate < cleanup_call
     assert "function Remove-DisposablePostgresContainer" in source
     assert "Could not parse disposable container mounts" in source
+    assert "-NoEnumerate" not in source
+    assert "StartsWith('[')" in source
+    assert "EndsWith(']')" in source
 
 
 def test_disposable_runner_aggregates_execution_and_cleanup_failures() -> None:
