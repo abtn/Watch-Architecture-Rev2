@@ -66,12 +66,71 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://watch_ci:watch_ci@127.0.0.1:5432/watch_ci
       WATCH_MIGRATOR_PASSWORD: migrator_ci_password
       WATCH_RUNTIME_PASSWORD: runtime_ci_password
+      WATCH_TEST_APP_PASSWORD: app_ci_password
+      WATCH_TEST_APP_DATABASE_URL: postgresql+psycopg://watch_test_app:app_ci_password@127.0.0.1:5432/watch_ci
+      WATCH_DISPOSABLE_TEST_DB: "1"
 
     steps:
       - name: Check out the exact commit
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Parse PowerShell verification scripts
+        shell: pwsh
+        run: |
+          $paths = @(
+            'scripts/test-disposable-postgres.ps1'
+            'scripts/verification/CG-01-application-identity-on-demand.ps1'
+            'scripts/verification/C-01-one-source-evidence-on-demand.ps1'
+            'tests/verification/test-c01-wrapper-output-capture.ps1'
+            'tests/verification/test-c01-wrapper-failure-preservation.ps1'
+            'tests/verification/test-c01-wrapper-cleanup.ps1'
+            'tests/verification/test-cg01-wrapper-authorization.ps1'
+            'tests/verification/test-cg01-live-main-freshness.ps1'
+            'tests/verification/test-disposable-runner-cleanup.ps1'
+          )
+          foreach ($path in $paths) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $path),
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | Format-List
+              throw "PowerShell syntax errors found in $path"
+            }
+          }
+
+      - name: Test C-01 non-scenario preflight refusal
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-nonscenario.ps1
+
+      - name: Test C-01 raw transcript output capture
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-output-capture.ps1
+
+      - name: Test C-01 execution and cleanup failure preservation
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-failure-preservation.ps1
+
+      - name: Test C-01 worktree cleanup verification
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-cleanup.ps1
+
+      - name: Test CG-01 wrapper blob authorization contract
+        shell: pwsh
+        run: ./tests/verification/test-cg01-wrapper-authorization.ps1
+
+      - name: Test CG-01 live main freshness contract
+        shell: pwsh
+        run: ./tests/verification/test-cg01-live-main-freshness.ps1
+
+      - name: Test disposable runner cleanup behavior
+        shell: pwsh
+        run: ./tests/verification/test-disposable-runner-cleanup.ps1
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
@@ -90,6 +149,31 @@ jobs:
       - name: Apply migrations as the migration role
         run: uv run alembic upgrade head
 
+      - name: Provision bounded disposable application identity
+        run: uv run python scripts/provision_disposable_test_app.py
+
+      - name: Verify CG-01 application session identity
+        env:
+          WATCH_CG01_USE_APPLICATION_TEST_IDENTITY: "1"
+        run: |
+          set +e
+          output="$(uv run pytest -q -s tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence 2>&1)"
+          test_exit_code=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$test_exit_code" -ne 0 ]; then
+            exit "$test_exit_code"
+          fi
+          observation_count="$(printf '%s\n' "$output" | grep -c '^APPLICATION_SESSION_ROLE_OBSERVATION=' || true)"
+          if [ "$observation_count" -ne 1 ]; then
+            echo "Expected exactly one actual application-session identity observation; found $observation_count."
+            exit 1
+          fi
+
+      - name: Observe disposable application connection identity
+        run: |
+          uv run python -c 'import json, os; from sqlalchemy import create_engine, text; engine = create_engine(os.environ["WATCH_TEST_APP_DATABASE_URL"]); connection = engine.connect(); row = connection.execute(text("select session_user, current_user, version()")).one(); print("APP_TEST_DATABASE_ROLE_OBSERVATION=" + json.dumps(list(row))); connection.close(); engine.dispose()'
+
       - name: Verify the migration revision is at head
         run: |
           heads="$(uv run alembic heads | wc -l)"
@@ -106,7 +190,7 @@ jobs:
           fi
 
       - name: Lint
-        run: uv run ruff check core tests migrations
+        run: uv run ruff check core tests migrations scripts
 
       - name: Type-check
         run: uv run mypy core

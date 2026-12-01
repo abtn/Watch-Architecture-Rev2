@@ -21,6 +21,7 @@ from core.control_room import (
     create_operator_update_task,
     create_update_thread_task,
 )
+from core.database_locking import scalar_for_update
 from core.knowledge_approval import (
     KnowledgeApprovalBindingError,
     build_approval_binding,
@@ -523,9 +524,7 @@ class OperatorApplicationAdapter:
                 )
 
             team = session.scalar(
-                select(Team)
-                .where(Team.id == team_id)
-                .with_for_update()
+                select(Team).where(Team.id == team_id).with_for_update()
             )
             if team is None:
                 raise OperatorApplicationError("team_not_found")
@@ -688,18 +687,30 @@ class OperatorApplicationAdapter:
                 raise OperatorApplicationError("operator_update_thread_not_found")
             team_id = thread.team_id
             _require_team_grant(principal, team_id, action=TASK_TYPE)
-            team = session.scalar(
-                select(Team).where(Team.id == team_id).with_for_update()
+            team = scalar_for_update(
+                session,
+                select(Team).where(Team.id == team_id),
+                model=Team,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                ),
+                params={"team_id": team_id},
             )
             if team is None:
                 raise OperatorApplicationError("operator_update_team_not_found")
 
             task_id = task_id_for_request(team_id, request.idempotency_key)
             existing = session.get(Task, task_id)
-            thread = session.scalar(
-                select(Thread)
-                .where(Thread.id == request.thread_id, Thread.team_id == team_id)
-                .with_for_update()
+            thread = scalar_for_update(
+                session,
+                select(Thread).where(
+                    Thread.id == request.thread_id, Thread.team_id == team_id
+                ),
+                model=Thread,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
+                ),
+                params={"id": request.thread_id, "team_id": team_id},
             )
             if thread is None:
                 raise OperatorApplicationError("operator_update_thread_not_available")
@@ -713,12 +724,19 @@ class OperatorApplicationAdapter:
             else:
                 if team.status != "active":
                     raise OperatorApplicationError("operator_update_team_not_active")
-                policy = session.scalar(
+                policy = scalar_for_update(
+                    session,
                     select(TeamPolicy)
                     .where(TeamPolicy.team_id == team_id)
                     .order_by(TeamPolicy.version.desc())
-                    .limit(1)
-                    .with_for_update(read=True)
+                    .limit(1),
+                    model=TeamPolicy,
+                    read=True,
+                    test_lock_sql=(
+                        "SELECT * FROM watch_test_locks.lock_team_policy("
+                        ":team_id, NULL, true)"
+                    ),
+                    params={"team_id": team_id},
                 )
                 if policy is None:
                     raise OperatorApplicationError("team_policy_missing")

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import scalar_for_update
 from core.models import Event, Signal, Task, Team, TeamPolicy
 from core.snapshot_store import SnapshotStore
 
@@ -247,22 +248,33 @@ class IngestionService:
         if not self._budget_allows_zero_usage(task.budget):
             raise IngestionValidationError("invalid_task_budget")
 
-        team = session.scalar(
-            select(Team)
-            .where(Team.id == task.team_id)
-            .with_for_update(read=True)
+        team = scalar_for_update(
+            session,
+            select(Team).where(Team.id == task.team_id),
+            model=Team,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team(:team_id, false)"
+            ),
+            params={"team_id": task.team_id},
         )
         if team is None:
             raise IngestionValidationError("team_not_found")
         if team.status != "active":
             raise IngestionValidationError("team_not_active")
-        policy = session.scalar(
-            select(TeamPolicy)
-            .where(
+        policy = scalar_for_update(
+            session,
+            select(TeamPolicy).where(
                 TeamPolicy.team_id == task.team_id,
                 TeamPolicy.version == task.policy_version,
-            )
-            .with_for_update(read=True)
+            ),
+            model=TeamPolicy,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
+            params={"team_id": task.team_id, "version": task.policy_version},
         )
         if policy is None:
             raise IngestionValidationError("team_policy_missing")

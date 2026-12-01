@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.control_room import create_ingest_source_task
+from core.database_locking import scalar_for_update
 from core.models import Event, Objective, Plan, PlanAction, Task, Team, TeamPolicy
 from core.objectives import ObjectiveService, TaskNotFound
 from core.policy import InvalidPolicyError, daily_task_quota
@@ -109,8 +110,14 @@ class PlanService:
                 raise ValueError("plan_team_mismatch")
             if objective_id != task.objective_id:
                 raise ValueError("task_objective_mismatch")
-            objective = session.scalar(
-                select(Objective).where(Objective.id == objective_id).with_for_update()
+            objective = scalar_for_update(
+                session,
+                select(Objective).where(Objective.id == objective_id),
+                model=Objective,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_objective(:id, true)"
+                ),
+                params={"id": objective_id},
             )
             if objective is None:
                 raise ValueError("objective_not_found")
@@ -491,18 +498,31 @@ class PlanService:
             raise ValueError("write_scope_violation")
         if not ObjectiveService._budget_allows_zero_usage(task.budget):
             raise ValueError("invalid_task_budget")
-        team = session.scalar(
-            select(Team).where(Team.id == task.team_id).with_for_update(read=True)
+        team = scalar_for_update(
+            session,
+            select(Team).where(Team.id == task.team_id),
+            model=Team,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team(:team_id, false)"
+            ),
+            params={"team_id": task.team_id},
         )
         if team is None or team.status != "active":
             raise ValueError("team_not_active")
-        policy = session.scalar(
-            select(TeamPolicy)
-            .where(
+        policy = scalar_for_update(
+            session,
+            select(TeamPolicy).where(
                 TeamPolicy.team_id == task.team_id,
                 TeamPolicy.version == task.policy_version,
-            )
-            .with_for_update(read=True)
+            ),
+            model=TeamPolicy,
+            read=True,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
+            params={"team_id": task.team_id, "version": task.policy_version},
         )
         if policy is None:
             raise ValueError("team_policy_missing")
@@ -520,10 +540,15 @@ class PlanService:
     ) -> tuple[Event, StrategyProposal]:
         # The accepted Event is the materialization identity. Materializing
         # locks it exclusively so that two Tasks cannot both claim it.
-        event = session.scalar(
-            select(Event)
-            .where(Event.id == event_id)
-            .with_for_update(read=not exclusive)
+        event = scalar_for_update(
+            session,
+            select(Event).where(Event.id == event_id),
+            model=Event,
+            read=not exclusive,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_event(:id, :exclusive)"
+            ),
+            params={"id": event_id, "exclusive": exclusive},
         )
         proposal = StrategyService.reconstruct_in_session(session, event_id)
         if event is None:

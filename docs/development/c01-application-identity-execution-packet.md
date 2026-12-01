@@ -1,0 +1,86 @@
+# C-01 application-session identity execution packet — proposed, not authorized
+
+**Status:** Preparation only. This packet is not an execution authorization. No C-01 scenario was invoked, no Run ID was allocated, and no evidence directory was created while preparing it.
+
+**Purpose:** If separately authorized, execute exactly one frozen C-01 scenario through the opt-in disposable non-superuser application identity `watch_test_app`, while retaining bootstrap authority only for fixture setup, read-back assertions, manifest inspection, and cleanup.
+
+## 1. Exact source and artifact pins
+
+| Item | Exact pin |
+|---|---|
+| Repository | `abtn/Watch-Architecture-Rev2` |
+| Required source commit | `f5fdc90369c97d586a8ff453c77c28636b1f87a3` (PR #268 squash merge) |
+| Scenario contract | `docs/development/r8-ready-c01-one-source-scenario-freeze.md`, blob `f1e7c13e653ac3f02eab67411bee899fd0ec2859` |
+| C1–C4 identity preparation | `docs/development/c01-application-identity-preparation.md`, blob `587d7cb5ba1219cafbf6a8e4c433b39f962ebab7` |
+| Executable scenario test | `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612` |
+| Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` |
+| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `b110a401074dafa6489440be0e510a12155dc919` |
+| Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
+| PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
+
+The wrapper's internal pins are expected to match this table after the wrapper-pin correction is merged. The wrapper continues to pin the frozen scenario contract as its `PacketPath`; this document is the proposed execution/authorization packet for the future invocation.
+
+## 2. Scope — one invocation only
+
+- Run only the one frozen C-01 test node above.
+- Use the existing synthetic `FakeFetcher` path and generated `news.example.test` HTTPS fixture URL; no live network or publisher content.
+- Enable the opt-in C-01 `application_session_factory` for the six audited application services: TaskRuntime, StateAssessmentBuilder, StrategyService, PlanService, TaskDispatcher, and OperatorApplicationAdapter.
+- Keep fixture setup, durable-state assertions, manifest reads, and cleanup on bootstrap `session_factory`.
+- Require the actual application-session observation to report `session_user=watch_test_app` and `current_user=watch_test_app`; the runner-level `APP_TEST_DATABASE_ROLE_OBSERVATION` is not a substitute.
+- Preserve the existing one-source scenario cardinality, lifecycle, replay, EvidenceLink, and no-TeamExperienceChunk assertions. Do not expand the frozen scenario.
+
+No code, schema, migration, persistent role/grant, production runtime, or production database changes are in scope.
+
+## 3. Proposed command — do not run without separate authorization
+
+Run from the clean repository root on `main`, after this wrapper-pin correction has merged and its exact-head CI has passed:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+& .\scripts\verification\C-01-one-source-evidence-on-demand.ps1 `
+    -EvidenceRoot "$env:LOCALAPPDATA\Watch-Project\Evidence\C-01" `
+    -AuthorizedWrapperBlobSha 'b110a401074dafa6489440be0e510a12155dc919' `
+    -UseApplicationTestIdentity
+```
+
+This command is a proposal only. It must not be copied/executed until a separate authorization explicitly names this exact packet, the merged source and wrapper pins, this one test node, image, identity, evidence root, command, and cleanup contract.
+
+## 4. Mandatory preflight and Run ID rules
+
+The wrapper must pass all of the following before allocating a Run ID:
+
+1. Current checkout is repository `abtn/Watch-Architecture-Rev2`, branch `main`, clean worktree, expected HTTPS GitHub origin.
+2. Local `main` exactly equals live `origin/main`; source commit `f5fdc90369c97d586a8ff453c77c28636b1f87a3` is an ancestor of current `main`.
+3. Scenario freeze, identity preparation, test, runner, and wrapper blob SHAs exactly match the pins above.
+4. App-identity compatibility guard confirms the pinned source test and `tests/conftest.py` contain the selected C-01 application-session wiring.
+5. Git, Docker, uv, and Python are available; Docker daemon is available; the exact PostgreSQL image is already present locally. The wrapper must not pull a different image.
+6. Evidence root is writable; detached-source preflight worktree is created at the exact source SHA and removed/verified absent.
+7. Live `origin/main` is rechecked immediately before Run ID allocation.
+
+A preflight refusal before Run ID allocation consumes no Run ID and creates no scenario evidence. Once a Run ID is allocated, it is reserved permanently. Once runner invocation begins, that Run ID is consumed regardless of outcome. Do not retry or reuse it. Any subsequent attempt requires a new Run ID and a new explicit authorization.
+
+## 5. Evidence and acceptance requirements
+
+Evidence root: `%LOCALAPPDATA%\Watch-Project\Evidence\C-01`. The wrapper creates one unique Run-ID child containing:
+- raw transcript captured directly from runner output;
+- sanitized excerpt derived from that raw transcript;
+- metadata with source/artifact pins, runner result, validation result, and SHA-256 hashes.
+
+Require the wrapper to validate:
+- exactly one well-formed `R8_IDENTITY_MANIFEST=` record;
+- exactly one valid `APPLICATION_SESSION_ROLE_OBSERVATION` with both session and current user `watch_test_app`;
+- migration, bootstrap test, and app-test connection observations in their expected roles;
+- Alembic head/current both `0020_rw4_task_identity`;
+- targeted pytest success and successful Ruff/Mypy checks;
+- the frozen scenario's request/commit/completion Event counts, Signal/Snapshot provenance, EvidenceLink quote/offset/hash, replay identity, zero ConfidenceChanges, and zero TeamExperienceChunk at all required checkpoints;
+- exact environment restoration, disposable container/anonymous-volume removal, and worktree cleanup.
+
+Independently recompute raw-transcript and sanitized-excerpt SHA-256 values and compare them with metadata. Preserve the evidence directory unchanged after validation. A passing run establishes only the bounded C-01 path under this disposable app identity; it does not establish formal R8 acceptance or R8-ready entry.
+
+## 6. Stop conditions and exclusions
+
+Stop without broadening the test if any source pin, role observation, privilege, lifecycle assertion, replay invariant, manifest field, hash, environment restoration, or cleanup check fails. Preserve all artifacts from a consumed attempt; do not retry its Run ID.
+
+Excluded: production credentials/hosts/databases, live network/provider calls, persistent DB migrations/grants/roles, retrieval/Context, Team Experience, SignalDisposition/triage, cross-origin canonicalization, treatment/scoring, RWN-01, broader campaign execution, and R8-ready transition.
+
+**Authorization state: NOT AUTHORIZED.** A separate explicit authorization is required after review of the merged wrapper-pin correction and this packet's exact Git blob.

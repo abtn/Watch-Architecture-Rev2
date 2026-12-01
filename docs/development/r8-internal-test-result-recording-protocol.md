@@ -60,7 +60,7 @@ Record the environment before and after execution:
 - Operating system and version; Python version; package/environment manager and locked dependency state.
 - PostgreSQL server version and disposable container/image identity.
 - Database name or disposable instance identifier (not credentials).
-- Effective database identities: `session_user` and `current_user` for relevant connections, and the role used for Alembic. Never infer the effective role from a DSN label.
+- Effective database identities: `session_user` and `current_user` for the migration connection, bootstrap fixture connection, and disposable application-test connection, plus the role used for Alembic. Never infer the effective role from a DSN label. If the scenario uses `watch_test_app`, also capture the identity from the actual application Session used by the scenario; a runner connection probe is not a substitute.
 - Alembic current revision and head revision after migration.
 - Exact command, working directory, relevant non-secret environment configuration, exit code, start/end timestamps, and elapsed duration.
 - CI provider, workflow/run number, job names, attempt, and exact tested SHA for hosted runs.
@@ -212,7 +212,7 @@ For a scenario invocation:
 1. Start the PowerShell transcript before invoking the runner and stop it in a `finally` block.
 2. Run the exact scenario node with pytest capture disabled (`-s`).
 3. After the runner exits, verify the raw transcript contains exactly one `R8_IDENTITY_MANIFEST=` line for the selected scenario. Parse a copy of the JSON suffix with `ConvertFrom-Json` to validate syntax; preserve the original line byte-for-byte in the raw transcript and evidence record.
-4. Verify the transcript contains exactly one each of `MIGRATION_DATABASE_ROLE_OBSERVATION=` and `TEST_DATABASE_ROLE_OBSERVATION=` for runs using the current disposable runner. Preserve the complete emitted values; do not infer them from connection configuration.
+4. Verify the transcript contains exactly one each of `MIGRATION_DATABASE_ROLE_OBSERVATION=`, `TEST_DATABASE_ROLE_OBSERVATION=`, and `APP_TEST_DATABASE_ROLE_OBSERVATION=` for runs using the current disposable runner. The TEST marker is the bootstrap fixture connection; APP_TEST is the separate non-superuser application-test connection probe. Preserve the complete emitted values. If the selected scenario uses `watch_test_app`, also require exactly one `APPLICATION_SESSION_ROLE_OBSERVATION=` emitted from the actual application Session used by that scenario. Do not substitute the APP_TEST probe for the actual-session observation.
 5. Verify the expected `NATIVE_COMMAND_EXIT_CODE=` markers and final cleanup/environment-restoration messages. A missing required marker is an evidence-capture failure, not a reason to reconstruct the missing line.
 6. Stop and checksum the raw transcript before creating the sanitized excerpt. Extract relevant lines into a separate excerpt file; record any redactions and checksum both files. Never alter the raw transcript.
 
@@ -274,9 +274,17 @@ environment:
   os: "<name/version>"
   python: "<version>"
   postgres: "<version/image>"
-  database_role:
-    session_user: "<observed>"
-    current_user: "<observed>"
+  database_roles:
+    migration_connection:
+      session_user: "<observed>"
+      current_user: "<observed>"
+    bootstrap_fixture_connection:
+      session_user: "<observed>"
+      current_user: "<observed>"
+    application_test_probe:
+      session_user: "<observed>"
+      current_user: "<observed>"
+    scenario_application_session: "<observed identity or not-applicable>"
     alembic_role: "<observed>"
   alembic_current: "<revision>"
   alembic_head: "<revision>"
