@@ -6,6 +6,86 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+function Remove-DisposablePostgresContainer {
+    param([string]$ContainerName)
+
+    $containerFilter = "name=^/$ContainerName$"
+    $containerIds = & docker container ls -a --filter $containerFilter --format "{{.ID}}"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not inspect disposable container state: $ContainerName"
+    }
+
+    $containerIds = @(
+        $containerIds |
+            ForEach-Object { ([string]$_).Trim() } |
+            Where-Object { $_ }
+    )
+    if ($containerIds.Count -eq 0) {
+        Write-Host "Disposable container was already absent: $ContainerName"
+        return
+    }
+    if ($containerIds.Count -ne 1) {
+        throw "Expected one disposable container named '$ContainerName'; found $($containerIds.Count)."
+    }
+
+    $containerId = [string]$containerIds[0]
+    $volumeNames = @()
+    $mountInspectionSucceeded = $false
+    $mountOutput = & docker inspect --format '{{json .Mounts}}' $containerId
+    $mountInspectionExitCode = $LASTEXITCODE
+    if ($mountInspectionExitCode -eq 0) {
+        try {
+            $mountText = @($mountOutput) -join [Environment]::NewLine
+            $mounts = ConvertFrom-Json -InputObject $mountText -NoEnumerate -ErrorAction Stop
+            if ($mounts -isnot [array]) {
+                throw 'Docker mount inspection did not return a JSON array.'
+            }
+            $volumeNames = @(
+                $mounts |
+                    Where-Object { $_.Type -eq 'volume' -and $_.Name } |
+                    ForEach-Object { [string]$_.Name }
+            )
+            $mountInspectionSucceeded = $true
+        }
+        catch {
+            Write-Warning "Could not parse disposable container mounts; removal will still be attempted, but volume cleanup cannot be fully verified: $($_.ToString())"
+        }
+    }
+    else {
+        Write-Warning "Could not inspect disposable container mounts; removal will still be attempted, but volume cleanup cannot be fully verified."
+    }
+
+    Write-Host "Removing disposable container and its anonymous volumes..."
+    & docker rm -fv $containerId
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not remove disposable container and attached anonymous volumes: $ContainerName"
+    }
+
+    $remainingContainers = & docker container ls -a --filter $containerFilter --format "{{.ID}}"
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not verify disposable container removal.'
+    }
+    if (@($remainingContainers | Where-Object { ([string]$_).Trim() }).Count -gt 0) {
+        throw "Disposable container remains after cleanup: $ContainerName"
+    }
+
+    if (-not $mountInspectionSucceeded) {
+        throw 'Container was removed, but attached anonymous-volume cleanup could not be verified.'
+    }
+
+    $remainingVolumes = & docker volume ls --format "{{.Name}}"
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not verify Docker volume cleanup.'
+    }
+    foreach ($volumeName in $volumeNames) {
+        if (@($remainingVolumes | Where-Object { ([string]$_).Trim() -ceq $volumeName }).Count -gt 0) {
+            throw "Disposable PostgreSQL volume remains after cleanup: $volumeName"
+        }
+    }
+
+    Write-Host 'Verified disposable container and all attached anonymous volumes are removed.'
+}
+
 function Invoke-Checked {
     param([string]$Command, [string[]]$Arguments)
     Write-Host ""
@@ -54,11 +134,11 @@ $adminPassword = "watch_test_only"
 $migratorPassword = [guid]::NewGuid().ToString("N")
 $runtimePassword = [guid]::NewGuid().ToString("N")
 $testAppPassword = [guid]::NewGuid().ToString("N")
-$containerCreated = $false
+$containerCreationAttempted = $false
 
 try {
+    $containerCreationAttempted = $true
     Invoke-Checked -Command "docker" -Arguments @("run", "-d", "--name", $containerName, "-e", "POSTGRES_DB=$database", "-e", "POSTGRES_USER=$adminUser", "-e", "POSTGRES_PASSWORD=$adminPassword", "-p", "127.0.0.1::5432", $Image)
-    $containerCreated = $true
     $portOutput = & docker port $containerName "5432/tcp"
     $portExitCode = $LASTEXITCODE
     if ($portExitCode -ne 0) { throw "Could not inspect disposable PostgreSQL port mapping." }
@@ -175,45 +255,8 @@ finally {
         Write-Host "All tracked database and role-bootstrap environment variables restored exactly."
     }
     finally {
-        if ($containerCreated) {
-            $volumeNames = @()
-            $mountInspectionSucceeded = $false
-            $mountOutput = & docker inspect --format '{{json .Mounts}}' $containerName
-            if ($LASTEXITCODE -eq 0) {
-                $mounts = @($mountOutput | ConvertFrom-Json)
-                $volumeNames = @(
-                    $mounts |
-                        Where-Object { $_.Type -eq "volume" -and $_.Name } |
-                        ForEach-Object { [string]$_.Name }
-                )
-                $mountInspectionSucceeded = $true
-            }
-            else {
-                Write-Warning "Could not inspect disposable container mounts; removal will still be attempted, but volume cleanup cannot be fully verified."
-            }
-
-            Write-Host "Removing disposable container and its anonymous volumes..."
-            & docker rm -fv $containerName
-            if ($LASTEXITCODE -ne 0) { throw "Could not remove disposable container and attached anonymous volumes: $containerName" }
-
-            $remainingContainers = & docker container ls -a --filter "name=^/$containerName$" --format "{{.ID}}"
-            if ($LASTEXITCODE -ne 0) { throw "Could not verify disposable container removal." }
-            if (@($remainingContainers | Where-Object { $_.Trim() }).Count -gt 0) {
-                throw "Disposable container remains after cleanup: $containerName"
-            }
-
-            if (-not $mountInspectionSucceeded) {
-                throw "Container was removed, but attached anonymous-volume cleanup could not be verified."
-            }
-
-            $remainingVolumes = & docker volume ls --format "{{.Name}}"
-            if ($LASTEXITCODE -ne 0) { throw "Could not verify Docker volume cleanup." }
-            foreach ($volumeName in $volumeNames) {
-                if (@($remainingVolumes | Where-Object { $_.Trim() -eq $volumeName }).Count -gt 0) {
-                    throw "Disposable PostgreSQL volume remains after cleanup: $volumeName"
-                }
-            }
-            Write-Host "Verified disposable container and all attached anonymous volumes are removed."
+        if ($containerCreationAttempted) {
+            Remove-DisposablePostgresContainer -ContainerName $containerName
         }
     }
 }
