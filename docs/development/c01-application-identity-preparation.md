@@ -1,0 +1,46 @@
+# C-01 disposable application-identity preparation
+
+**Status:** Prepared for review; no C-01 scenario was invoked.
+**Scope:** C1–C4 preparation only. This document does not authorize a scenario run, Run ID allocation, evidence creation, or R8-ready transition.
+
+## C1 — Correct evidence interpretation
+
+The 2026-12-01 C-01 behavioral scenario and its evidence-recording protocol remain PASS for the exact frozen path. That execution used the bootstrap `watch_test` identity for application operations. The wrapper's `APP_TEST_DATABASE_ROLE_OBSERVATION` proves only that the `watch_test_app` credentials can connect; it is not an application-session observation. The historical transcript correctly lacks `APPLICATION_SESSION_ROLE_OBSERVATION` because C-01 did not select the opt-in fixture. No historical transcript, hash, Run ID, or disposition is changed.
+
+## C2 — Application-session dependency audit
+
+The frozen scenario's application service graph is:
+
+| Service | Role in C-01 | Required app-role surfaces |
+|---|---|---|
+| `TaskRuntime` | Admit/finalize Strategy, Plan, source and follow-on Tasks | Task column INSERT/UPDATE; Event INSERT; Outcome INSERT; Team/Objective/Event locks |
+| `StateAssessmentBuilder` | Build Strategy context | SELECT; Team/Objective/TeamPolicy lock helpers |
+| `StrategyService` | Persist accepted Strategy proposal | Event INSERT; Task/Team/TeamPolicy reads and locks |
+| `PlanService` | Create Plan and source Task | Plan/PlanAction/Task INSERT; Plan/Task column UPDATE; Team/Objective/TeamPolicy locks |
+| `TaskDispatcher` | Execute configured source Task using FakeFetcher | Task UPDATE; Signal/Outcome/Event INSERT; Team/TeamPolicy/Objective/Event locks |
+| `OperatorApplicationAdapter` | Commit Hypothesis and EvidenceLink; replay idempotently | Task INSERT/UPDATE; Event/Outcome/Hypothesis/EvidenceLink INSERT; Thread/Team locks |
+
+The existing disposable `watch_test_app` allow-list covers the listed write columns and fixed lock helpers for Team, TeamPolicy, Thread, Objective, and Event. Task, Plan, and Hypothesis retain native row locks because the role has UPDATE on actual writer columns. The path uses no Team/TeamPolicy/Thread/Objective writes. Test setup, durable-state assertions, manifest construction, and cleanup remain on bootstrap `session_factory`; application service constructors use the selected C-01 factory. SnapshotStore is filesystem-backed and does not use a database session.
+
+This is a source-level dependency/grant alignment audit, not a claim that the full path has already succeeded under `watch_test_app`. CI's default run remains on bootstrap identity.
+
+## C3 — Opt-in application identity wiring
+
+The C-01 test now receives a separate `c01_session_factory`. By default it returns the existing bootstrap `session_factory`. Only when `WATCH_C01_USE_APPLICATION_TEST_IDENTITY=1` does it resolve `application_session_factory`, which authenticates and executes as `watch_test_app` and emits `APPLICATION_SESSION_ROLE_OBSERVATION` on the first actual application Session connection. The six application services listed above receive this selected factory. Fixture setup, assertions, and cleanup remain bootstrap operations.
+
+The opt-in also activates the existing Python loopback-only socket guard. This guard is not an OS firewall or a complete native-code sandbox; the C-01 source path continues to use its synthetic FakeFetcher fixture. The existing on-demand wrapper has not yet been amended to set, record, restore, and conditionally validate this opt-in flag; that is a remaining review item before a future execution packet can pin the updated wrapper. Do not execute C-01 with this preparation branch.
+
+## C4 — Non-scenario regression coverage
+
+Added regression coverage for:
+
+- default selection returns bootstrap factory without resolving the app fixture;
+- explicit opt-in resolves only `application_session_factory`;
+- all six C-01 application service constructors use the selected factory;
+- C-01 opt-in activates the loopback-only network guard.
+
+These tests inspect wiring and fixture selection only. They do not connect to PostgreSQL, invoke the C-01 scenario, allocate a Run ID, or create evidence.
+
+## Remaining gates
+
+Before any future C-01 app-identity execution: amend and review the on-demand wrapper so its opt-in is explicit, captured in the transcript/metadata, restored exactly, and requires exactly one valid `APPLICATION_SESSION_ROLE_OBSERVATION` when enabled; update the exact-source packet and all blob pins; run ordinary CI; review the final diff and exact head; then obtain a separate explicit authorization for one scenario invocation. PR #267 remains held and unmerged. The project remains Pre-R8-ready.
