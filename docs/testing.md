@@ -2214,3 +2214,21 @@ The interpreter qualification is retained: preflight observed Python 3.12.12, wh
 ## Combined bounded technical-scope disposition — 2026-12-01
 
 The latest authorized CG-01 Revision 9 and C-01 executions both have bounded behavioral PASS and independently matched transcript/excerpt hashes. The selected **CG-01 + C-01 technical scope is PASS for the exact frozen paths and limitations**. Earlier runs remain immutable with their original FAIL or INCONCLUSIVE dispositions. This is not R8-ready entry, formal R8 acceptance, production readiness, treatment/value evidence, or authorization for any previously gated capability.
+
+
+## C-01 opt-in application-session identity preparation — merged, not executed — 2026-12-01
+
+PR [#268](https://github.com/abtn/Watch-Architecture-Rev2/pull/268) was squash-merged to `main` at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`. Its exact tested PR head was `7d68b9233a84ad335a190d1c57346ae2d04ac372`; exact-head CI run [#46679034740](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/46679034740) succeeded: 1,379 passed, 1 skipped, 137 warnings. The skipped scenario is gated to on-demand wrapper invocation. The first earlier PR CI run before that gate, #46675589616, unintentionally included C-01 under bootstrap identity; it was not an on-demand wrapper run, allocated no formal Run ID, and created no evidence. The incident and correction are recorded in PR #268.
+
+**Merged source pins at squash commit `f5fdc90369c97d586a8ff453c77c28636b1f87a3`:**
+- Preparation/audit: `docs/development/c01-application-identity-preparation.md`, blob `587d7cb5ba1219cafbf6a8e4c433b39f962ebab7`.
+- On-demand wrapper: `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `859a2c70619733125a3352acd3dd7f081527f97b`.
+- Identity selector: `tests/c01_application_identity.py`, blob `cae026a5d107ec5cb33ee06a8cedf7671be4b049`.
+- Fixture wiring: `tests/conftest.py`, blob `3d26011230c5448783be0568cd9275973cf8f3b2`.
+- Non-scenario identity contract tests: `tests/test_c01_application_identity_contract.py`, blob `1bee33ca6c3bcd6cc18aff352b40b6db496e3224`.
+- Wrapper contract tests: `tests/test_c01_evidence_wrapper_contract.py`, blob `197ec14c301736afa03a1cffdc8c53ac3e3c02ed`.
+- Frozen scenario test wiring/gate: `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612`.
+
+The preparation preserves bootstrap `session_factory` as the default. Only explicit `WATCH_C01_USE_APPLICATION_TEST_IDENTITY=1` selects `application_session_factory` for the six audited application services; fixture setup, assertions, manifest reads, and cleanup remain bootstrap operations. The wrapper's `-UseApplicationTestIdentity` option verifies compatible source/test pins before Run ID allocation, sets and restores the opt-in environment, and requires exactly one valid `APPLICATION_SESSION_ROLE_OBSERVATION` when enabled. The C-01 scenario is skipped in ordinary CI and only enabled by the on-demand wrapper.
+
+**Disposition:** C1–C4 preparation and non-scenario regression coverage are merged. The 2026-12-01 C-01 run remains a valid bounded behavioral/evidence-protocol PASS for its original frozen execution, which used bootstrap `watch_test`; it does not prove `watch_test_app` application sessions. No C-01 app-identity scenario invocation, Run ID allocation, or evidence creation has occurred under the new wiring. Any such run requires a revised packet pinning the exact merged source, wrapper, test, preparation document, image, command, identity, evidence, and cleanup contract, followed by separate explicit authorization. Project state remains Pre-R8-ready.
