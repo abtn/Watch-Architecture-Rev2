@@ -453,3 +453,14 @@ The six in-scope planning documents have been reconciled after approval of Check
 The reconciled Checkpoint 4 contract is Team-scoped fixed-namespace UUIDv5 identity; R6-F conflict-safe Task/Event creation; versioned canonical request fingerprint with canonical requester and hashed-key-only persistence; same-Team/key conflict for a different Thread or requester; a separate identity scope for the same UUID in another Team; replay against the original Task-pinned policy despite policy advancement; and a distinct attempt/receipt/charge-bound proposal-set fingerprint. The request and proposal-set fingerprints must never be conflated.
 
 Checkpoint 5 was a documentation-only reconciliation and did not itself authorize implementation. PR #135 was squash-merged after its final hosted CI passed. On 2026-11-19, the Operator separately authorized RW-3 implementation beginning with RW3.1 only. The current implementation branch and verification state are recorded in the Current gate above. A separate explicit provider-authorization decision remains required before any live provider call.
+
+
+## Latest R8 technical evidence update — 2026-12-01
+
+The latest separately authorized bounded executions establish **PASS for the selected CG-01 + C-01 technical scope**, limited to the exact frozen paths:
+- CG-01 Revision 9: `R8IT-CG01-20261201T105246Z-d3815a88`, executable source `56f2c7972631fb8d996322691ac329874932c4c9`; details and evidence hashes are recorded in `docs/testing.md`.
+- C-01: `R8IT-C01-20261201T144350Z-51e212b6`, invocation baseline `de2c46e3334c761251c35a0366b1809db45bc7d2`, executable source `8a48d090d823336e53e3f9d2aacdeb5036622ccd`; details and evidence hashes are recorded in `docs/testing.md`.
+
+Both targeted tests passed, both wrappers validated evidence, and raw-transcript/sanitized-excerpt SHA-256 values were independently recalculated and matched metadata. Earlier historical attempts retain original FAIL/INCONCLUSIVE dispositions and are not rewritten. Both 2026-12-01 runs used CPython 3.14.7 through uv despite preflight reporting Python 3.12.12; no 3.12.12 parity claim is made. C-01's supplied transcript contains the `APP_TEST_DATABASE_ROLE_OBSERVATION` probe but no `APPLICATION_SESSION_ROLE_OBSERVATION` marker.
+
+**Current combined technical disposition: PASS, bounded to CG-01 + C-01 as frozen. Development state remains Pre-R8-ready.** This does not satisfy R8-ready entry by itself or authorize production changes, retrieval/Context, claim-level attribution, SignalDisposition/triage, treatment/scoring, RWN-01, broader campaign work, or an R8-ready transition. See the latest reconciliation appended to `docs/development/r8-ready-internal-test-scope-and-proof-freeze.md`.
