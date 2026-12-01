@@ -86,6 +86,63 @@ function Remove-DisposablePostgresContainer {
     Write-Host 'Verified disposable container and all attached anonymous volumes are removed.'
 }
 
+function Restore-TrackedProcessEnvironment {
+    param(
+        [string[]]$Names,
+        [hashtable]$OriginalEnvironment
+    )
+
+    $failures = @()
+    foreach ($name in $Names) {
+        try {
+            $saved = $OriginalEnvironment[$name]
+            if ($null -eq $saved) {
+                throw "Original environment state is missing for $name."
+            }
+
+            $environmentPath = "Env:\\$name"
+            if ($saved.WasSet) {
+                Set-Item -LiteralPath $environmentPath -Value $saved.Value -ErrorAction Stop
+            }
+            else {
+                $currentlySet = [System.Environment]::GetEnvironmentVariables("Process").Contains($name)
+                if ($currentlySet) {
+                    Remove-Item -LiteralPath $environmentPath -ErrorAction Stop
+                }
+            }
+        }
+        catch {
+            $failures += "Environment restoration failed for ${name}: $($_.ToString())"
+        }
+    }
+
+    try {
+        $restoredEnvironment = [System.Environment]::GetEnvironmentVariables("Process")
+    }
+    catch {
+        $failures += "Could not inspect process environment after restoration: $($_.ToString())"
+        return $failures
+    }
+
+    foreach ($name in $Names) {
+        try {
+            $saved = $OriginalEnvironment[$name]
+            $isSet = $restoredEnvironment.Contains($name)
+            if ($isSet -ne $saved.WasSet) {
+                throw "Environment-presence restoration failed for $name."
+            }
+            if ($isSet -and [string]$restoredEnvironment[$name] -cne $saved.Value) {
+                throw "Environment-value restoration failed for $name."
+            }
+        }
+        catch {
+            $failures += "Environment verification failed for ${name}: $($_.ToString())"
+        }
+    }
+
+    return $failures
+}
+
 function Invoke-Checked {
     param([string]$Command, [string[]]$Arguments)
     Write-Host ""
@@ -135,6 +192,8 @@ $migratorPassword = [guid]::NewGuid().ToString("N")
 $runtimePassword = [guid]::NewGuid().ToString("N")
 $testAppPassword = [guid]::NewGuid().ToString("N")
 $containerCreationAttempted = $false
+$runnerFailure = $null
+$cleanupFailures = @()
 
 try {
     $containerCreationAttempted = $true
@@ -225,38 +284,51 @@ try {
         Write-Host "No pytest selectors supplied; running the full suite."
     }
     Invoke-Checked -Command "uv" -Arguments $pytestArguments
-    Write-Host "Disposable PostgreSQL verification completed successfully." -ForegroundColor Green
+}
+
+catch {
+    $runnerFailure = $_
+    Write-Host "DISPOSABLE_RUNNER_EXECUTION_FAILURE=$($_.ToString())"
 }
 finally {
+    $environmentFailures = @()
     try {
-        foreach ($name in $trackedVariables) {
-            $saved = $originalEnvironment[$name]
-            $environmentPath = "Env:\$name"
-            if ($saved.WasSet) {
-                Set-Item -LiteralPath $environmentPath -Value $saved.Value -ErrorAction Stop
-            }
-            else {
-                $currentlySet = [System.Environment]::GetEnvironmentVariables("Process").Contains($name)
-                if ($currentlySet) {
-                    Remove-Item -LiteralPath $environmentPath -ErrorAction Stop
-                }
-            }
-        }
+        $environmentFailures = @(
+            Restore-TrackedProcessEnvironment -Names $trackedVariables -OriginalEnvironment $originalEnvironment
+        )
+    }
+    catch {
+        $environmentFailures += "Environment restoration helper failed: $($_.ToString())"
+    }
 
-        $restoredEnvironment = [System.Environment]::GetEnvironmentVariables("Process")
-        foreach ($name in $trackedVariables) {
-            $saved = $originalEnvironment[$name]
-            $isSet = $restoredEnvironment.Contains($name)
-            if ($isSet -ne $saved.WasSet) { throw "Environment-presence restoration failed for $name." }
-            if ($isSet -and [string]$restoredEnvironment[$name] -cne $saved.Value) {
-                throw "Environment-value restoration failed for $name."
-            }
-        }
+    $cleanupFailures += $environmentFailures
+    if ($environmentFailures.Count -eq 0) {
         Write-Host "All tracked database and role-bootstrap environment variables restored exactly."
     }
-    finally {
-        if ($containerCreationAttempted) {
+    else {
+        Write-Host "DISPOSABLE_RUNNER_ENV_RESTORATION=FAIL"
+    }
+
+    if ($containerCreationAttempted) {
+        try {
             Remove-DisposablePostgresContainer -ContainerName $containerName
+        }
+        catch {
+            $cleanupFailures += "Disposable container cleanup failed: $($_.ToString())"
+            Write-Host "DISPOSABLE_CONTAINER_CLEANUP_FAILURE=$($_.ToString())"
         }
     }
 }
+
+if ($runnerFailure) {
+    $failureMessage = "Disposable runner execution failed: $($runnerFailure.ToString())"
+    if ($cleanupFailures.Count -gt 0) {
+        $failureMessage += "; cleanup failures: $($cleanupFailures -join ' | ')"
+    }
+    throw $failureMessage
+}
+if ($cleanupFailures.Count -gt 0) {
+    throw "Disposable runner cleanup failed: $($cleanupFailures -join ' | ')"
+}
+
+Write-Host "Disposable PostgreSQL verification completed successfully." -ForegroundColor Green
