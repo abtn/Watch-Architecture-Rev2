@@ -89,7 +89,9 @@ def test_disposable_runner_cleans_up_after_any_docker_run_attempt() -> None:
     attempted = source.index("$containerCreationAttempted = $true")
     docker_run = source.index('Invoke-Checked -Command "docker" -Arguments @("run"')
     cleanup_gate = source.index("if ($containerCreationAttempted)")
-    cleanup_call = source.index("Remove-DisposablePostgresContainer -ContainerName $containerName")
+    cleanup_call = source.index(
+        "Remove-DisposablePostgresContainer -ContainerName $containerName"
+    )
 
     assert attempted < docker_run
     assert docker_run < cleanup_gate < cleanup_call
