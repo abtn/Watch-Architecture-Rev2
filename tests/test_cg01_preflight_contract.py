@@ -113,7 +113,8 @@ def test_disposable_runner_aggregates_execution_and_cleanup_failures() -> None:
     assert runner_catch < failure_capture < runner_finally
 
 
-def test_disposable_runner_attempts_name_based_cleanup_when_container_listing_fails() -> None:
+def test_disposable_runner_attempts_name_based_cleanup_when_container_listing_fails(
+) -> None:
     source = RUNNER.read_text(encoding="utf-8")
     assert "attempting fallback removal by its unique invocation-owned name" in source
     assert "docker rm -fv $ContainerName" in source
