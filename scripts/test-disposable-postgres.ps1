@@ -10,9 +10,48 @@ function Remove-DisposablePostgresContainer {
     param([string]$ContainerName)
 
     $containerFilter = "name=^/$ContainerName$"
-    $containerIds = & docker container ls -a --filter $containerFilter --format "{{.ID}}"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not inspect disposable container state: $ContainerName"
+    $containerListFailure = $null
+    $containerIds = @()
+    try {
+        $containerIds = & docker container ls -a --filter $containerFilter --format "{{.ID}}"
+        $containerListExitCode = $LASTEXITCODE
+    }
+    catch {
+        $containerListFailure = $_.ToString()
+        $containerListExitCode = -1
+    }
+
+    if ($containerListExitCode -ne 0) {
+        Write-Warning "Could not inspect disposable container state; attempting fallback removal by its unique invocation-owned name: $ContainerName"
+        $fallbackRemovalFailure = $null
+        $fallbackRemovalExitCode = $null
+        try {
+            & docker rm -fv $ContainerName
+            $fallbackRemovalExitCode = $LASTEXITCODE
+        }
+        catch {
+            $fallbackRemovalFailure = $_.ToString()
+        }
+
+        $remainingContainers = @()
+        $remainingListFailure = $null
+        try {
+            $remainingContainers = & docker container ls -a --filter $containerFilter --format "{{.ID}}"
+            $remainingListExitCode = $LASTEXITCODE
+        }
+        catch {
+            $remainingListFailure = $_.ToString()
+            $remainingListExitCode = -1
+        }
+
+        if ($remainingListExitCode -ne 0) {
+            throw "Initial container inspection failed ($containerListFailure, exit code $containerListExitCode); fallback removal was attempted (exit code $fallbackRemovalExitCode, error $fallbackRemovalFailure); container absence verification also failed ($remainingListFailure, exit code $remainingListExitCode)."
+        }
+        if (@($remainingContainers | Where-Object { ([string]$_).Trim() }).Count -gt 0) {
+            throw "Disposable container remains after fallback cleanup attempt: $ContainerName"
+        }
+
+        throw "Container absence was verified after fallback removal was attempted (exit code $fallbackRemovalExitCode, error $fallbackRemovalFailure), but attached anonymous-volume cleanup could not be independently verified because initial container inspection failed."
     }
 
     $containerIds = @(
