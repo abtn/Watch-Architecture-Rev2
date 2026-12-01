@@ -193,8 +193,8 @@ if ($LASTEXITCODE -ne 0) {
 # Pin the exact authorized packet revision, not merely lifecycle keywords.
 $PacketPath = 'docs/development/r8-cg01-application-identity-verification-proposal.md'
 $resolvedPacketBlob = Get-GitValue @('rev-parse', "HEAD:$PacketPath")
-if ($resolvedPacketBlob -cne '99e599b838cc5f2a14c355f40861d43ebfa77224') {
-    throw "CG-01 packet blob mismatch. Expected 99e599b838cc5f2a14c355f40861d43ebfa77224; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
+if ($resolvedPacketBlob -cne 'e99a25954654575a79fa7b1db3847564f20e7790') {
+    throw "CG-01 packet blob mismatch. Expected e99a25954654575a79fa7b1db3847564f20e7790; observed $resolvedPacketBlob. Reconcile and reauthorize the packet before execution."
 }
 $WrapperPath = 'scripts/verification/CG-01-application-identity-on-demand.ps1'
 $resolvedWrapperBlob = Get-GitValue @('rev-parse', "HEAD:$WrapperPath")
