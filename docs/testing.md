@@ -2126,3 +2126,50 @@ Revision 8 pins the exact PR #258 squash-merge commit, not the PR branch head, a
 ## CG-01 Revision 9 source-pin reconciliation — 2026-12-01
 
 PR [#263](https://github.com/abtn/Watch-Architecture-Rev2/pull/263) was squash-merged at `56f2c7972631fb8d996322691ac329874932c4c9`; exact-head CI run [#46615890780](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/46615890780) passed. Post-merge traceability review found that the CG-01 wrapper executes `scripts/test-disposable-postgres.ps1` from a detached worktree at the packet-pinned executable source SHA. Revision 8 pinned `696905b9898783938dd726947e689295e31d8506`, whose runner blob is `71dd0125830d1a6c73182238ee9ea733c6b7c344`; that is the pre-PR-263 runner and does not contain PR #263's cleanup hardening. The cleanup-hardened runner on the PR #263 merge commit is blob `041494253fca55a6d11207d04d55d9959a5fc0b3`. Therefore PR #263's cleanup fixes were covered by mainline CI but would not have been used by the Revision 8 CG-01 detached execution worktree. Revision 9 advances the packet source pin to the PR #263 merge commit and updates the wrapper's packet/revision/source guards together. The scenario test, fixture, identity contract, image, and evidence assertions remain unchanged. This is a source-provenance correction only: no CG-01 scenario was invoked, no Run ID was allocated, and neither historical disposition is upgraded. The Revision 9 packet/wrapper correction is under review; separate exact-artifact execution authorization remains mandatory after it is merged and synchronized.
+
+
+## CG-01 Revision 9 application-identity execution — PASS — 2026-12-01
+
+**Disposition: PASS.** One separately authorized on-demand CG-01 invocation completed against the exact Revision 9 packet, wrapper, executable source, scenario, and immutable PostgreSQL image. This is the first accepted end-to-end application-identity execution on the corrected Revision 9 baseline. It does not upgrade or rewrite any earlier attempt.
+
+**Provenance and execution pins**
+- Run ID: R8IT-CG01-20261201T105246Z-d3815a88 (consumed; never reuse).
+- Repository: abtn/Watch-Architecture-Rev2; branch main; main baseline 421a69da39f2a6bd144d616ea25198c9b85af2c6.
+- Packet: docs/development/r8-cg01-application-identity-verification-proposal.md; blob SHA e99a25954654575a79fa7b1db3847564f20e7790; Revision 9.
+- Wrapper: scripts/verification/CG-01-application-identity-on-demand.ps1; blob SHA 1516ad1fa6bc9b59752c67549f555aae16668a96.
+- Detached executable source: 56f2c7972631fb8d996322691ac329874932c4c9; runner blob SHA 041494253fca55a6d11207d04d55d9959a5fc0b3.
+- Scenario: tests/test_world_memory.py::test_operator_update_creates_low_hypothesis_and_verified_evidence.
+- Image: pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f.
+- UTC interval: 2026-12-01T10:52:46.3536870Z to 2026-12-01T10:53:25.5371621Z.
+- Live origin/main freshness and detached-source assertions passed before invocation. The Run ID was reserved after preflight, then consumed exactly once when the runner was invoked.
+
+**Observed verification**
+- Fresh disposable PostgreSQL 16.16 database migrated successfully; Alembic head and current both equaled 0020_rw4_task_identity.
+- Migration session identity: watch_migrator; bootstrap test identity: watch_test; disposable application identity: watch_test_app.
+- The actual application Session emitted APPLICATION_SESSION_ROLE_OBSERVATION=["watch_test_app","watch_test_app",...], proving the operation used the non-superuser application identity.
+- Ruff passed; Mypy reported no issues in 46 source files.
+- Targeted pytest result: **1 passed in 1.18s**; native command and runner exit codes were zero.
+- Manifest reported one request Event, one commit Event, one completion Event, one EvidenceLink, one attempt, zero rejected operations, and zero ConfidenceChanges. The persisted EvidenceLink included the expected Signal/Snapshot identity, canonical sha256: hash, quote text and offsets.
+- Replay returned the same Task and Outcome identities; no duplicate request, commit, completion, EvidenceLink, or ConfidenceChange was reported. TeamExperienceChunk remained zero before commit, after commit, and after replay.
+- Wrapper metadata recorded VALIDATION=True and an empty VALIDATION_ERROR.
+- Disposable container and all attached anonymous volumes were removed and verified absent. Tracked database/role-bootstrap environment variables were restored exactly. Wrapper worktree cleanup passed.
+
+**Immutable evidence and independent integrity check**
+
+Evidence directory: %LOCALAPPDATA%/Watch-Project/Evidence/CG-01/R8IT-CG01-20261201T105246Z-d3815a88/.
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| Metadata | 862 bytes | 854E596D330286DADD65A6FD606DBCC94B3BB9D2E2A459185E349DB1281C3499 |
+| Raw transcript | 10,673 bytes | FB9808A4B238D1B8A47550EB086A8BA70F3EC5F6B86065DC24B0B78BAD245652 |
+| Sanitized excerpt | 4,893 bytes | 7D03FBC0584FDC6F59F918C5DB9711FF802C3F0A0C0FCC7286104B1CB6FCB92A |
+
+The raw-transcript and sanitized-excerpt hashes were independently recalculated from the preserved files and matched the values recorded in metadata. The metadata file was present and its own SHA-256 was recorded above. The raw transcript and excerpt remain unmodified; no redactions were reported.
+
+**Interpreter provenance qualification**
+
+The wrapper's preflight excerpt records PYTHON_VERSION=Python 3.12.12. During the actual uv run commands, uv warned that the active .venv did not match the project environment path, ignored that active environment, and created/used a project environment with **CPython 3.14.7**. Therefore Python 3.12.12 is the preflight/host observation, not the interpreter used by the uv-managed test and static-check commands. The targeted test and static checks passed in the uv-selected environment. This discrepancy is recorded rather than treated as a test failure; any future requirement for interpreter parity must be addressed by a separately reviewed environment/configuration change. No claim is made that this local execution ran under Python 3.12.12.
+
+**Disposition boundary**
+
+CG-01 Revision 9 application-identity execution and its result-recording evidence are accepted as **PASS**. The earlier attempts remain immutable: the 2026-11-30 grant-denial attempt remains FAIL, and the 2026-11-30 wrapper-validation attempt remains INCONCLUSIVE; older historical attempts retain their original dispositions. This PASS applies only to the exact bounded CG-01 scenario and execution contract. It does not authorize C-01, production runtime/database changes, persistent grants/roles, SignalDisposition, treatment/scoring, a broader campaign, or an R8-ready transition. The combined CG-01 + C-01 scope and R8-ready entry remain separately gated. No post-execution hosted CI result is claimed by this local evidence record.
