@@ -69,6 +69,17 @@ function Assert-ManifestGuid {
     }
 }
 
+function Get-C01FailureSummary {
+    param(
+        [string]$ExecutionFailure,
+        [string[]]$CleanupFailures
+    )
+    $failureParts = @()
+    if ($ExecutionFailure) { $failureParts += "Execution failure: $ExecutionFailure" }
+    if ($CleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s): $($CleanupFailures -join ' | ')" }
+    return ($failureParts -join '; ')
+}
+
 if ($AuthorizedWrapperBlobSha -cnotmatch '^[0-9a-f]{40}$') {
     throw 'AuthorizedWrapperBlobSha must be an exact 40-character lowercase Git blob SHA.'
 }
@@ -248,10 +259,7 @@ try {
         catch { $cleanupFailures += "Execution worktree cleanup: $($_.ToString())" }
     }
     if ($executionFailure -or $cleanupFailures.Count -gt 0) {
-        $failureParts = @()
-        if ($executionFailure) { $failureParts += "Execution failure: $executionFailure" }
-        if ($cleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s): $($cleanupFailures -join ' | ')" }
-        throw ($failureParts -join '; ')
+        throw (Get-C01FailureSummary -ExecutionFailure $executionFailure -CleanupFailures $cleanupFailures)
     }
 
     $containerLines = @(Get-Content -LiteralPath $RawTranscript | Where-Object { $_ -match '^Disposable container: ' })
