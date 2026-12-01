@@ -170,3 +170,14 @@ This is the current status update and supersedes earlier statements in this docu
 - Development state remains **Pre-R8-ready** pending a separate entry assessment and explicit state-transition authorization.
 - **Interpreter qualification:** both 2026-12-01 runs preflight-observed Python 3.12.12 but used CPython 3.14.7 through uv. No Python 3.12.12 parity claim is made.
 - C-01's transcript contains the APP_TEST role probe (`watch_test_app`) but no `APPLICATION_SESSION_ROLE_OBSERVATION` marker. No actual-session role observation is claimed for C-01.
+
+
+## C-01 application-session identity preparation update — 2026-12-01
+
+PR [#268](https://github.com/abtn/Watch-Architecture-Rev2/pull/268) was squash-merged at `f5fdc90369c97d586a8ff453c77c28636b1f87a3` after exact-head CI [#46679034740](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/46679034740) passed (1,379 passed, 1 skipped, 137 warnings). The merge adds an opt-in C-01 application-session identity path while preserving bootstrap behavior by default. The C-01 scenario is skipped during ordinary CI and is enabled only through its on-demand wrapper. The wrapper fails closed before Run ID allocation if the pinned executable source lacks the C-01 application-session wiring.
+
+This preparation does **not** change the historical 2026-12-01 C-01 execution disposition or identity observation: that run used bootstrap `watch_test`; the runner-level `APP_TEST_DATABASE_ROLE_OBSERVATION` is not proof of actual application-session identity. The new `watch_test_app` path has not been exercised by the C-01 scenario. The C1–C4 implementation and dependency/grant audit are preparation evidence only, not a scenario PASS.
+
+Before a future C-01 app-identity run, prepare and review a revised packet pinning the merged source `f5fdc90369c97d586a8ff453c77c28636b1f87a3`, wrapper blob `859a2c70619733125a3352acd3dd7f081527f97b`, test blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612`, preparation blob `587d7cb5ba1219cafbf6a8e4c433b39f962ebab7`, runner, image, command, fixture, identity, evidence outputs, and cleanup requirements. The wrapper's explicit app-identity mode also performs a pre-Run-ID source compatibility check. Ordinary CI's skip is not execution evidence. A separate explicit authorization naming the exact packet and one invocation remains mandatory; no Run ID may be allocated and no evidence may be created before that authorization.
+
+**Current disposition:** the original frozen CG-01 + C-01 bounded technical scope remains PASS for the exact paths actually executed, with the recorded limitations. C-01 application-session identity remains **not yet demonstrated**. Project state remains **Pre-R8-ready**; this preparation does not satisfy R8-ready entry or authorize any gated capability.
