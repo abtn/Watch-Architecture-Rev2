@@ -120,6 +120,11 @@ function docker {
     if ($arguments[0] -eq 'container' -and $arguments[1] -eq 'ls') {
         $script:containerListCalls++
         if ($script:dockerScenario -eq 'absent') { return }
+        if ($script:dockerScenario -eq 'list-fails' -and $script:containerListCalls -eq 1) {
+            $global:LASTEXITCODE = 1
+            return
+        }
+        if ($script:dockerScenario -eq 'list-fails') { return }
         if ($script:containerListCalls -eq 1) { return 'container-id' }
         return
     }
@@ -166,6 +171,21 @@ $script:containerListCalls = 0
 Remove-DisposablePostgresContainer -ContainerName 'watch-test'
 if (@($script:dockerCalls | Where-Object { $_ -like 'rm *' }).Count -ne 0) {
     throw 'Cleanup attempted docker rm after confirming the container was absent.'
+}
+
+# If initial container enumeration fails, still attempt removal by the
+# unique invocation-owned container name before reporting incomplete verification.
+$script:dockerScenario = 'list-fails'
+$script:dockerCalls = @()
+$script:containerListCalls = 0
+Assert-Rejected {
+    Remove-DisposablePostgresContainer -ContainerName 'watch-test'
+} 'attached anonymous-volume cleanup could not be independently verified'
+if (@($script:dockerCalls | Where-Object { $_ -eq 'rm -fv watch-test' }).Count -ne 1) {
+    throw 'Fallback removal by the unique container name was not attempted after enumeration failed.'
+}
+if ($script:containerListCalls -ne 2) {
+    throw 'Expected container absence verification after fallback removal.'
 }
 
 # Normal cleanup verifies the exact container, removal, and anonymous volumes.
