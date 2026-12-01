@@ -2173,3 +2173,62 @@ The wrapper's preflight excerpt records PYTHON_VERSION=Python 3.12.12. During th
 **Disposition boundary**
 
 CG-01 Revision 9 application-identity execution and its result-recording evidence are accepted as **PASS**. The earlier attempts remain immutable: the 2026-11-30 grant-denial attempt remains FAIL, and the 2026-11-30 wrapper-validation attempt remains INCONCLUSIVE; older historical attempts retain their original dispositions. This PASS applies only to the exact bounded CG-01 scenario and execution contract. It does not authorize C-01, production runtime/database changes, persistent grants/roles, SignalDisposition, treatment/scoring, a broader campaign, or an R8-ready transition. The combined CG-01 + C-01 scope and R8-ready entry remain separately gated. No post-execution hosted CI result is claimed by this local evidence record.
+
+
+## C-01 bounded technical run — evidence PASS — 2026-12-01
+
+**Run ID:** `R8IT-C01-20261201T144350Z-51e212b6`  
+**Disposition:** **PASS — bounded behavioral execution and recording protocol.**  
+**Invocation baseline:** `de2c46e3334c761251c35a0366b1809db45bc7d2` (PR #266 merge).  
+**Executable source:** `8a48d090d823336e53e3f9d2aacdeb5036622ccd`.  
+**Scenario freeze blob:** `f1e7c13e653ac3f02eab67411bee899fd0ec2859`.  
+**Preparation blob:** `13442852c68f1b90c0cd91b3eecba2ffe32bcfa2`.  
+**Test blob:** `54ed867cc9ef4fd35c4193cbd061269d23645044`.  
+**Runner blob:** `041494253fca55a6d11207d04d55d9959a5fc0b3`.  
+**Wrapper blob:** `7ad8879cfcd22097bf06480c6a1a5e1b7e81f961`.  
+**Test node:** `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update`.  
+**Image:** `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f`.
+
+The exact pinned wrapper was executed once. UTC start: `2026-12-01T14:43:50.9117956Z`; UTC end: `2026-12-01T14:44:27.8871201Z`. The wrapper recorded `RUN_ID_STATE=CONSUMED_RUNNER_INVOKED`, `SCENARIO_ATTEMPT_STARTED=YES`, and runner exit code 0. No retry occurred.
+
+**Verification:** disposable PostgreSQL 16.16; Alembic head/current both `0020_rw4_task_identity`; migration role `watch_migrator`; bootstrap test role `watch_test`; application-test probe role `watch_test_app`; Ruff passed; Mypy passed across 46 source files; targeted pytest **1 passed in 1.85s**. Manifest: one synthetic FakeFetcher request, one intake Event, one Operator request/commit/completion Event each, one EvidenceLink, one Outcome, exact replay identity, zero ConfidenceChanges, and zero TeamExperienceChunk at all four checkpoints. The actual-session role observation marker was absent from the supplied transcript; do not claim it was observed. The APP_TEST connection probe reported `watch_test_app`.
+
+**Evidence:** `%LOCALAPPDATA%\\Watch-Project\\Evidence\\C-01\\R8IT-C01-20261201T144350Z-51e212b6`. Metadata records `VALIDATION=True`, empty `VALIDATION_ERROR`, and runner exit code 0. Independently recalculated hashes matched metadata:
+- Raw transcript SHA-256: `8AED79E5F49D711079FBDA1708EE07A1ABCF87CEB53B1487B150D9E0499CB8AA`
+- Sanitized excerpt SHA-256: `730D038BEC043B7D0356913CFF846248BCDDA095ECACB2C828A60510AA6498B6`
+
+Environment restoration, disposable container and anonymous-volume removal, and worktree cleanup reported PASS. Preserve the evidence directory unchanged.
+
+**Interpreter qualification:** preflight reported Python 3.12.12, but `uv` ignored the mismatched active environment and used CPython 3.14.7. No Python 3.12.12 runtime-parity claim is made.
+
+This new run does not rewrite the 2026-11-29 C-01 attempt, whose overall disposition remains INCONCLUSIVE. It does not alter historical CG-01 FAIL/INCONCLUSIVE records or authorize production changes, retrieval/Context, SignalDisposition/triage, treatment/scoring, broader campaign execution, or R8-ready transition.
+
+## CG-01 Revision 9 bounded execution — evidence PASS — 2026-12-01
+
+**Run ID:** `R8IT-CG01-20261201T105246Z-d3815a88`. **Disposition:** **PASS — bounded behavioral execution and recording protocol.** The run used main baseline `421a69da39f2a6bd144d616ea25198c9b85af2c6`, Revision 9 packet blob `e99a25954654575a79fa7b1db3847564f20e7790`, wrapper blob `1516ad1fa6bc9b59752c67549f555aae16668a96`, executable source `56f2c7972631fb8d996322691ac329874932c4c9`, and the pinned PostgreSQL image. Targeted pytest: **1 passed in 1.18s**; Ruff and Mypy passed; actual application Session role was observed as `watch_test_app`; manifest, persisted EvidenceLink read-back, replay, and no-TeamExperienceChunk invariants passed. Cleanup and environment restoration passed. Independently verified hashes:
+- Raw transcript SHA-256: `FB9808A4B238D1B8A47550EB086A8BA70F3EC5F6B86065DC24B0B78BAD245652`
+- Sanitized excerpt SHA-256: `7D03FBC0584FDC6F59F918C5DB9711FF802C3F0A0C0FCC7286104B1CB6FCB92A`
+
+The interpreter qualification is retained: preflight observed Python 3.12.12, while `uv` used CPython 3.14.7. This run does not upgrade earlier historical attempts.
+
+## Combined bounded technical-scope disposition — 2026-12-01
+
+The latest authorized CG-01 Revision 9 and C-01 executions both have bounded behavioral PASS and independently matched transcript/excerpt hashes. The selected **CG-01 + C-01 technical scope is PASS for the exact frozen paths and limitations**. Earlier runs remain immutable with their original FAIL or INCONCLUSIVE dispositions. This is not R8-ready entry, formal R8 acceptance, production readiness, treatment/value evidence, or authorization for any previously gated capability.
+
+
+## C-01 opt-in application-session identity preparation — merged, not executed — 2026-12-01
+
+PR [#268](https://github.com/abtn/Watch-Architecture-Rev2/pull/268) was squash-merged to `main` at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`. Its exact tested PR head was `7d68b9233a84ad335a190d1c57346ae2d04ac372`; exact-head CI run [#46679034740](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/46679034740) succeeded: 1,379 passed, 1 skipped, 137 warnings. The skipped scenario is gated to on-demand wrapper invocation. The first earlier PR CI run before that gate, #46675589616, unintentionally included C-01 under bootstrap identity; it was not an on-demand wrapper run, allocated no formal Run ID, and created no evidence. The incident and correction are recorded in PR #268.
+
+**Merged source pins at squash commit `f5fdc90369c97d586a8ff453c77c28636b1f87a3`:**
+- Preparation/audit: `docs/development/c01-application-identity-preparation.md`, blob `587d7cb5ba1219cafbf6a8e4c433b39f962ebab7`.
+- On-demand wrapper: `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `859a2c70619733125a3352acd3dd7f081527f97b`.
+- Identity selector: `tests/c01_application_identity.py`, blob `cae026a5d107ec5cb33ee06a8cedf7671be4b049`.
+- Fixture wiring: `tests/conftest.py`, blob `3d26011230c5448783be0568cd9275973cf8f3b2`.
+- Non-scenario identity contract tests: `tests/test_c01_application_identity_contract.py`, blob `1bee33ca6c3bcd6cc18aff352b40b6db496e3224`.
+- Wrapper contract tests: `tests/test_c01_evidence_wrapper_contract.py`, blob `197ec14c301736afa03a1cffdc8c53ac3e3c02ed`.
+- Frozen scenario test wiring/gate: `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612`.
+
+The preparation preserves bootstrap `session_factory` as the default. Only explicit `WATCH_C01_USE_APPLICATION_TEST_IDENTITY=1` selects `application_session_factory` for the six audited application services; fixture setup, assertions, manifest reads, and cleanup remain bootstrap operations. The wrapper's `-UseApplicationTestIdentity` option verifies compatible source/test pins before Run ID allocation, sets and restores the opt-in environment, and requires exactly one valid `APPLICATION_SESSION_ROLE_OBSERVATION` when enabled. The C-01 scenario is skipped in ordinary CI and only enabled by the on-demand wrapper.
+
+**Disposition:** C1–C4 preparation and non-scenario regression coverage are merged. The 2026-12-01 C-01 run remains a valid bounded behavioral/evidence-protocol PASS for its original frozen execution, which used bootstrap `watch_test`; it does not prove `watch_test_app` application sessions. No C-01 app-identity scenario invocation, Run ID allocation, or evidence creation has occurred under the new wiring. Any such run requires a revised packet pinning the exact merged source, wrapper, test, preparation document, image, command, identity, evidence, and cleanup contract, followed by separate explicit authorization. Project state remains Pre-R8-ready.
