@@ -2,7 +2,8 @@
 param(
     [string]$EvidenceRoot,
     [Parameter(Mandatory = $true)]
-    [string]$AuthorizedWrapperBlobSha
+    [string]$AuthorizedWrapperBlobSha,
+    [switch]$UseApplicationTestIdentity
 )
 
 $ErrorActionPreference = 'Stop'
@@ -207,9 +208,14 @@ try {
     Write-EvidenceLine "PINNED_IMAGE_LOCAL_ID=$imageInfo"
     Write-EvidenceLine 'SCENARIO_ATTEMPT_STARTED=NO'
     Write-EvidenceLine 'EVIDENCE_CAPTURE_MODE=PIPELINE_TO_RAW_TRANSCRIPT'
+    Write-EvidenceLine "C01_APPLICATION_TEST_IDENTITY_OPT_IN=$([string]$UseApplicationTestIdentity)"
     $savedUvOffline = [Environment]::GetEnvironmentVariables('Process').Contains('UV_OFFLINE')
     $savedUvValue = $env:UV_OFFLINE
+    $savedC01Identity = [Environment]::GetEnvironmentVariables('Process').Contains('WATCH_C01_USE_APPLICATION_TEST_IDENTITY')
+    $savedC01IdentityValue = $env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY
     $env:UV_OFFLINE = '1'
+    if ($UseApplicationTestIdentity) { $env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY = '1' }
+    else { Remove-Item Env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY -ErrorAction SilentlyContinue }
     $executionFailure = $null
     $cleanupFailures = @()
     try {
@@ -243,12 +249,19 @@ try {
         try {
             if ($savedUvOffline) { Set-Item Env:UV_OFFLINE -Value $savedUvValue }
             else { Remove-Item Env:UV_OFFLINE -ErrorAction SilentlyContinue }
+            if ($savedC01Identity) { Set-Item Env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY -Value $savedC01IdentityValue }
+            else { Remove-Item Env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY -ErrorAction SilentlyContinue }
             $restored = [Environment]::GetEnvironmentVariables('Process')
             if ($restored.Contains('UV_OFFLINE') -ne $savedUvOffline -or
                 ($savedUvOffline -and [string]$restored['UV_OFFLINE'] -cne $savedUvValue)) {
                 throw 'UV_OFFLINE process environment was not restored exactly.'
             }
+            if ($restored.Contains('WATCH_C01_USE_APPLICATION_TEST_IDENTITY') -ne $savedC01Identity -or
+                ($savedC01Identity -and [string]$restored['WATCH_C01_USE_APPLICATION_TEST_IDENTITY'] -cne $savedC01IdentityValue)) {
+                throw 'C-01 application-identity opt-in environment was not restored exactly.'
+            }
             Write-EvidenceLine 'C01_WRAPPER_ENV_RESTORATION=PASS'
+            Write-EvidenceLine 'C01_APPLICATION_IDENTITY_ENV_RESTORATION=PASS'
         }
         catch { $cleanupFailures += "Environment restoration: $($_.ToString())" }
         try {
@@ -295,6 +308,15 @@ try {
         $expectedRole = switch ($prefix) { 'MIGRATION_DATABASE_ROLE_OBSERVATION=' { 'watch_migrator' } 'TEST_DATABASE_ROLE_OBSERVATION=' { 'watch_test' } 'APP_TEST_DATABASE_ROLE_OBSERVATION=' { 'watch_test_app' } }
         if ($observation.Count -ne 3 -or [string]$observation[0] -cne $expectedRole -or [string]$observation[1] -cne $expectedRole -or [string]$observation[2] -notmatch 'PostgreSQL') { throw "$prefix observation is malformed or has the wrong role." }
     }
+    if ($UseApplicationTestIdentity) {
+        $applicationObservations = @($lines | Where-Object { $_.StartsWith('APPLICATION_SESSION_ROLE_OBSERVATION=',[StringComparison]::Ordinal) })
+        if ($applicationObservations.Count -ne 1) { throw "Expected exactly one APPLICATION_SESSION_ROLE_OBSERVATION; found $($applicationObservations.Count)." }
+        $applicationObservation = $applicationObservations[0].Substring('APPLICATION_SESSION_ROLE_OBSERVATION='.Length) | ConvertFrom-Json
+        if ($applicationObservation.Count -ne 3 -or [string]$applicationObservation[0] -cne 'watch_test_app' -or [string]$applicationObservation[1] -cne 'watch_test_app' -or [string]$applicationObservation[2] -notmatch 'PostgreSQL') { throw 'Application-session identity observation is malformed or has the wrong role.' }
+    }
+    elseif (@($lines | Where-Object { $_.StartsWith('APPLICATION_SESSION_ROLE_OBSERVATION=',[StringComparison]::Ordinal) }).Count -ne 0) {
+        throw 'Application-session identity observation appeared without explicit opt-in.'
+    }
     foreach ($prefix in @('ALEMBIC_HEAD=','ALEMBIC_CURRENT=')) {
         $revisionLines = @($lines | Where-Object { $_.StartsWith($prefix,[StringComparison]::Ordinal) })
         if ($revisionLines.Count -ne 1 -or $revisionLines[0].Substring($prefix.Length) -cne '0020_rw4_task_identity') { throw "$prefix does not match the expected single Alembic head." }
@@ -332,6 +354,7 @@ try {
         'All tracked database and role-bootstrap environment variables restored exactly.',
         'Verified disposable container and all attached anonymous volumes are removed.',
         'C01_WRAPPER_ENV_RESTORATION=PASS',
+        'C01_APPLICATION_IDENTITY_ENV_RESTORATION=PASS',
         'C01_RUNNER_CLEANUP_VERIFICATION=PASS',
         'C01_WORKTREE_CLEANUP=PASS',
         'C01_RUNNER_EXIT_CODE=0'
@@ -343,7 +366,7 @@ catch { $validationFailure = $_.ToString() }
 
 $rawHash = (Get-FileHash -LiteralPath $RawTranscript -Algorithm SHA256).Hash
 $excerptPatterns = @(
-    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|PACKET_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
+    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|PACKET_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
     '^(MIGRATION_DATABASE_ROLE_OBSERVATION|TEST_DATABASE_ROLE_OBSERVATION|APP_TEST_DATABASE_ROLE_OBSERVATION|ALEMBIC_HEAD|ALEMBIC_CURRENT|R8_IDENTITY_MANIFEST)=',
     '^Disposable container:',
     '^Running targeted pytest selection:',
@@ -367,6 +390,7 @@ $metadata = @(
     "SANITIZED_EXCERPT=$excerptPath",
     "SANITIZED_EXCERPT_SHA256=$excerptHash",
     "RUNNER_EXIT_CODE=$runnerExitCode",
+    "APPLICATION_TEST_IDENTITY_OPT_IN=$([string]$UseApplicationTestIdentity)",
     "VALIDATION=$([string]($null -eq $validationFailure))",
     "VALIDATION_ERROR=$validationFailure"
 )
