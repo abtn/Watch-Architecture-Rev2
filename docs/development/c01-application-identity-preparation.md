@@ -13,14 +13,14 @@ The frozen scenario's application service graph is:
 
 | Service | Role in C-01 | Required app-role surfaces |
 |---|---|---|
-| `TaskRuntime` | Admit/finalize Strategy, Plan, source and follow-on Tasks | Task column INSERT/UPDATE; Event INSERT; Outcome INSERT; Team/Objective/Event locks |
-| `StateAssessmentBuilder` | Build Strategy context | SELECT; Team/Objective/TeamPolicy lock helpers |
-| `StrategyService` | Persist accepted Strategy proposal | Event INSERT; Task/Team/TeamPolicy reads and locks |
-| `PlanService` | Create Plan and source Task | Plan/PlanAction/Task INSERT; Plan/Task column UPDATE; Team/Objective/TeamPolicy locks |
-| `TaskDispatcher` | Execute configured source Task using FakeFetcher | Task UPDATE; Signal/Outcome/Event INSERT; Team/TeamPolicy/Objective/Event locks |
-| `OperatorApplicationAdapter` | Commit Hypothesis and EvidenceLink; replay idempotently | Task INSERT/UPDATE; Event/Outcome/Hypothesis/EvidenceLink INSERT; Thread/Team locks |
+| `TaskRuntime` | Admit/finalize Strategy, Plan, source and follow-on Tasks | Task column INSERT/UPDATE and native Task-row locks; Event/Outcome INSERT; Team/TeamPolicy/Objective/Event lock surfaces as applicable |
+| `StateAssessmentBuilder` | Build Strategy context | SELECT; Team/Objective/TeamPolicy lock helpers where requested |
+| `StrategyService` | Persist accepted Strategy proposal | Event INSERT; native Task-row locks; Team/TeamPolicy/Objective lock helpers |
+| `PlanService` | Create Plan and source Task | Plan/PlanAction/Task INSERT; Plan/Task column UPDATE and native Plan-row locks; Team/TeamPolicy/Objective/Event lock helpers |
+| `TaskDispatcher` | Execute configured source Task using FakeFetcher | Task UPDATE and native Task-row locks; Signal/Event INSERT; Team/TeamPolicy lock helpers; filesystem SnapshotStore |
+| `OperatorApplicationAdapter` | Commit Hypothesis and EvidenceLink; replay idempotently | Task INSERT/UPDATE and native Task-row locks; Event/Outcome/Hypothesis/EvidenceLink INSERT; Team/Thread/TeamPolicy lock helpers |
 
-The existing disposable `watch_test_app` allow-list covers the listed write columns and fixed lock helpers for Team, TeamPolicy, Thread, Objective, and Event. Task, Plan, and Hypothesis retain native row locks because the role has UPDATE on actual writer columns. The path uses no Team/TeamPolicy/Thread/Objective writes. Test setup, durable-state assertions, manifest construction, and cleanup remain on bootstrap `session_factory`; application service constructors use the selected C-01 factory. SnapshotStore is filesystem-backed and does not use a database session.
+The existing disposable `watch_test_app` allow-list covers the listed write columns and fixed lock helpers for Team, TeamPolicy, Thread, Objective, and Event. Task, Plan, and Hypothesis retain native row locks because the role has UPDATE on actual writer columns. The C-01 exercised branch does not invoke the specialized LearningChange/KnowledgeItem lifecycle and review branches in `TaskRuntime`, nor the separate learning-change approval paths in `OperatorApplicationAdapter`; those broader workflows are not claimed as covered by this C-01 identity preparation. The path uses no Team/TeamPolicy/Thread/Objective writes. Test setup, durable-state assertions, manifest construction, and cleanup remain on bootstrap `session_factory`; application service constructors use the selected C-01 factory. SnapshotStore is filesystem-backed and does not use a database session.
 
 This is a source-level dependency/grant alignment audit, not a claim that the full path has already succeeded under `watch_test_app`. CI's default run remains on bootstrap identity.
 
