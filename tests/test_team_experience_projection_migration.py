@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -547,10 +547,14 @@ def test_real_0016_migration_blocks_legacy_projection_until_application_rebuild(
         pre_0016_schema.team_id, "Projection migration fixture"
     ) == ()
 
-    # The fixture's 42-day review window expires at 2026-12-01 00:05 UTC.
-    # Pin the rebuild clock so this migration test does not become ineligible
-    # merely because CI runs after that historical fixture deadline.
-    now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    # Rebuild immediately before this fixture's persisted review deadline.
+    # Deriving the clock from the row keeps the test deterministic if fixture
+    # dates or policy intervals change.
+    with session_factory() as session:
+        item = session.get(KnowledgeItem, pre_0016_schema.item_id)
+        assert item is not None and item.review_after is not None
+        assert item.review_after.tzinfo is not None
+        now = item.review_after.astimezone(timezone.utc) - timedelta(seconds=1)
     rebuilt = indexer.rebuild_all(now=now)
     result = next(
         entry
