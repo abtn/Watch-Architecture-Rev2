@@ -82,6 +82,7 @@ jobs:
           $paths = @(
             'scripts/test-disposable-postgres.ps1'
             'scripts/verification/CG-01-application-identity-on-demand.ps1'
+            'scripts/verification/C-01-one-source-evidence-on-demand.ps1'
             'tests/verification/test-cg01-wrapper-authorization.ps1'
             'tests/verification/test-cg01-live-main-freshness.ps1'
             'tests/verification/test-disposable-runner-cleanup.ps1'
