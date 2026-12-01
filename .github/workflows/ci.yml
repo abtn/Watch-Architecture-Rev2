@@ -82,6 +82,10 @@ jobs:
           $paths = @(
             'scripts/test-disposable-postgres.ps1'
             'scripts/verification/CG-01-application-identity-on-demand.ps1'
+            'scripts/verification/C-01-one-source-evidence-on-demand.ps1'
+            'tests/verification/test-c01-wrapper-output-capture.ps1'
+            'tests/verification/test-c01-wrapper-failure-preservation.ps1'
+            'tests/verification/test-c01-wrapper-cleanup.ps1'
             'tests/verification/test-cg01-wrapper-authorization.ps1'
             'tests/verification/test-cg01-live-main-freshness.ps1'
             'tests/verification/test-disposable-runner-cleanup.ps1'
@@ -99,6 +103,22 @@ jobs:
               throw "PowerShell syntax errors found in $path"
             }
           }
+
+      - name: Test C-01 non-scenario preflight refusal
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-nonscenario.ps1
+
+      - name: Test C-01 raw transcript output capture
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-output-capture.ps1
+
+      - name: Test C-01 execution and cleanup failure preservation
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-failure-preservation.ps1
+
+      - name: Test C-01 worktree cleanup verification
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-cleanup.ps1
 
       - name: Test CG-01 wrapper blob authorization contract
         shell: pwsh
