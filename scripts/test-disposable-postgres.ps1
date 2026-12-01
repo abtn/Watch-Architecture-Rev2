@@ -100,7 +100,7 @@ function Restore-TrackedProcessEnvironment {
                 throw "Original environment state is missing for $name."
             }
 
-            $environmentPath = "Env:\\$name"
+            $environmentPath = "Env:\$name"
             if ($saved.WasSet) {
                 Set-Item -LiteralPath $environmentPath -Value $saved.Value -ErrorAction Stop
             }
