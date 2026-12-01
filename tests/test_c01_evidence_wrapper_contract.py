@@ -86,7 +86,7 @@ def test_c01_wrapper_application_identity_opt_in_is_explicit_and_restored() -> N
     assert "APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD" in wrapper
 
 
-def test_c01_wrapper_refuses_app_identity_opt_in_before_run_id_when_source_is_unwired() -> None:
+def test_c01_wrapper_rejects_unwired_app_identity_before_run_id() -> None:
     wrapper = _wrapper()
     guard = wrapper.index("if ($UseApplicationTestIdentity) {")
     allocation = wrapper.index("$runId = 'R8IT-C01-'")
