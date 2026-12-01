@@ -547,7 +547,10 @@ def test_real_0016_migration_blocks_legacy_projection_until_application_rebuild(
         pre_0016_schema.team_id, "Projection migration fixture"
     ) == ()
 
-    now = datetime.now(timezone.utc)
+    # The fixture's 42-day review window expires at 2026-12-01 00:05 UTC.
+    # Pin the rebuild clock so this migration test does not become ineligible
+    # merely because CI runs after that historical fixture deadline.
+    now = datetime(2026, 11, 30, tzinfo=timezone.utc)
     rebuilt = indexer.rebuild_all(now=now)
     result = next(
         entry
