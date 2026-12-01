@@ -13,8 +13,8 @@ The frozen scenario's application service graph is:
 
 | Service | Role in C-01 | Required app-role surfaces |
 |---|---|---|
-| `TaskRuntime` | Admit/finalize Strategy, Plan, source and follow-on Tasks | Task column INSERT/UPDATE and native Task-row locks; Event/Outcome INSERT; Team/TeamPolicy/Objective/Event lock surfaces as applicable |
-| `StateAssessmentBuilder` | Build Strategy context | SELECT; Team/Objective/TeamPolicy lock helpers where requested |
+| `TaskRuntime` | Admit/finalize Strategy, Plan, source and follow-on Tasks | Task column INSERT/UPDATE and native Task-row locks; Event/Outcome INSERT; Team/TeamPolicy lock helpers |
+| `StateAssessmentBuilder` | Build Strategy context | SELECT-only reads |
 | `StrategyService` | Persist accepted Strategy proposal | Event INSERT; native Task-row locks; Team/TeamPolicy/Objective lock helpers |
 | `PlanService` | Create Plan and source Task | Plan/PlanAction/Task INSERT; Plan/Task column UPDATE and native Plan-row locks; Team/TeamPolicy/Objective/Event lock helpers |
 | `TaskDispatcher` | Execute configured source Task using FakeFetcher | Task UPDATE and native Task-row locks; Signal/Event INSERT; Team/TeamPolicy lock helpers; filesystem SnapshotStore |
