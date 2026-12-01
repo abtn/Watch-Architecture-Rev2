@@ -209,11 +209,15 @@ try {
     Write-EvidenceLine 'SCENARIO_ATTEMPT_STARTED=NO'
     Write-EvidenceLine 'EVIDENCE_CAPTURE_MODE=PIPELINE_TO_RAW_TRANSCRIPT'
     Write-EvidenceLine "C01_APPLICATION_TEST_IDENTITY_OPT_IN=$([string]$UseApplicationTestIdentity)"
+    Write-EvidenceLine 'C01_ON_DEMAND_EXECUTION_GATE=ENABLED'
     $savedUvOffline = [Environment]::GetEnvironmentVariables('Process').Contains('UV_OFFLINE')
     $savedUvValue = $env:UV_OFFLINE
     $savedC01Identity = [Environment]::GetEnvironmentVariables('Process').Contains('WATCH_C01_USE_APPLICATION_TEST_IDENTITY')
     $savedC01IdentityValue = $env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY
+    $savedC01OnDemand = [Environment]::GetEnvironmentVariables('Process').Contains('WATCH_C01_ON_DEMAND_EXECUTION')
+    $savedC01OnDemandValue = $env:WATCH_C01_ON_DEMAND_EXECUTION
     $env:UV_OFFLINE = '1'
+    $env:WATCH_C01_ON_DEMAND_EXECUTION = '1'
     if ($UseApplicationTestIdentity) { $env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY = '1' }
     else { Remove-Item Env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY -ErrorAction SilentlyContinue }
     $executionFailure = $null
@@ -251,6 +255,8 @@ try {
             else { Remove-Item Env:UV_OFFLINE -ErrorAction SilentlyContinue }
             if ($savedC01Identity) { Set-Item Env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY -Value $savedC01IdentityValue }
             else { Remove-Item Env:WATCH_C01_USE_APPLICATION_TEST_IDENTITY -ErrorAction SilentlyContinue }
+            if ($savedC01OnDemand) { Set-Item Env:WATCH_C01_ON_DEMAND_EXECUTION -Value $savedC01OnDemandValue }
+            else { Remove-Item Env:WATCH_C01_ON_DEMAND_EXECUTION -ErrorAction SilentlyContinue }
             $restored = [Environment]::GetEnvironmentVariables('Process')
             if ($restored.Contains('UV_OFFLINE') -ne $savedUvOffline -or
                 ($savedUvOffline -and [string]$restored['UV_OFFLINE'] -cne $savedUvValue)) {
@@ -259,6 +265,10 @@ try {
             if ($restored.Contains('WATCH_C01_USE_APPLICATION_TEST_IDENTITY') -ne $savedC01Identity -or
                 ($savedC01Identity -and [string]$restored['WATCH_C01_USE_APPLICATION_TEST_IDENTITY'] -cne $savedC01IdentityValue)) {
                 throw 'C-01 application-identity opt-in environment was not restored exactly.'
+            }
+            if ($restored.Contains('WATCH_C01_ON_DEMAND_EXECUTION') -ne $savedC01OnDemand -or
+                ($savedC01OnDemand -and [string]$restored['WATCH_C01_ON_DEMAND_EXECUTION'] -cne $savedC01OnDemandValue)) {
+                throw 'C-01 on-demand execution gate environment was not restored exactly.'
             }
             Write-EvidenceLine 'C01_WRAPPER_ENV_RESTORATION=PASS'
             Write-EvidenceLine 'C01_APPLICATION_IDENTITY_ENV_RESTORATION=PASS'
@@ -355,6 +365,7 @@ try {
         'Verified disposable container and all attached anonymous volumes are removed.',
         'C01_WRAPPER_ENV_RESTORATION=PASS',
         'C01_APPLICATION_IDENTITY_ENV_RESTORATION=PASS',
+        'C01_ON_DEMAND_EXECUTION_GATE=ENABLED',
         'C01_RUNNER_CLEANUP_VERIFICATION=PASS',
         'C01_WORKTREE_CLEANUP=PASS',
         'C01_RUNNER_EXIT_CODE=0'
@@ -366,7 +377,7 @@ catch { $validationFailure = $_.ToString() }
 
 $rawHash = (Get-FileHash -LiteralPath $RawTranscript -Algorithm SHA256).Hash
 $excerptPatterns = @(
-    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|PACKET_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
+    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|PACKET_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_ON_DEMAND_EXECUTION_GATE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
     '^(MIGRATION_DATABASE_ROLE_OBSERVATION|TEST_DATABASE_ROLE_OBSERVATION|APP_TEST_DATABASE_ROLE_OBSERVATION|APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD|ALEMBIC_CURRENT|R8_IDENTITY_MANIFEST)=',
     '^Disposable container:',
     '^Running targeted pytest selection:',
@@ -391,6 +402,7 @@ $metadata = @(
     "SANITIZED_EXCERPT_SHA256=$excerptHash",
     "RUNNER_EXIT_CODE=$runnerExitCode",
     "APPLICATION_TEST_IDENTITY_OPT_IN=$([string]$UseApplicationTestIdentity)",
+    'ON_DEMAND_EXECUTION_GATE=ENABLED',
     "VALIDATION=$([string]($null -eq $validationFailure))",
     "VALIDATION_ERROR=$validationFailure"
 )
