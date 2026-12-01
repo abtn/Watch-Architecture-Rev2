@@ -97,3 +97,13 @@ def test_disposable_runner_cleans_up_after_any_docker_run_attempt() -> None:
     assert docker_run < cleanup_gate < cleanup_call
     assert "function Remove-DisposablePostgresContainer" in source
     assert "Could not parse disposable container mounts" in source
+
+
+def test_disposable_runner_aggregates_execution_and_cleanup_failures() -> None:
+    source = RUNNER.read_text(encoding="utf-8")
+    assert "function Restore-TrackedProcessEnvironment" in source
+    assert "Environment restoration failed for ${name}" in source
+    assert "$runnerFailure = $_" in source
+    assert "Disposable container cleanup failed:" in source
+    assert "cleanup failures:" in source
+    assert source.index("catch {\\n    $runnerFailure = $_") < source.index("finally {")
