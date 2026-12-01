@@ -69,3 +69,16 @@ def test_c01_opt_in_also_enables_loopback_only_network_guard():
     source = Path("tests/conftest.py").read_text(encoding="utf-8")
     assert 'WATCH_C01_USE_APPLICATION_TEST_IDENTITY' in source
     assert 'install_loopback_only_network_guard(monkeypatch)' in source
+
+
+def test_c01_scenario_is_skipped_outside_its_on_demand_wrapper():
+    scenario = Path("tests/test_c01_intake_to_operator_update.py").read_text(
+        encoding="utf-8"
+    )
+    wrapper = Path(
+        "scripts/verification/C-01-one-source-evidence-on-demand.ps1"
+    ).read_text(encoding="utf-8")
+    assert "pytest.mark.skipif" in scenario
+    assert "WATCH_C01_ON_DEMAND_EXECUTION" in scenario
+    assert "WATCH_C01_ON_DEMAND_EXECUTION = '1'" in wrapper
+    assert "C01_ON_DEMAND_EXECUTION_GATE=ENABLED" in wrapper
