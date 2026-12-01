@@ -29,7 +29,8 @@ def test_c01_evidence_wrapper_captures_manifest_before_validating_it() -> None:
     assert "production" not in wrapper.lower()
 
 
-def test_c01_wrapper_preflight_normalizes_git_origin_and_checks_worktree_paths() -> None:
+def test_c01_wrapper_preflight_normalizes_git_origin_and_checks_worktree_paths(
+) -> None:
     wrapper = _wrapper()
     assert "if ($entry -match '^worktree (.+)$')" in wrapper
     assert "$candidate = [IO.Path]::GetFullPath($Matches[1])" in wrapper
@@ -65,4 +66,7 @@ def test_execution_and_cleanup_failures_are_both_preserved() -> None:
     assert '$cleanupFailures += "Execution worktree cleanup:' in wrapper
     assert 'if ($executionFailure -or $cleanupFailures.Count -gt 0)' in wrapper
     assert 'if ($executionFailure) { $failureParts += "Execution failure:' in wrapper
-    assert 'if ($cleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s):' in wrapper
+    assert (
+        'if ($cleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s):'
+        in wrapper
+    )
