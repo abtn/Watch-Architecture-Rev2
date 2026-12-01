@@ -88,7 +88,7 @@ def c01_session_factory(
     session_factory: sessionmaker[Session],
 ) -> sessionmaker[Session]:
     """Use the app identity only for an explicitly opted-in C-01 run."""
-    from c01_application_identity import resolve_c01_session_factory
+    from tests.c01_application_identity import resolve_c01_session_factory
 
     return resolve_c01_session_factory(
         request,
