@@ -106,4 +106,8 @@ def test_disposable_runner_aggregates_execution_and_cleanup_failures() -> None:
     assert "$runnerFailure = $_" in source
     assert "Disposable container cleanup failed:" in source
     assert "cleanup failures:" in source
-    assert source.index("catch {\\n    $runnerFailure = $_") < source.index("finally {")
+    execution_start = source.index("$containerCreationAttempted = $true")
+    runner_catch = source.index("catch {", execution_start)
+    failure_capture = source.index("$runnerFailure = $_", runner_catch)
+    runner_finally = source.index("finally {", failure_capture)
+    assert runner_catch < failure_capture < runner_finally
