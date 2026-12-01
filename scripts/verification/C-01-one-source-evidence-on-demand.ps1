@@ -54,6 +54,13 @@ function Test-C01WorktreeRegistered {
     return $false
 }
 
+function Remove-C01Worktree {
+    param([string]$RepositoryRoot, [string]$WorktreePath)
+    & git -C $RepositoryRoot worktree remove --force $WorktreePath *> $null
+    if (Test-Path -LiteralPath $WorktreePath) { throw "Worktree path remains after cleanup: $WorktreePath" }
+    if (Test-C01WorktreeRegistered $RepositoryRoot $WorktreePath) { throw "Worktree remains registered after cleanup: $WorktreePath" }
+}
+
 function Assert-ManifestGuid {
     param([object]$Value, [string]$Field)
     $parsed = [Guid]::Empty
@@ -130,26 +137,21 @@ finally { if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -
 $token = [Guid]::NewGuid().ToString('N')
 $worktree = Join-Path $env:TEMP "watch-c01-preflight-$token"
 if (Test-Path -LiteralPath $worktree) { throw 'Generated worktree path already exists.' }
-$worktreeOwned = $false
 try {
     & git worktree add --detach $worktree $SourceSha
     $addExit = $LASTEXITCODE
     $registered = Test-C01WorktreeRegistered $root $worktree
     $exists = Test-Path -LiteralPath $worktree
-    $worktreeOwned = $registered -or $exists
     if ($addExit -ne 0 -or -not $registered -or -not $exists) { throw 'Could not create the exact detached C-01 source worktree.' }
     if ((Get-GitValue @('-C',$worktree,'rev-parse','HEAD')) -cne $SourceSha) { throw 'Detached worktree HEAD mismatch.' }
 }
 catch {
-    $preflightError = $_
-    if ($worktreeOwned) {
-        & git worktree remove --force $worktree
-        if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $worktree)) { throw "$preflightError; preflight worktree cleanup failed." }
-    }
+    $preflightError = $_.ToString()
+    try { Remove-C01Worktree $root $worktree }
+    catch { throw "Preflight failed: $preflightError; preflight worktree cleanup also failed: $($_.ToString())" }
     throw "Preflight failed before Run ID allocation: $preflightError"
 }
-& git worktree remove --force $worktree
-if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $worktree)) { throw 'Preflight worktree cleanup failed; no Run ID allocated.' }
+Remove-C01Worktree $root $worktree
 
 # Recheck remote freshness immediately before allocating a unique, one-use Run ID.
 $remote = @(& git ls-remote --exit-code origin refs/heads/main)
@@ -168,7 +170,6 @@ $metadataPath = Join-Path $evidenceDir "$runId-metadata.txt"
 New-Item -ItemType File -Path $RawTranscript -ErrorAction Stop | Out-Null
 $runConsumed = $false
 $runWorktree = Join-Path $env:TEMP "watch-c01-run-$token"
-$runWorktreeOwned = $false
 $runnerExitCode = $null
 $failure = $null
 $containerName = $null
@@ -198,30 +199,37 @@ try {
     $savedUvOffline = [Environment]::GetEnvironmentVariables('Process').Contains('UV_OFFLINE')
     $savedUvValue = $env:UV_OFFLINE
     $env:UV_OFFLINE = '1'
+    $executionFailure = $null
+    $cleanupFailures = @()
     try {
         & git worktree add --detach $runWorktree $SourceSha
         $runWorktreeAddExit = $LASTEXITCODE
         $runWorktreeRegistered = Test-C01WorktreeRegistered $root $runWorktree
         $runWorktreeExists = Test-Path -LiteralPath $runWorktree
-        $runWorktreeOwned = $runWorktreeRegistered -or $runWorktreeExists
         if ($runWorktreeAddExit -ne 0 -or -not $runWorktreeRegistered -or -not $runWorktreeExists) { throw 'Could not create the execution worktree at the pinned C-01 source.' }
         if ((Get-GitValue @('-C',$runWorktree,'rev-parse','HEAD')) -cne $SourceSha) { throw 'Execution worktree HEAD does not match the pinned C-01 source.' }
         Push-Location $runWorktree
         Write-EvidenceLine "RUNNER_COMMAND=.& $RunnerPath -Image $Image -PytestArgs $TestNode -s"
+        Write-EvidenceLine 'RUN_ID_STATE=INVOCATION_BOUNDARY_PREPARED'
         Write-EvidenceLine 'Invoking the pinned disposable PostgreSQL runner once; no retry will be attempted.'
         $runConsumed = $true
-        Write-EvidenceLine 'RUN_ID_STATE=CONSUMED_RUNNER_INVOKED'
-        Write-EvidenceLine 'SCENARIO_ATTEMPT_STARTED=YES'
         & .\scripts\test-disposable-postgres.ps1 -Image $Image -PytestArgs @($TestNode,'-s') *>&1 |
             ForEach-Object { Write-EvidenceLine ([string]$_) }
         $runnerExitCode = $LASTEXITCODE
+        Write-EvidenceLine 'RUN_ID_STATE=CONSUMED_RUNNER_INVOKED'
+        Write-EvidenceLine 'SCENARIO_ATTEMPT_STARTED=YES'
         Write-EvidenceLine "C01_RUNNER_EXIT_CODE=$runnerExitCode"
         if ($runnerExitCode -ne 0) { throw "Disposable runner returned exit code $runnerExitCode." }
     }
+    catch {
+        $executionFailure = $_.ToString()
+    }
     finally {
-        $environmentRestoreFailure = $null
         try {
             if ((Get-Location).Path -eq $runWorktree) { Pop-Location }
+        }
+        catch { $cleanupFailures += "Location restoration: $($_.ToString())" }
+        try {
             if ($savedUvOffline) { Set-Item Env:UV_OFFLINE -Value $savedUvValue }
             else { Remove-Item Env:UV_OFFLINE -ErrorAction SilentlyContinue }
             $restored = [Environment]::GetEnvironmentVariables('Process')
@@ -231,21 +239,19 @@ try {
             }
             Write-EvidenceLine 'C01_WRAPPER_ENV_RESTORATION=PASS'
         }
-        catch { $environmentRestoreFailure = $_.ToString() }
-        $worktreeCleanupFailure = $null
-        if ($runWorktreeOwned) {
-            try {
-                if ((Get-Location).Path -eq $runWorktree) { Pop-Location }
-                & git worktree remove --force $runWorktree
-                if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $runWorktree)) { throw 'Execution worktree cleanup failed.' }
-                if (Test-C01WorktreeRegistered $root $runWorktree) { throw 'Execution worktree remains registered.' }
-                Write-EvidenceLine 'C01_WORKTREE_CLEANUP=PASS'
-            }
-            catch { $worktreeCleanupFailure = $_.ToString() }
+        catch { $cleanupFailures += "Environment restoration: $($_.ToString())" }
+        try {
+            if ((Get-Location).Path -eq $runWorktree) { Pop-Location }
+            Remove-C01Worktree $root $runWorktree
+            Write-EvidenceLine 'C01_WORKTREE_CLEANUP=PASS'
         }
-        if ($environmentRestoreFailure -or $worktreeCleanupFailure) {
-            throw "Cleanup failure(s): environment=$environmentRestoreFailure; worktree=$worktreeCleanupFailure"
-        }
+        catch { $cleanupFailures += "Execution worktree cleanup: $($_.ToString())" }
+    }
+    if ($executionFailure -or $cleanupFailures.Count -gt 0) {
+        $failureParts = @()
+        if ($executionFailure) { $failureParts += "Execution failure: $executionFailure" }
+        if ($cleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s): $($cleanupFailures -join ' | ')" }
+        throw ($failureParts -join '; ')
     }
 
     $containerLines = @(Get-Content -LiteralPath $RawTranscript | Where-Object { $_ -match '^Disposable container: ' })
