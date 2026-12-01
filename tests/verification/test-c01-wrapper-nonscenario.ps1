@@ -28,8 +28,12 @@ try {
     if (Test-Path -LiteralPath $evidenceRoot) {
         throw 'Preflight refusal created an evidence directory.'
     }
-    if (Test-Path -LiteralPath (Join-Path $testRoot 'R8IT-C01-*')) {
-        throw 'Preflight refusal created a Run ID artifact.'
+    $runArtifacts = @(
+        Get-ChildItem -LiteralPath $testRoot -Force -Recurse |
+            Where-Object { $_.Name -like 'R8IT-C01-*' }
+    )
+    if ($runArtifacts.Count -ne 0) {
+        throw "Preflight refusal created $($runArtifacts.Count) Run ID artifact(s)."
     }
 
     Write-Host 'C01_D3_PREFLIGHT_REFUSAL=PASS'
