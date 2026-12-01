@@ -29,6 +29,19 @@ if ($null -eq $functionAst) {
 }
 . ([scriptblock]::Create($functionAst.Extent.Text))
 
+$restoreFunctionAst = $ast.Find(
+    {
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'Restore-TrackedProcessEnvironment'
+    },
+    $true
+)
+if ($null -eq $restoreFunctionAst) {
+    throw 'Could not locate the production process-environment restoration function.'
+}
+. ([scriptblock]::Create($restoreFunctionAst.Extent.Text))
+
 # Process environment restoration tries every variable and reports failures.
 $restoreNames = @(
     'WATCH_CG01_CLEANUP_RESTORE_FAIL_TEST',
