@@ -135,4 +135,5 @@ if (@($script:dockerCalls | Where-Object { $_ -eq 'rm -fv container-id' }).Count
     throw 'Expected a removal attempt for the container whose rm operation failed.'
 }
 
+$global:LASTEXITCODE = 0
 Write-Host 'DISPOSABLE_RUNNER_CLEANUP_TEST=PASS'
