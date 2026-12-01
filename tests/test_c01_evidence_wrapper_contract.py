@@ -67,6 +67,6 @@ def test_execution_and_cleanup_failures_are_both_preserved() -> None:
     assert 'if ($executionFailure -or $cleanupFailures.Count -gt 0)' in wrapper
     assert 'if ($ExecutionFailure) { $failureParts += "Execution failure:' in wrapper
     assert (
-        'if ($cleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s):'
+        'if ($CleanupFailures.Count -gt 0) { $failureParts += "Cleanup failure(s):'
         in wrapper
     )
