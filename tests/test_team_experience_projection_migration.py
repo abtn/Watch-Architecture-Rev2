@@ -57,7 +57,7 @@ def pre_0016_schema(
     tmp_path: Path,
 ) -> Iterator[ProjectionMigrationSandbox]:
     """Create real 0015 canonical rows and pre-migration Team Experience data."""
-    created_at = datetime(2026, 10, 20, tzinfo=timezone.utc)
+    created_at = datetime.now(timezone.utc) - timedelta(minutes=5)
     team_id, item_id, learning_change_id = uuid4(), uuid4(), uuid4()
     other_team_id, other_item_id, other_change_id = uuid4(), uuid4(), uuid4()
 
@@ -547,15 +547,14 @@ def test_real_0016_migration_blocks_legacy_projection_until_application_rebuild(
         pre_0016_schema.team_id, "Projection migration fixture"
     ) == ()
 
-    # Rebuild immediately before this fixture's persisted review deadline.
-    # Deriving the clock from the row keeps the test deterministic if fixture
-    # dates or policy intervals change.
     with session_factory() as session:
         item = session.get(KnowledgeItem, pre_0016_schema.item_id)
         assert item is not None and item.review_after is not None
         assert item.review_after.tzinfo is not None
-        now = item.review_after.astimezone(timezone.utc) - timedelta(seconds=1)
-    rebuilt = indexer.rebuild_all(now=now)
+        assert item.review_after.astimezone(timezone.utc) > datetime.now(
+            timezone.utc
+        )
+    rebuilt = indexer.rebuild_all()
     result = next(
         entry
         for entry in rebuilt
