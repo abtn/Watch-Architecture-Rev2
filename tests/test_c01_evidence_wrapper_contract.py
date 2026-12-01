@@ -25,7 +25,8 @@ def test_c01_evidence_wrapper_captures_manifest_before_validating_it() -> None:
     assert "production" not in wrapper.lower()
 
 
-def test_c01_wrapper_preflight_normalizes_git_origin_and_checks_worktree_paths() -> None:
+def test_c01_wrapper_preflight_normalizes_git_origin_and_checks_worktree_paths(
+) -> None:
     wrapper = Path(
         "scripts/verification/C-01-one-source-evidence-on-demand.ps1"
     ).read_text(encoding="utf-8")
