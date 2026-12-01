@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from c01_application_identity import resolve_c01_session_factory
+from tests.c01_application_identity import resolve_c01_session_factory
 
 
 class _Request:
