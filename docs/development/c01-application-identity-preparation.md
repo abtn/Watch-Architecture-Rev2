@@ -41,7 +41,7 @@ Added regression coverage for:
 - all six C-01 application service constructors use the selected factory;
 - C-01 opt-in activates the loopback-only network guard.
 
-These tests inspect wiring and fixture selection only. They do not connect to PostgreSQL, invoke the C-01 scenario, allocate a Run ID, or create evidence.
+These tests inspect wiring, fixture selection, and the wrapper's on-demand gate only. The C-01 scenario test is skipped by default, including ordinary CI; only the on-demand wrapper sets `WATCH_C01_ON_DEMAND_EXECUTION=1` for its one selected invocation and restores the caller's prior environment. The contract tests do not connect to PostgreSQL, invoke the C-01 scenario, allocate a Run ID, or create evidence.
 
 ## Remaining gates
 
