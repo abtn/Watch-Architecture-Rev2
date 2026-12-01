@@ -128,7 +128,7 @@ if ($UseApplicationTestIdentity) {
     if ($sourceTestBlob -cne $TestBlobSha) {
         throw 'Application-identity opt-in refused before Run ID allocation: pinned source test blob does not match the authorized test blob.'
     }
-    $sourceTest = Get-GitValue @('show', "$SourceSha`:$TestPath")
+    $sourceTest = Get-GitValue @('show', ('{0}:{1}' -f $SourceSha, $TestPath))
     $sourceConftest = Get-GitValue @('show', ('{0}:{1}' -f $SourceSha, 'tests/conftest.py'))
     if ($sourceTest -notmatch 'c01_session_factory' -or
         $sourceConftest -notmatch 'WATCH_C01_USE_APPLICATION_TEST_IDENTITY' -or
