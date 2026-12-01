@@ -1,7 +1,7 @@
 # CG-01 verification under the disposable non-superuser application identity
 
 **Status:** Revision 9 — disposable-runner cleanup and executable-source pin reconciliation; no execution is authorized.
-**Revision:** 8.
+**Revision:** 9.
 **Supersedes:** Revision 8 (retained in Git history; its historical execution pins are not current authorization).
 **Development state:** Pre-R8-ready.
 **Execution mode:** On demand. No fixed date, time, waiting period, or execution window.
