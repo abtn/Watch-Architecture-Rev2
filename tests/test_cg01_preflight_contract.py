@@ -82,3 +82,16 @@ def test_final_live_main_failure_cleans_preflight_worktree_before_run_id() -> No
     assert source.index("Stop-CG01AfterPreRunIdFailure") < source.index(
         "$runTimestamp ="
     )
+
+
+def test_disposable_runner_cleans_up_after_any_docker_run_attempt() -> None:
+    source = RUNNER.read_text(encoding="utf-8")
+    attempted = source.index("$containerCreationAttempted = $true")
+    docker_run = source.index('Invoke-Checked -Command "docker" -Arguments @("run"')
+    cleanup_gate = source.index("if ($containerCreationAttempted)")
+    cleanup_call = source.index("Remove-DisposablePostgresContainer -ContainerName $containerName")
+
+    assert attempted < docker_run
+    assert docker_run < cleanup_gate < cleanup_call
+    assert "function Remove-DisposablePostgresContainer" in source
+    assert "Could not parse disposable container mounts" in source
