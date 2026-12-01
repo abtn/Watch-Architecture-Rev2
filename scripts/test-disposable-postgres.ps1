@@ -75,10 +75,14 @@ function Remove-DisposablePostgresContainer {
     if ($mountInspectionExitCode -eq 0) {
         try {
             $mountText = @($mountOutput) -join [Environment]::NewLine
-            $mounts = ConvertFrom-Json -InputObject $mountText -NoEnumerate -ErrorAction Stop
-            if ($mounts -isnot [array]) {
+            $trimmedMountText = $mountText.Trim()
+            if (
+                -not $trimmedMountText.StartsWith('[') -or
+                -not $trimmedMountText.EndsWith(']')
+            ) {
                 throw 'Docker mount inspection did not return a JSON array.'
             }
+            $mounts = @(ConvertFrom-Json -InputObject $mountText -ErrorAction Stop)
             $volumeNames = @(
                 $mounts |
                     Where-Object { $_.Type -eq 'volume' -and $_.Name } |
