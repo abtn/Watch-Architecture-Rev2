@@ -43,4 +43,4 @@ These tests inspect wiring and fixture selection only. They do not connect to Po
 
 ## Remaining gates
 
-Before any future C-01 app-identity execution: amend and review the on-demand wrapper so its opt-in is explicit, captured in the transcript/metadata, restored exactly, and requires exactly one valid `APPLICATION_SESSION_ROLE_OBSERVATION` when enabled; update the exact-source packet and all blob pins; run ordinary CI; review the final diff and exact head; then obtain a separate explicit authorization for one scenario invocation. PR #267 remains held and unmerged. The project remains Pre-R8-ready.
+Before any future C-01 app-identity execution: pin the updated wrapper, test, preparation document, and executable source to exact reviewed SHAs in a revised execution packet; run ordinary CI; review the final diff and exact head; then obtain a separate explicit authorization for one scenario invocation. PR #267 remains held and unmerged. The project remains Pre-R8-ready.
