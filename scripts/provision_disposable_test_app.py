@@ -150,8 +150,8 @@ def main() -> int:
                         "INSERT",
                         "id, team_id, objective_id, created_by_task_id, "
                         "accepted_event_id, proposal_hash, assessment_basis, "
-                        "assessment_created_at, budget, "
-                        "completion_condition, status",
+                        "assessment_created_at, budget, completion_condition, "
+                        "status, stopped_reason, successor_plan_id",
                     ),
                     (
                         "plans",
