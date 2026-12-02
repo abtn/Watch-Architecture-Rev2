@@ -1,6 +1,6 @@
 # R8-ready entry review and gap analysis
 
-**Latest reconciliation:** 2026-12-02 — R8-S3 controlled internal-test readiness/evidence reconciliation is in [the R8-S3 record](r8-s3-controlled-internal-test-readiness-reconciliation.md); R8-S2 no-capability-expansion decision is in §10; R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
+**Latest reconciliation:** 2026-12-02 — R8-S4 Operator scope acceptance is recorded in [the R8-S4 decision record](r8-s4-operator-scope-acceptance.md); the separate state-transition authorization remains outstanding. R8-S3 controlled internal-test readiness/evidence reconciliation is in [the R8-S3 record](r8-s3-controlled-internal-test-readiness-reconciliation.md); R8-S2 no-capability-expansion decision is in §10; R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
 **Review date (historical baseline):** 2026-12-01  
 **Repository review baseline:** `main` at `a77b682dc374dc7fb0d678df18e8e60f79772421`  
 **Relevant implementation baselines:** CG-01/C-01 bounded technical scope and December 1 execution records in `docs/testing.md`; C-01 application-identity preparation merged by PR #268 at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; C-01 execution-packet/wrapper reconciliation merged by PR #269 at `a77b682dc374dc7fb0d678df18e8e60f79772421`.  
@@ -12,7 +12,7 @@
 
 The selected technical scope remains exactly CG-01 and C-01. Both frozen in-process paths have bounded application-identity technical PASS evidence: CG-01 Revision 9 on 2026-12-01 and C-01 on 2026-12-02. The successful C-01 run is `R8IT-C01-20261202T105559Z-906e9237`; actual application `session_user` and `current_user` were both `watch_test_app`. The exact disposable `plans` INSERT allow-list preflight passed. The earlier C-01 failure, `R8IT-C01-20261202T092815Z-9bb7524c`, remains an immutable historical FAIL and is not upgraded by the later success. Detailed pins, hashes, interpreter qualification, and cleanup are recorded in `docs/testing.md` and summarized in §7.2.
 
-D6 accepted a compositional proof model for criterion 4 and retained the controlled technical scope at CG-01 + C-01. Criterion 4 is **SATISFIED for those bounded paths**. Criterion 1 remains **PARTIAL** because the complete controlled R8-ready scope/entry decision and separate state-transition authorization have not been made. Criteria 2, 3, 5, and 6 are satisfied only within the bounded qualifications recorded in §8.3. The project therefore remains **Pre-R8-ready**.
+D6 accepted a compositional proof model for criterion 4 and retained the controlled technical scope at CG-01 + C-01. Criterion 4 is **SATISFIED for those bounded paths**. Criterion 1 remains **PARTIAL**: the Operator accepted the exact bounded scope and residual limitations under R8-S4, but the separate state-transition authorization remains outstanding. Criteria 2, 3, 5, and 6 are satisfied only within the bounded qualifications recorded in §8.3. The project therefore remains **Pre-R8-ready**.
 
 The December 1 assessment in §3 and its related pre-execution identity statements are historical and superseded by the 2026-12-02 post-execution reassessment in §7 and D6 decision in §8. They are retained as history, not current status.
 
@@ -199,7 +199,7 @@ The proof model is integrated success-path evidence plus component/regression ev
 
 | # | R8-ready entry requirement | Current assessment | Evidence and remaining gap |
 |---|---|---|---|
-| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL** | CG-01 + C-01 technical scope is frozen and the D6 proof model is accepted. This is not the complete controlled R8-ready scope/entry decision or a separate authorization for R8-ready state transition. |
+| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL** | The Operator explicitly accepted the exact CG-01 + C-01 scope, D6 proof model and residual limitations under R8-S4. The separate state-transition authorization remains outstanding. |
 | 2 | Runnable end-to-end path through the shared authority boundary | **SATISFIED for the selected in-process technical paths** | CG-01 Revision 9 and C-01 application-identity paths passed for their exact frozen in-process paths. No production host/deployment claim. |
 | 3 | Focused tests and real-PostgreSQL proofs for relied-upon invariants | **SATISFIED for the bounded paths** | Both selected paths passed focused tests against disposable PostgreSQL; C-01 used actual `watch_test_app` application sessions and the exact 13-column Plan INSERT allow-list, without table-level INSERT. |
 | 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity and replay for exercised operations | **SATISFIED for bounded CG-01 + C-01 paths** | Integrated success-path assertions plus component/regression proofs at owning boundaries, disposable PostgreSQL evidence and immutable execution records, under the accepted compositional model in §8.1. Limitations are explicit; no exhaustive integrated cross-product claim. |
@@ -288,3 +288,12 @@ R8-S2 is a planning/documentation decision only. It authorizes no scenario invoc
 ## 11. R8-S3 controlled internal-test readiness reconciliation (2026-12-02)
 
 The read-only repository/evidence-record audit is recorded in [R8-S3 controlled internal-test readiness reconciliation](r8-s3-controlled-internal-test-readiness-reconciliation.md). It reconciles R8-S1 and R8-S2, maps both latest bounded evidence packages against all eleven R8-S1 §7 evidence elements, and reassesses all six R8-ready entry criteria. No additional capability or scenario invocation is identified as necessary for the accepted technical-operability objective. Criterion 1 remains **PARTIAL** pending a distinct Operator-controlled R8-ready scope/entry decision and separate state-transition authorization. The project remains **Pre-R8-ready**. The audit did not access or recompute local evidence-file bytes; it relies on the previously recorded Operator integrity checks and does not authorize evidence regeneration or another run.
+
+
+## 12. R8-S4 Operator scope acceptance and reassessment — 2026-12-02
+
+The Operator explicitly **ACCEPTED** the exact bounded CG-01 + C-01 Path A technical-operability scope in a disposable isolated environment, the D6 compositional proof model and all documented residual limitations. No additional conditions or comments were supplied. The decision is recorded in [R8-S4 Operator scope acceptance](r8-s4-operator-scope-acceptance.md).
+
+This closes the Operator scope-acceptance portion of criterion 1, but it does **not** grant the separate Pre-R8-ready → R8-ready state-transition authorization. That authorization was expressly not inferred. Criterion 1 therefore remains **PARTIAL** pending the separate authorization; overall entry remains **NOT SATISFIED** and the project remains **Pre-R8-ready**. Criteria 2–6 retain their bounded statuses and qualifications in §8.3.
+
+No scenario execution, Run ID allocation, evidence creation, environment provisioning/mutation, implementation, production/persistent database operation, scope expansion, or formal/scored R8 is authorized by the R8-S4 scope decision.
