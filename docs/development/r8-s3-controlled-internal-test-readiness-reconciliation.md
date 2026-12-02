@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02  
 **Audit baseline:** `main` at `7f0a6122a54b03f1fd9a85b691c5092d25901463` (PR #275 squash merge).  
-**Disposition (updated by R8-S4):** **Pre-R8-ready; R8-ready entry NOT SATISFIED.** Operator scope acceptance is now recorded; separate state-transition authorization remains outstanding.  
+**Disposition at R8-S3/R8-S4 audit time:** **Pre-R8-ready; R8-ready entry NOT SATISFIED.** R8-S4 later recorded scope acceptance. R8-S5 subsequently granted the separate state-transition authorization; see §8 for the current bounded disposition.  
 **Scope reviewed:** exactly CG-01 + C-01, Path A, technical operability only, disposable isolated environment.  
 **Audit mode:** read-only repository/evidence-record review. No local evidence bytes were opened or modified during this audit.
 
@@ -114,3 +114,12 @@ This reconciliation is an assessment and proposal only. It does not authorize an
 The Operator accepted the exact bounded CG-01 + C-01 Path A scope, the D6 compositional proof model and all documented residual limitations, with no additional conditions. The decision is recorded in [R8-S4 Operator scope acceptance](r8-s4-operator-scope-acceptance.md).
 
 This satisfies the scope-acceptance decision requested in §5, but not the separate state-transition authorization. Criterion 1 remains **PARTIAL** pending that authorization; criteria 2–6 retain their bounded statuses. The project remains **Pre-R8-ready**. No transition, further scenario execution, Run ID allocation, evidence creation, implementation, or environment change is authorized.
+
+
+## 8. R8-S5 follow-up — separate state-transition authorization granted (2026-12-02)
+
+The Operator separately authorized the **Pre-R8-ready → R8-ready** transition for exactly the accepted CG-01 + C-01 Path A baseline: technical operability only, disposable isolated environment, D6 compositional proof model, and all residual limitations recorded in R8-S2/R8-S3 and accepted in R8-S4. The decision is recorded in [R8-S5](r8-s5-operator-r8-ready-transition-authorization.md).
+
+Criterion 1 is now **SATISFIED** by the combination of R8-S4 scope acceptance and R8-S5 transition authorization. Criteria 2–6 retain the statuses and qualifications in §4. Overall R8-ready entry is **SATISFIED for the bounded CG-01 + C-01 Path A internal-testing scope only**. This does not upgrade any scenario result, alter evidence, claim production readiness, complete Full Design, or authorize formal/scored R8.
+
+The state becomes authoritative on `main` when the documentation reconciliation is merged. No additional scenario invocation, Run ID allocation, evidence creation, environment change, implementation, production/persistent database operation, scope expansion, or formal/scored R8 is authorized.
