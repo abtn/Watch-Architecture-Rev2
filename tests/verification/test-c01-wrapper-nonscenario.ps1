@@ -13,7 +13,7 @@ New-Item -ItemType Directory -Path $testRoot -ErrorAction Stop | Out-Null
 try {
     $refused = $false
     try {
-        & $wrapperPath -EvidenceRoot $evidenceRoot -AuthorizedWrapperBlobSha 'NOT-A-GIT-BLOB-SHA'
+        & $wrapperPath -EvidenceRoot $evidenceRoot -AuthorizedWrapperBlobSha 'NOT-A-GIT-BLOB-SHA' -AuthorizedExecutionPacketBlobSha 'NOT-A-GIT-BLOB-SHA'
     }
     catch {
         if ($_.Exception.Message -notlike '*exact 40-character lowercase Git blob SHA*') {
