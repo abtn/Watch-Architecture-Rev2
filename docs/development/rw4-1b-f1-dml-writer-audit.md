@@ -22,7 +22,7 @@ Therefore, the clean reconciliation is a **table/column DML ledger plus a separa
 
 ## 2. Scope and audit method
 
-Inspected all 45 Python modules under `core/`, all 20 migration version files, `scripts/provision_database_roles.py`, and `core/embedding_smoke.py` at the audited revision. The source pass included:
+Inspected all 45 Python modules under `core/`, all 20 migration version files, `scripts/provision_database_roles.py`, `scripts/provision_disposable_test_app.py`, and `core/embedding_smoke.py` at the audited revision. The disposable test-app provisioner is classified separately from production writers. The source pass included:
 
 - ORM `Session.add/add_all/delete` and implicit-flush mutations of loaded mapped objects;
 - SQLAlchemy Core `insert/update/delete` statements and PostgreSQL `ON CONFLICT` inserts;
