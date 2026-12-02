@@ -193,6 +193,59 @@ def main() -> int:
                         "TO watch_test_app"
                     )
 
+                expected_plan_insert_columns = {
+                    "id",
+                    "team_id",
+                    "objective_id",
+                    "created_by_task_id",
+                    "accepted_event_id",
+                    "proposal_hash",
+                    "assessment_basis",
+                    "assessment_created_at",
+                    "budget",
+                    "completion_condition",
+                    "status",
+                    "stopped_reason",
+                    "successor_plan_id",
+                }
+                cursor.execute(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'plans'
+                      AND has_column_privilege(
+                          'watch_test_app',
+                          'public.plans',
+                          column_name,
+                          'INSERT'
+                      )
+                    """
+                )
+                actual_plan_insert_columns = {
+                    row[0] for row in cursor.fetchall()
+                }
+                if actual_plan_insert_columns != expected_plan_insert_columns:
+                    missing = sorted(
+                        expected_plan_insert_columns - actual_plan_insert_columns
+                    )
+                    unexpected = sorted(
+                        actual_plan_insert_columns - expected_plan_insert_columns
+                    )
+                    raise RuntimeError(
+                        "watch_test_app plans INSERT privilege mismatch: "
+                        f"missing={missing}; unexpected={unexpected}"
+                    )
+                cursor.execute(
+                    "SELECT has_table_privilege("
+                    "'watch_test_app', 'public.plans', 'INSERT')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_test_app has an unexpected table-level plans INSERT grant"
+                    )
+                print("PLANS_INSERT_PRIVILEGE_PREFLIGHT=PASS")
+
                 cursor.execute(
                     "CREATE SCHEMA watch_test_locks AUTHORIZATION watch_owner"
                 )

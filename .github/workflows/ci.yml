@@ -84,6 +84,7 @@ jobs:
             'scripts/verification/CG-01-application-identity-on-demand.ps1'
             'scripts/verification/C-01-one-source-evidence-on-demand.ps1'
             'tests/verification/test-c01-wrapper-output-capture.ps1'
+            'tests/verification/test-c01-wrapper-provisioner-pinning.ps1'
             'tests/verification/test-c01-wrapper-failure-preservation.ps1'
             'tests/verification/test-c01-wrapper-cleanup.ps1'
             'tests/verification/test-cg01-wrapper-authorization.ps1'
@@ -111,6 +112,10 @@ jobs:
       - name: Test C-01 raw transcript output capture
         shell: pwsh
         run: ./tests/verification/test-c01-wrapper-output-capture.ps1
+
+      - name: Test C-01 provisioner source pinning
+        shell: pwsh
+        run: ./tests/verification/test-c01-wrapper-provisioner-pinning.ps1
 
       - name: Test C-01 execution and cleanup failure preservation
         shell: pwsh

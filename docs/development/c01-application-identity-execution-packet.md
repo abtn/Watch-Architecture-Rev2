@@ -9,16 +9,17 @@
 | Item | Exact pin |
 |---|---|
 | Repository | `abtn/Watch-Architecture-Rev2` |
-| Required source commit | `f5fdc90369c97d586a8ff453c77c28636b1f87a3` (PR #268 squash merge) |
+| Frozen scenario source commit | `f5fdc90369c97d586a8ff453c77c28636b1f87a3` (PR #268 squash merge) |
 | Scenario contract | `docs/development/r8-ready-c01-one-source-scenario-freeze.md`, blob `f1e7c13e653ac3f02eab67411bee899fd0ec2859` |
 | C1–C4 identity preparation | `docs/development/c01-application-identity-preparation.md`, blob `4694f792c3dfe5ea56e699362123864395faf5be` |
 | Executable scenario test | `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612` |
-| Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` |
+| Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` (from frozen scenario source) |
+| Disposable application provisioner | `scripts/provision_disposable_test_app.py`, blob `de2ca90c1b83f16f85409fe64b15c0f1527f4c2d` (from verified `main`, copied into the detached scenario worktree after hash verification) |
 | On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `7f343ef199b3378127f6aaf9baeded6b2cf42c00` |
 | Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 
-The wrapper separately verifies the scenario-freeze blob and this execution packet's blob. Because this document cannot contain its own final Git blob SHA without creating a self-reference, the exact execution-packet blob SHA must be supplied as `-AuthorizedExecutionPacketBlobSha` by the separate authorizing operator. The wrapper compares that supplied SHA with `HEAD:docs/development/c01-application-identity-execution-packet.md` before Run ID allocation and records the verified value in the transcript, sanitized excerpt, and metadata.
+The wrapper separately verifies the frozen scenario source ancestry, scenario-freeze blob, identity-preparation blob, test blob, runner blob, wrapper blob, and this execution packet's blob. It verifies the disposable application provisioner against its own mainline blob pin (`de2ca90c1b83f16f85409fe64b15c0f1527f4c2d`), then stages that exact file into both the detached preflight and execution worktrees. The frozen scenario source remains unchanged; only the provisioning helper is overlaid. Both source and staged file hashes must match before the wrapper continues. Because this document cannot contain its own final Git blob SHA without creating a self-reference, the exact execution-packet blob SHA must be supplied as `-AuthorizedExecutionPacketBlobSha` by the separate authorizing operator. The wrapper compares that supplied SHA with `HEAD:docs/development/c01-application-identity-execution-packet.md` before Run ID allocation and records the verified value in the transcript, sanitized excerpt, and metadata.
 
 ## 2. Scope — one invocation only
 
@@ -52,7 +53,7 @@ The wrapper must pass all of the following before allocating a Run ID:
 
 1. Current checkout is repository `abtn/Watch-Architecture-Rev2`, branch `main`, clean worktree, expected HTTPS GitHub origin.
 2. Local `main` exactly equals live `origin/main`; source commit `f5fdc90369c97d586a8ff453c77c28636b1f87a3` is an ancestor of current `main`.
-3. Scenario-freeze, identity-preparation, test, runner, and wrapper blob SHAs exactly match the pins above; the supplied execution-packet SHA exactly matches the current execution-packet blob.
+3. Scenario-freeze, identity-preparation, test, runner, and wrapper blob SHAs exactly match the pins above; the supplied execution-packet SHA exactly matches the current execution-packet blob. The provisioner is independently read from the verified clean `main` checkout, must match blob `de2ca90c1b83f16f85409fe64b15c0f1527f4c2d`, and must be copied into the detached worktree with the same Git blob SHA.
 4. App-identity compatibility guard confirms the pinned source test and `tests/conftest.py` contain the selected C-01 application-session wiring.
 5. Git, Docker, uv, and Python are available; Docker daemon is available; the exact PostgreSQL image is already present locally. The wrapper must not pull a different image.
 6. Evidence root is writable; detached-source preflight worktree is created at the exact source SHA and removed/verified absent.
@@ -65,12 +66,13 @@ A preflight refusal before Run ID allocation consumes no Run ID and creates no s
 Evidence root: `%LOCALAPPDATA%\Watch-Project\Evidence\C-01`. The wrapper creates one unique Run-ID child containing:
 - raw transcript captured directly from runner output;
 - sanitized excerpt derived from that raw transcript;
-- metadata with the execution-packet path and verified blob SHA, distinct scenario-freeze blob SHA, other source/artifact pins, runner result, validation result, and SHA-256 hashes.
+- metadata with the execution-packet path and verified blob SHA, distinct scenario-freeze blob SHA, frozen scenario source SHA, independently pinned provisioner blob SHA and source commit, staged-provisioner verification marker, other source/artifact pins, runner result, validation result, and SHA-256 hashes.
 
 Require the wrapper to validate:
 - exactly one well-formed `R8_IDENTITY_MANIFEST=` record;
 - exactly one valid `APPLICATION_SESSION_ROLE_OBSERVATION` with both session and current user `watch_test_app`;
 - migration, bootstrap test, and app-test connection observations in their expected roles;
+- `PLANS_INSERT_PRIVILEGE_PREFLIGHT=PASS`, emitted only after the provisioner queries PostgreSQL's effective `watch_test_app` INSERT column privileges, confirms the exact 13-column allowlist, and rejects table-level INSERT privilege;
 - Alembic head/current both `0020_rw4_task_identity`;
 - targeted pytest success and successful Ruff/Mypy checks;
 - the frozen scenario's request/commit/completion Event counts, Signal/Snapshot provenance, EvidenceLink quote/offset/hash, replay identity, zero ConfidenceChanges, and zero TeamExperienceChunk at all required checkpoints;
