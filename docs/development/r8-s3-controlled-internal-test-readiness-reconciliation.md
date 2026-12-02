@@ -16,7 +16,7 @@ The accepted R8-S1 objective/protocol and R8-S2 no-capability-expansion decision
 - Retain D6's compositional proof model and its explicit limitations.
 - Keep criterion 1 **PARTIAL** and the project **Pre-R8-ready**. No R8-ready transition is inferred from successful scenario executions or documentation merges.
 
-No additional technical capability or scenario execution is identified as necessary for the accepted objective. The remaining entry blocker is a distinct Operator-level controlled R8-ready scope/entry decision and separate state-transition authorization. This document makes neither decision on the Operator's behalf.
+No additional technical capability or scenario execution is identified as necessary for the accepted objective. The remaining entry blocker is the separate Operator authorization for the Pre-R8-ready → R8-ready state transition. R8-S4 has since recorded the Operator's scope acceptance; it does not grant that authorization.
 
 ## 2. Reconciled authority and scope
 
@@ -106,7 +106,7 @@ No code, schema, migration, grant, role, runtime, test, wrapper, runner, fixture
 
 This reconciliation is an assessment and proposal only. It does not authorize an R8-ready transition, further scenario execution, Run ID allocation, evidence creation, environment provisioning/mutation, implementation, production/persistent database operation, live provider, scope expansion, or formal/scored R8.
 
-**Next action:** obtain the Operator's explicit decision on the bounded scope and residual limitations. If accepted, obtain the separate state-transition authorization before changing the project state. Until then, keep **Pre-R8-ready**.
+**Next action (updated by R8-S4):** obtain the Operator's separate explicit authorization for the Pre-R8-ready → R8-ready state transition. Scope acceptance is complete; do not change the project state until that authorization is granted and the authorized documentation transition is verified.
 
 
 ## 7. R8-S4 follow-up — Operator scope decision recorded (2026-12-02)
