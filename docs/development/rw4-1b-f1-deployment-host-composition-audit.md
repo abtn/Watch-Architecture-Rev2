@@ -47,6 +47,7 @@ Repository search for `if __name__ == "__main__"` found:
 - `core/embedding_smoke.py`
 - `core/generation_smoke.py`
 - `scripts/provision_database_roles.py`
+- `scripts/provision_disposable_test_app.py`
 
 These are developer smoke/provisioning utilities. Neither smoke utility is a production application host. The disposable embedding smoke path creates its own engine/session factory from an explicit database URL and is restricted to a disposable database.
 
