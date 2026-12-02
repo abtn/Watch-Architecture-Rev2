@@ -129,7 +129,7 @@ The project remains **Pre-R8-ready** until all applicable entry criteria are evi
 | 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL** | CG-01 + C-01 technical scope and exact bounded test paths remain frozen; their individual executions were separately authorized. This does not itself establish the complete controlled R8-ready scope decision or authorize the R8-ready state transition. |
 | 2 | Runnable end-to-end path through the shared authority boundary | **SATISFIED for the selected in-process technical paths** | CG-01 Revision 9 and C-01 application-identity paths both passed for their exact frozen in-process paths. No production host/deployment claim is made. |
 | 3 | Focused tests and real-PostgreSQL proofs for relied-upon invariants | **SATISFIED for the bounded paths** | Both selected paths passed focused tests against disposable PostgreSQL. C-01 used actual `watch_test_app` application sessions; the effective `plans` INSERT privilege set was exactly the 13-column allow-list with no table-level INSERT. Alembic head/current were `0020_rw4_task_identity`. This is a disposable test identity proof, not production grants or deployment. |
-| 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity, and replay for exercised operations | **PARTIAL** | The frozen tests and existing component proofs cover the exercised same-Team/domain, source/Snapshot/EvidenceLink provenance, Task lifecycle, exact replay, and no-TeamExperience behavior. Remaining negative/failure/concurrency cross-products are not all integrated end-to-end. The wrapper manifest does not independently reconstruct all persisted database assertions; the frozen scenario test owns detailed DB assertions. |
+| 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity, and replay for exercised operations | **SATISFIED for bounded CG-01 + C-01 paths** | Integrated successful-journey assertions plus component/regression proofs at owning service/transaction boundaries, disposable PostgreSQL evidence and immutable execution records, under the accepted compositional model in §8. Limitations remain explicit; no exhaustive integrated cross-product claim. |
 | 5 | Reproducible fixtures/baseline/logs/results, exact tested SHA, verified disposable DB cleanup | **SATISFIED for the bounded runs, with interpreter qualification** | C-01 Run ID `R8IT-C01-20261202T105559Z-906e9237` records exact packet/wrapper/provisioner/test/runner/scenario pins, metadata, raw transcript and sanitized excerpt; the Operator independently recomputed all three artifact hashes and they match metadata. Disposable container/anonymous-volume cleanup, environment restoration, and worktree cleanup passed. Preflight observed Python 3.12.12, while `uv` actually used CPython 3.14.7; no 3.12.12 runtime-parity claim is made. |
 | 6 | Unimplemented Full Design requirements and known limitations documented | **SATISFIED for the selected scope** | Path A deferrals, retrieval/Context and attribution boundaries, SignalDisposition/triage, RW-5, production host/runtime, live providers, RWN-01, treatment/scoring, and known proof limitations remain documented and gated. |
 
@@ -142,7 +142,7 @@ The successful C-01 result uses frozen scenario source `f5fdc90369c97d586a8ff453
 ### 7.3 Remaining proof and decision gaps
 
 - The frozen CG-01 + C-01 scope is a bounded technical scope, not yet the full controlled R8-ready scope/transition decision. Criterion 1 remains partial until that distinct decision and authorization are recorded.
-- Criterion 4 remains partial: component/regression coverage exists, but the bounded scenario executions do not establish every integrated negative, failure-injection, and concurrency interleaving. Do not expand scope or duplicate tests speculatively; map a concrete relied-upon invariant to its current proof before deciding whether a new proof is necessary.
+- **Historical pre-D6 assessment:** criterion 4 was partial because the scenarios did not integrate every negative/failure/concurrency interleaving. D6 accepted the compositional proof model and superseded that score for the exact frozen scope; see §8. The absence of an exhaustive integrated cross-product is retained as a limitation, not treated as a missing proof by itself.
 - The C-01 wrapper records selected observations and provenance but is not a complete database-state export. Detailed persisted Signal/Snapshot/EvidenceLink assertions are owned by the frozen, pinned scenario test.
 - CPython 3.14.7 is the interpreter used by `uv`; Python 3.12.12 was only the preflight/host observation. If 3.12.12 parity becomes a requirement, it needs a separately reviewed environment correction and new authorization before another scenario run.
 - Historical C-01 and CG-01 FAIL/INCONCLUSIVE records remain immutable. No attempt is authorized to reconstruct or rerun them.
@@ -150,9 +150,57 @@ The successful C-01 result uses frozen scenario source `f5fdc90369c97d586a8ff453
 ### 7.4 Sequenced path from this review
 
 1. **Completed by the D1–D5 documentation reconciliation in PR #273:** the current evidence baseline is recorded across `docs/testing.md`, the scope/proof freeze, capability matrix, this gap analysis, and `PLAN.md`, preserving exact Run IDs, pins, evidence hashes, cleanup, and interpreter qualification. Reconfirm this baseline if any of those artifacts changes.
-2. **Next — resolve criterion 4 narrowly.** Map each invariant actually relied upon by the chosen controlled scope to its scenario assertion or existing component proof. Record only genuine missing proof obligations; do not assume a complete cross-product is required where the scope does not rely on it.
-3. **Make the separate controlled-scope decision.** Confirm whether the initial controlled R8-ready scope is exactly CG-01 + C-01, and record required/not-required/blocked capabilities and residual risks. This decision is not implicit in technical PASS evidence.
-4. **Reassess all six criteria against the chosen scope.** Retain explicit evidence and limitations. No automatic state transition follows from a revised table.
-5. **Request a separate R8-ready transition authorization only if every applicable entry criterion is supported.** Record the exact baseline and explicit decision in `PLAN.md` before any transition.
+2. **Completed by D6:** map criterion-4 obligations to integrated scenario assertions and component/regression proofs, record the compositional acceptance rule, and obtain the Operator's separate acceptance of that proof model.
+3. **Completed by D6:** retain the controlled technical scope at exactly CG-01 + C-01 and record required/not-required/deferred capabilities and residual risks.
+4. **Current:** criterion 4 is SATISFIED for the bounded paths; criterion 1 remains PARTIAL. Reassess all six criteria if the controlled scope or evidence changes. No automatic state transition follows from a revised table.
+5. **Future separate gate:** request an R8-ready transition authorization only if every applicable entry criterion is supported. Record the exact baseline and explicit decision in `PLAN.md` before any transition.
 
 No scenario execution, Run ID allocation, evidence creation, production/persistent DB operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, treatment/scoring, or R8-ready transition is authorized by this reconciliation. The project remains **Pre-R8-ready**.
+
+
+## 8. D6 criterion-4 proof disposition and controlled-scope decision — 2026-12-02
+
+**Operator decision:** accepted the proposed compositional proof-acceptance rule for the existing frozen CG-01 + C-01 technical scope. No scope expansion was accepted.
+
+### 8.1 Criterion-4 reassessment
+
+Criterion 4 — Team/domain isolation, provenance, safe rejection/abstention, atomicity and replay for exercised operations — is **SATISFIED for the bounded CG-01 + C-01 paths**.
+
+This replaces the §7.1 criterion-4 **PARTIAL** score as the current assessment. The earlier score remains a historical pre-D6 assessment; its statement that a full integrated failure cross-product is absent remains factually true, but is no longer treated as an unsatisfied proof obligation by itself.
+
+The accepted basis is the five-obligation map in [the internal-test scope and proof freeze](r8-ready-internal-test-scope-and-proof-freeze.md) §10 and [the Path A capability matrix](r8-ready-scope-and-capability-matrix.md) §9:
+- integrated CG-01/C-01 assertions prove the selected successful journeys, persisted provenance, terminal state and exact replay;
+- existing component/regression tests prove Team/domain and grant rejection, source/quote validation, rollback/recovery, idempotency and concurrency at their owning boundaries;
+- disposable PostgreSQL execution supports the database guarantees relied upon by the selected paths; and
+- immutable execution records bind results to exact pins, Run IDs, transcript hashes and cleanup.
+
+A full integrated negative/failure/concurrency cross-product is not required by default. It becomes necessary only when a concrete relied-upon invariant is not established at its owning boundary, or a future design change invalidates the existing compositional proof.
+
+The acceptance does **not** claim a concurrent full C-01 journey, all possible interleavings, model-driven abstention, workflow-wide atomicity, or a complete wrapper database-state export. Source intake and Operator update remain distinct commits; the later operation must not be represented as rolling back the earlier committed intake.
+
+### 8.2 Separate controlled-scope decision
+
+The controlled technical scope remains exactly:
+1. **CG-01** — experience-free authenticated Operator-update baseline.
+2. **C-01** — one configured synthetic source intake followed by authenticated Operator update.
+
+Path A remains selected. C-02, retrieval/Context, retained-experience use, SignalDisposition/triage, Thread creation/reactivation, cross-origin canonicalization, live providers, production host/runtime, treatment comparison and scored RWN-01 remain deferred, blocked or outside this scope under their existing gates.
+
+The proof model is integrated success-path evidence plus component/regression evidence at owning service/transaction boundaries, supported by disposable PostgreSQL and exact execution/evidence records. No new test harness or scenario is justified by the current map.
+
+### 8.3 Updated six-criterion assessment
+
+| # | R8-ready entry requirement | Current assessment | Evidence and remaining gap |
+|---|---|---|---|
+| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL** | CG-01 + C-01 technical scope is frozen and the D6 proof model is accepted. This is not the complete controlled R8-ready scope/entry decision or a separate authorization for R8-ready state transition. |
+| 2 | Runnable end-to-end path through the shared authority boundary | **SATISFIED for the selected in-process technical paths** | CG-01 Revision 9 and C-01 application-identity paths passed for their exact frozen in-process paths. No production host/deployment claim. |
+| 3 | Focused tests and real-PostgreSQL proofs for relied-upon invariants | **SATISFIED for the bounded paths** | Both selected paths passed focused tests against disposable PostgreSQL; C-01 used actual `watch_test_app` application sessions and the exact 13-column Plan INSERT allow-list, without table-level INSERT. |
+| 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity and replay for exercised operations | **SATISFIED for bounded CG-01 + C-01 paths** | Integrated success-path assertions plus component/regression proofs at owning boundaries, disposable PostgreSQL evidence and immutable execution records, under the accepted compositional model in §8.1. Limitations are explicit; no exhaustive integrated cross-product claim. |
+| 5 | Reproducible fixtures/baseline/logs/results, exact tested SHA, verified disposable DB cleanup | **SATISFIED for the bounded runs, with interpreter qualification** | Exact pins, Run IDs, metadata/raw/sanitized hashes, cleanup and environment restoration are recorded. C-01 used CPython 3.14.7 through `uv`; no Python 3.12.12 parity claim. |
+| 6 | Unimplemented Full Design requirements and known limitations documented | **SATISFIED for the selected scope** | Path A deferrals, retrieval/Context, attribution, triage, RW-5, production host/runtime, live providers, RWN-01, treatment/scoring and proof limitations remain documented and gated. |
+
+**Overall entry disposition remains NOT SATISFIED.** Criterion 1 remains PARTIAL; no R8-ready state transition follows automatically from criterion 4's bounded acceptance.
+
+### 8.4 Authorization and stop boundary
+
+D6 is a documentation/evidence-assessment decision only. It authorizes no scenario invocation, Run ID allocation, evidence creation, production/persistent database operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, treatment/scoring, or R8-ready transition. Any such action remains separately gated and requires its own explicit authorization. Historical FAIL/INCONCLUSIVE records and the frozen C-01 execution packet remain unchanged.
