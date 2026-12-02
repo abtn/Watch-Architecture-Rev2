@@ -1,7 +1,7 @@
 # R8 Development States — R8-ready and Full Design
 
 **Status:** accepted development-control model; PR [#205](https://github.com/abtn/Watch-Architecture-Rev2/pull/205) merged on 2026-11-27.
-**Current project state (authorized 2026-12-02; pending status-authority merge):** R8-ready for the bounded CG-01 + C-01 Path A internal-testing scope only. This does not imply production readiness, Full Design completion, or formal/scored R8.
+**Current project state (effective on main after PR #277 merge, 2026-12-02):** R8-ready for the bounded CG-01 + C-01 Path A internal-testing scope only. This does not imply production readiness, Full Design completion, or formal/scored R8.
 **Status authority:** `PLAN.md`. This document defines the meaning and rules of the two states; it does not independently change milestone authorization.
 
 ## 1. Purpose
