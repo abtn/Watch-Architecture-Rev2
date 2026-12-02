@@ -1,6 +1,6 @@
 # R8-ready entry review and gap analysis
 
-**Latest reconciliation:** 2026-12-02 — R8-S2 no-capability-expansion decision is in §10; R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
+**Latest reconciliation:** 2026-12-02 — R8-S3 controlled internal-test readiness/evidence reconciliation is in [the R8-S3 record](r8-s3-controlled-internal-test-readiness-reconciliation.md); R8-S2 no-capability-expansion decision is in §10; R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
 **Review date (historical baseline):** 2026-12-01  
 **Repository review baseline:** `main` at `a77b682dc374dc7fb0d678df18e8e60f79772421`  
 **Relevant implementation baselines:** CG-01/C-01 bounded technical scope and December 1 execution records in `docs/testing.md`; C-01 application-identity preparation merged by PR #268 at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; C-01 execution-packet/wrapper reconciliation merged by PR #269 at `a77b682dc374dc7fb0d678df18e8e60f79772421`.  
@@ -283,3 +283,8 @@ No item was classified **Unknown** for the accepted R8-S1 claims: each dependenc
 The selected scope remains exactly **CG-01 + C-01**. The accepted proof model remains D6's integrated successful-journey assertions plus component/regression proofs at owning service/transaction boundaries, disposable PostgreSQL evidence, and exact execution/evidence records. No exhaustive integrated failure/concurrency cross-product is added.
 
 R8-S2 is a planning/documentation decision only. It authorizes no scenario invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, source/test/schema/migration/grant/role/runtime implementation, production/persistent database operation, live provider, scope expansion, or R8-ready transition. Criterion 1 remains **PARTIAL**; overall R8-ready entry remains **NOT SATISFIED**; project state remains **Pre-R8-ready**.
+
+
+## 11. R8-S3 controlled internal-test readiness reconciliation (2026-12-02)
+
+The read-only repository/evidence-record audit is recorded in [R8-S3 controlled internal-test readiness reconciliation](r8-s3-controlled-internal-test-readiness-reconciliation.md). It reconciles R8-S1 and R8-S2, maps both latest bounded evidence packages against all eleven R8-S1 §7 evidence elements, and reassesses all six R8-ready entry criteria. No additional capability or scenario invocation is identified as necessary for the accepted technical-operability objective. Criterion 1 remains **PARTIAL** pending a distinct Operator-controlled R8-ready scope/entry decision and separate state-transition authorization. The project remains **Pre-R8-ready**. The audit did not access or recompute local evidence-file bytes; it relies on the previously recorded Operator integrity checks and does not authorize evidence regeneration or another run.

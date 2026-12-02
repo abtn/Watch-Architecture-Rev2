@@ -170,7 +170,7 @@ Evidence files are preserved unchanged. Raw transcripts and sensitive local evid
 
 Any future execution or implementation requires a separate explicit authorization identifying the exact source, packet, wrapper, test node, command, identity, image, fixture, evidence root, invocation count, cleanup contract and stop conditions. A planning decision is not that authorization.
 
-**Current project state remains Pre-R8-ready.** Criterion 1 remains PARTIAL. The existing bounded technical evidence and D6 criterion-4 acceptance remain unchanged. R8-S2, the missing-capability decision, is the next planning task; it must first decide whether any intended test claim actually depends on a currently excluded capability. No capability is added by default.
+**Current project state remains Pre-R8-ready.** Criterion 1 remains PARTIAL. The existing bounded technical evidence and D6 criterion-4 acceptance remain unchanged. R8-S2 is complete and accepted: no additional capability is required for the R8-S1 technical-operability objective; retain exactly CG-01 + C-01 and preserve excluded capabilities behind their independent gates. The current six-criterion and evidence-package reconciliation is recorded in [R8-S3](r8-s3-controlled-internal-test-readiness-reconciliation.md). Criterion 1 remains PARTIAL; no R8-ready transition or further scenario execution is authorized.
 
 ## 9. Decision record
 
