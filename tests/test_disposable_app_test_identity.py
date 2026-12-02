@@ -176,6 +176,40 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 ),
                 {"column": column},
             ), f"watch_test_app lacks tasks.{column} INSERT privilege"
+        expected_plan_insert_columns = {
+            "id",
+            "team_id",
+            "objective_id",
+            "created_by_task_id",
+            "accepted_event_id",
+            "proposal_hash",
+            "assessment_basis",
+            "assessment_created_at",
+            "budget",
+            "completion_condition",
+            "status",
+            "stopped_reason",
+            "successor_plan_id",
+        }
+        plan_columns = connection.scalars(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'plans'"
+            )
+        ).all()
+        actual_plan_insert_columns = {
+            column
+            for column in plan_columns
+            if connection.scalar(
+                text(
+                    "SELECT has_column_privilege("
+                    "current_user, 'public.plans', :column, 'INSERT')"
+                ),
+                {"column": column},
+            )
+        }
+        assert actual_plan_insert_columns == expected_plan_insert_columns
+
         assert connection.scalar(
             text(
                 "SELECT has_column_privilege("
