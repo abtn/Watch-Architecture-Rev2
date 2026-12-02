@@ -106,7 +106,7 @@ No code, schema, migration, grant, role, runtime, test, wrapper, runner, fixture
 
 This reconciliation is an assessment and proposal only. It does not authorize an R8-ready transition, further scenario execution, Run ID allocation, evidence creation, environment provisioning/mutation, implementation, production/persistent database operation, live provider, scope expansion, or formal/scored R8.
 
-**Next action (updated by R8-S4):** obtain the Operator's separate explicit authorization for the Pre-R8-ready → R8-ready state transition. Scope acceptance is complete; do not change the project state until that authorization is granted and the authorized documentation transition is verified.
+**Next action at the R8-S4 checkpoint (superseded by R8-S5):** obtain the Operator's separate explicit authorization for the Pre-R8-ready → R8-ready state transition. Scope acceptance was complete at that checkpoint; R8-S5 subsequently granted the authorization, with the current bounded disposition recorded in §8.
 
 
 ## 7. R8-S4 follow-up — Operator scope decision recorded (2026-12-02)
