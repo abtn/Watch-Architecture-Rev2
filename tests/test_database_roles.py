@@ -158,6 +158,22 @@ def test_database_roles_have_separated_effective_privileges() -> None:
                         {"table": qualified, "privilege": privilege},
                     ) is False, f"runtime unexpectedly has {privilege} on {qualified}"
 
+                # Table-level checks do not detect column-level grants. UPDATE
+                # on any one column is sufficient for PostgreSQL row-locking
+                # SELECTs, so assert the runtime has no column-level INSERT or
+                # UPDATE privilege on any application table.
+                for privilege in ("INSERT", "UPDATE"):
+                    assert connection.scalar(
+                        text(
+                            "SELECT has_any_column_privilege("
+                            "'watch_runtime', :table, :privilege)"
+                        ),
+                        {"table": qualified, "privilege": privilege},
+                    ) is False, (
+                        f"runtime unexpectedly has column-level {privilege} "
+                        f"on {qualified}"
+                    )
+
             sequences = connection.scalars(
                 text(
                     "SELECT sequence_name FROM information_schema.sequences "
