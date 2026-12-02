@@ -131,7 +131,7 @@ At the time of this pre-execution checkpoint, the project remained **Pre-R8-read
 
 ### 7.1 Updated six-criterion assessment
 
-| # | R8-ready entry requirement | Current assessment | Evidence and remaining gap |
+| # | R8-ready entry requirement | D6-time assessment | Evidence and remaining gap at that time |
 |---|---|---|---|
 | 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL** | CG-01 + C-01 technical scope and exact bounded test paths remain frozen; their individual executions were separately authorized. This does not itself establish the complete controlled R8-ready scope decision or authorize the R8-ready state transition. |
 | 2 | Runnable end-to-end path through the shared authority boundary | **SATISFIED for the selected in-process technical paths** | CG-01 Revision 9 and C-01 application-identity paths both passed for their exact frozen in-process paths. No production host/deployment claim is made. |
@@ -195,11 +195,11 @@ Path A remains selected. C-02, retrieval/Context, retained-experience use, Signa
 
 The proof model is integrated success-path evidence plus component/regression evidence at owning service/transaction boundaries, supported by disposable PostgreSQL and exact execution/evidence records. No new test harness or scenario is justified by the current map.
 
-### 8.3 Updated six-criterion assessment
+### 8.3 D6-time six-criterion assessment (historical; superseded by R8-S5)
 
 | # | R8-ready entry requirement | Current assessment | Evidence and remaining gap |
 |---|---|---|---|
-| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL** | The Operator explicitly accepted the exact CG-01 + C-01 scope, D6 proof model and residual limitations under R8-S4. The separate state-transition authorization remains outstanding. |
+| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL at D6 time** | The Operator had not yet recorded the R8-S4 scope acceptance or R8-S5 transition authorization. Those later decisions satisfy criterion 1; see §13. |
 | 2 | Runnable end-to-end path through the shared authority boundary | **SATISFIED for the selected in-process technical paths** | CG-01 Revision 9 and C-01 application-identity paths passed for their exact frozen in-process paths. No production host/deployment claim. |
 | 3 | Focused tests and real-PostgreSQL proofs for relied-upon invariants | **SATISFIED for the bounded paths** | Both selected paths passed focused tests against disposable PostgreSQL; C-01 used actual `watch_test_app` application sessions and the exact 13-column Plan INSERT allow-list, without table-level INSERT. |
 | 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity and replay for exercised operations | **SATISFIED for bounded CG-01 + C-01 paths** | Integrated success-path assertions plus component/regression proofs at owning boundaries, disposable PostgreSQL evidence and immutable execution records, under the accepted compositional model in §8.1. Limitations are explicit; no exhaustive integrated cross-product claim. |
@@ -210,7 +210,7 @@ The proof model is integrated success-path evidence plus component/regression ev
 
 ### 8.4 Authorization and stop boundary
 
-D6 is a documentation/evidence-assessment decision only. It authorizes no scenario invocation, Run ID allocation, evidence creation, production/persistent database operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, treatment/scoring, or R8-ready transition. Any such action remains separately gated and requires its own explicit authorization. Historical FAIL/INCONCLUSIVE records and the frozen C-01 execution packet remain unchanged.
+At the time of D6, this was a documentation/evidence-assessment decision only and did not authorize the R8-ready transition. R8-S5 subsequently authorized only that bounded state transition. No scenario invocation, Run ID allocation, evidence creation, production/persistent database operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, or treatment/scoring is authorized. Historical FAIL/INCONCLUSIVE records and the frozen C-01 execution packet remain unchanged.
 
 
 ## 9. R8-S1 controlled internal-test planning decision (2026-12-02)
