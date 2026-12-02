@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02  
 **Audit baseline:** `main` at `7f0a6122a54b03f1fd9a85b691c5092d25901463` (PR #275 squash merge).  
-**Disposition:** **Pre-R8-ready; R8-ready entry NOT SATISFIED.**  
+**Disposition (updated by R8-S4):** **Pre-R8-ready; R8-ready entry NOT SATISFIED.** Operator scope acceptance is now recorded; separate state-transition authorization remains outstanding.  
 **Scope reviewed:** exactly CG-01 + C-01, Path A, technical operability only, disposable isolated environment.  
 **Audit mode:** read-only repository/evidence-record review. No local evidence bytes were opened or modified during this audit.
 
@@ -75,7 +75,7 @@ No evidence gap identified in the committed records requires another CG-01 or C-
 
 | # | R8-ready entry requirement | Current status | Basis / remaining work |
 |---|---|---|---|
-| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL — sole entry decision gap** | CG-01 + C-01 and D6 proof model are frozen; R8-S1 and R8-S2 decisions are accepted. A consolidated controlled R8-ready scope/entry decision and separate explicit state-transition authorization have not been recorded. |
+| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL — sole entry decision gap** | CG-01 + C-01, Path A and D6 proof model are frozen; R8-S1 and R8-S2 decisions are accepted. R8-S4 records explicit Operator acceptance of the bounded scope and residual limitations. The separate state-transition authorization remains outstanding. |
 | 2 | Runnable end-to-end path through shared authority boundary | **SATISFIED for selected in-process paths** | Both exact frozen paths have bounded application-identity PASS evidence. No production host/deployment claim. |
 | 3 | Focused tests and real-PostgreSQL proofs for relied-upon invariants | **SATISFIED for bounded paths** | Both scenarios passed against disposable PostgreSQL; C-01's exact 13-column Plan INSERT allow-list and actual application role were observed. |
 | 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity and replay | **SATISFIED for bounded paths** | D6 compositional proof model: integrated success-path assertions plus component/regression proofs at owning boundaries. No exhaustive integrated cross-product claim. |
@@ -107,3 +107,10 @@ No code, schema, migration, grant, role, runtime, test, wrapper, runner, fixture
 This reconciliation is an assessment and proposal only. It does not authorize an R8-ready transition, further scenario execution, Run ID allocation, evidence creation, environment provisioning/mutation, implementation, production/persistent database operation, live provider, scope expansion, or formal/scored R8.
 
 **Next action:** obtain the Operator's explicit decision on the bounded scope and residual limitations. If accepted, obtain the separate state-transition authorization before changing the project state. Until then, keep **Pre-R8-ready**.
+
+
+## 7. R8-S4 follow-up — Operator scope decision recorded (2026-12-02)
+
+The Operator accepted the exact bounded CG-01 + C-01 Path A scope, the D6 compositional proof model and all documented residual limitations, with no additional conditions. The decision is recorded in [R8-S4 Operator scope acceptance](r8-s4-operator-scope-acceptance.md).
+
+This satisfies the scope-acceptance decision requested in §5, but not the separate state-transition authorization. Criterion 1 remains **PARTIAL** pending that authorization; criteria 2–6 retain their bounded statuses. The project remains **Pre-R8-ready**. No transition, further scenario execution, Run ID allocation, evidence creation, implementation, or environment change is authorized.
