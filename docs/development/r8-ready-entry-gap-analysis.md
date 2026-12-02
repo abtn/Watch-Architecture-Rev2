@@ -1,18 +1,18 @@
 # R8-ready entry review and gap analysis
 
-**Latest reconciliation:** 2026-12-02 — R8-S4 Operator scope acceptance is recorded in [the R8-S4 decision record](r8-s4-operator-scope-acceptance.md); the separate state-transition authorization remains outstanding. R8-S3 controlled internal-test readiness/evidence reconciliation is in [the R8-S3 record](r8-s3-controlled-internal-test-readiness-reconciliation.md); R8-S2 no-capability-expansion decision is in §10; R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
+**Latest reconciliation:** 2026-12-02 — R8-S5 separately authorizes the Pre-R8-ready → R8-ready transition for the accepted CG-01 + C-01 Path A scope; see §13 and [the R8-S5 decision record](r8-s5-operator-r8-ready-transition-authorization.md). R8-S4 scope acceptance is in [the R8-S4 record](r8-s4-operator-scope-acceptance.md); R8-S3 evidence reconciliation is in [the R8-S3 record](r8-s3-controlled-internal-test-readiness-reconciliation.md); R8-S2 no-capability-expansion decision is in §10; R8-S1 planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md). Sections 3, 6–8 and 9–12 retain their dated historical assessments and decisions.  
 **Review date (historical baseline):** 2026-12-01  
 **Repository review baseline:** `main` at `a77b682dc374dc7fb0d678df18e8e60f79772421`  
 **Relevant implementation baselines:** CG-01/C-01 bounded technical scope and December 1 execution records in `docs/testing.md`; C-01 application-identity preparation merged by PR #268 at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; C-01 execution-packet/wrapper reconciliation merged by PR #269 at `a77b682dc374dc7fb0d678df18e8e60f79772421`.  
-**Disposition:** R8-ready entry criteria are **not satisfied**. Project remains **Pre-R8-ready**. This document is an evidence-based assessment and sequenced proposal, not implementation, scenario-execution, database-mutation, or state-transition authorization.
+**Current disposition (R8-S5, 2026-12-02):** R8-ready entry is **SATISFIED for the bounded CG-01 + C-01 Path A internal-testing scope only**. This authorization does not imply production readiness, Full Design completion, or formal/scored R8.
 
 ## 1. Executive decision
 
-**Current disposition (2026-12-02): Pre-R8-ready; overall R8-ready entry criteria are NOT SATISFIED.** The current six-criterion assessment is in §8.3; the accepted criterion-4 proof disposition and controlled technical scope are in §8.1–§8.2.
+**Current disposition (R8-S5, 2026-12-02): R8-ready for the bounded CG-01 + C-01 Path A internal-testing scope only.** The final six-criterion assessment and authorization boundary are in §13. Sections 7–12 preserve the preceding evidence, scope, and decision history.
 
 The selected technical scope remains exactly CG-01 and C-01. Both frozen in-process paths have bounded application-identity technical PASS evidence: CG-01 Revision 9 on 2026-12-01 and C-01 on 2026-12-02. The successful C-01 run is `R8IT-C01-20261202T105559Z-906e9237`; actual application `session_user` and `current_user` were both `watch_test_app`. The exact disposable `plans` INSERT allow-list preflight passed. The earlier C-01 failure, `R8IT-C01-20261202T092815Z-9bb7524c`, remains an immutable historical FAIL and is not upgraded by the later success. Detailed pins, hashes, interpreter qualification, and cleanup are recorded in `docs/testing.md` and summarized in §7.2.
 
-D6 accepted a compositional proof model for criterion 4 and retained the controlled technical scope at CG-01 + C-01. Criterion 4 is **SATISFIED for those bounded paths**. Criterion 1 remains **PARTIAL**: the Operator accepted the exact bounded scope and residual limitations under R8-S4, but the separate state-transition authorization remains outstanding. Criteria 2, 3, 5, and 6 are satisfied only within the bounded qualifications recorded in §8.3. The project therefore remains **Pre-R8-ready**.
+At the time of the D6 assessment, criterion 4 was **SATISFIED for the bounded CG-01 + C-01 paths**, while criterion 1 remained **PARTIAL** pending the separate transition authorization. R8-S5 subsequently supplied that authorization; the current disposition is in §13. Criteria 2–6 retain their bounded qualifications.
 
 The December 1 assessment in §3 and its related pre-execution identity statements are historical and superseded by the 2026-12-02 post-execution reassessment in §7 and D6 decision in §8. They are retained as history, not current status.
 
@@ -120,14 +120,14 @@ At the time of the pre-execution review, the next proposed action was to review 
 
 The historical prohibitions in this checkpoint remain binding: do not run a scenario to repair historical records; do not merge PR #222 as a shortcut; and do not implement production grants, persistent role changes, or physical RW4-1 DDL under this report.
 
-The current criterion assessment, D6 proof decision, controlled-scope decision, and remaining gate are in §8. The project remains **Pre-R8-ready**.
+At the time of this pre-execution checkpoint, the project remained **Pre-R8-ready**. R8-S5 later authorized the bounded transition; see §13.
 
 
 ## 7. Post-execution reassessment — 2026-12-02
 
 **Repository baseline:** `main` at `a092b8c035db30343c11eddf8cc724a0d8f828f0`.  
 **Evidence source:** the immutable C-01 execution records in `docs/testing.md`, the current-source scope/proof reconciliation, and the Path A capability matrix.  
-**Disposition:** **Pre-R8-ready. R8-ready entry criteria are not all satisfied.** This section supersedes stale C-01 application-identity statements and the 2026-12-01 criterion scores; it does not rewrite that historical review.
+**Historical disposition at the §7 post-execution reassessment:** **Pre-R8-ready; R8-ready entry criteria were not all satisfied at that point.** This section supersedes stale C-01 application-identity statements and the 2026-12-01 criterion scores; it does not rewrite that historical review. R8-S5 later authorized the transition; see §13.
 
 ### 7.1 Updated six-criterion assessment
 
@@ -148,7 +148,7 @@ The successful C-01 result uses frozen scenario source `f5fdc90369c97d586a8ff453
 
 ### 7.3 Remaining proof and decision gaps
 
-- The frozen CG-01 + C-01 scope is a bounded technical scope, not yet the full controlled R8-ready scope/transition decision. Criterion 1 remains partial until that distinct decision and authorization are recorded.
+- At the time of this §7 assessment, the frozen CG-01 + C-01 scope was a bounded technical scope and criterion 1 remained partial. R8-S4 and R8-S5 subsequently recorded scope acceptance and separate transition authorization; see §13.
 - **Historical pre-D6 assessment:** criterion 4 was partial because the scenarios did not integrate every negative/failure/concurrency interleaving. D6 accepted the compositional proof model and superseded that score for the exact frozen scope; see §8. The absence of an exhaustive integrated cross-product is retained as a limitation, not treated as a missing proof by itself.
 - The C-01 wrapper records selected observations and provenance but is not a complete database-state export. Detailed persisted Signal/Snapshot/EvidenceLink assertions are owned by the frozen, pinned scenario test.
 - CPython 3.14.7 is the interpreter used by `uv`; Python 3.12.12 was only the preflight/host observation. If 3.12.12 parity becomes a requirement, it needs a separately reviewed environment correction and new authorization before another scenario run.
@@ -159,10 +159,10 @@ The successful C-01 result uses frozen scenario source `f5fdc90369c97d586a8ff453
 1. **Completed by the D1–D5 documentation reconciliation in PR #273:** the current evidence baseline is recorded across `docs/testing.md`, the scope/proof freeze, capability matrix, this gap analysis, and `PLAN.md`, preserving exact Run IDs, pins, evidence hashes, cleanup, and interpreter qualification. Reconfirm this baseline if any of those artifacts changes.
 2. **Completed by D6:** map criterion-4 obligations to integrated scenario assertions and component/regression proofs, record the compositional acceptance rule, and obtain the Operator's separate acceptance of that proof model.
 3. **Completed by D6:** retain the controlled technical scope at exactly CG-01 + C-01 and record required/not-required/deferred capabilities and residual risks.
-4. **Current:** criterion 4 is SATISFIED for the bounded paths; criterion 1 remains PARTIAL. Reassess all six criteria if the controlled scope or evidence changes. No automatic state transition follows from a revised table.
+4. **At the §7 assessment date:** criterion 4 was SATISFIED for the bounded paths; criterion 1 remained PARTIAL. R8-S4 and R8-S5 subsequently completed the required Operator decisions. Reassess all six criteria if the controlled scope or evidence changes.
 5. **Future separate gate:** request an R8-ready transition authorization only if every applicable entry criterion is supported. Record the exact baseline and explicit decision in `PLAN.md` before any transition.
 
-No scenario execution, Run ID allocation, evidence creation, production/persistent DB operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, treatment/scoring, or R8-ready transition is authorized by this reconciliation. The project remains **Pre-R8-ready**.
+At the time of the §7 assessment, no R8-ready transition had been authorized. R8-S5 subsequently authorized only the bounded state transition; the prohibitions on scenario execution, Run ID allocation, evidence creation, production/persistent DB operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, and treatment/scoring remain in force.
 
 
 ## 8. D6 criterion-4 proof disposition and controlled-scope decision — 2026-12-02
@@ -206,7 +206,7 @@ The proof model is integrated success-path evidence plus component/regression ev
 | 5 | Reproducible fixtures/baseline/logs/results, exact tested SHA, verified disposable DB cleanup | **SATISFIED for the bounded runs, with interpreter qualification** | Exact pins, Run IDs, metadata/raw/sanitized hashes, cleanup and environment restoration are recorded. C-01 used CPython 3.14.7 through `uv`; no Python 3.12.12 parity claim. |
 | 6 | Unimplemented Full Design requirements and known limitations documented | **SATISFIED for the selected scope** | Path A deferrals, retrieval/Context, attribution, triage, RW-5, production host/runtime, live providers, RWN-01, treatment/scoring and proof limitations remain documented and gated. |
 
-**Overall entry disposition remains NOT SATISFIED.** Criterion 1 remains PARTIAL; no R8-ready state transition follows automatically from criterion 4's bounded acceptance.
+**Historical §8 disposition:** overall entry was NOT SATISFIED because criterion 1 remained PARTIAL at the time of the D6 decision. R8-S5 later supplied the separate authorization; the current final disposition is in §13.
 
 ### 8.4 Authorization and stop boundary
 
@@ -226,11 +226,11 @@ The Operator accepted the following planning choices:
 
 The detailed objective, preflight contract, logical sequence, acceptance/disposition model, stop conditions and future evidence requirements are specified in [the R8-S1 controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md).
 
-**R8-S1 planning disposition:** decisions reconciled. This settles the purpose/environment/scope/authorization choices for planning; it does not authorize execution or implementation and does not satisfy R8-ready criterion 1. Project state remains **Pre-R8-ready**; criterion 1 remains **PARTIAL**.
+**R8-S1 planning disposition (historical):** decisions reconciled. This settled the purpose/environment/scope/authorization choices for planning; it did not authorize execution or implementation and did not satisfy R8-ready criterion 1 at that time. R8-S5 later authorized the bounded state transition.
 
 **R8-S2 disposition (accepted 2026-12-02):** no demonstrated missing capability blocks the accepted technical-operability objective. Retain exactly CG-01 + C-01; add no capability. The detailed dependency assessment and limitations are recorded in §10. Any future change to the objective or any claim that depends on an excluded capability requires a new, specific scope decision.
 
-**Explicit non-authorization:** no CG-01/C-01 invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, source/test/schema/migration/grant/role/runtime implementation, production/persistent database operation, live provider, campaign expansion or R8-ready transition is authorized by this reconciliation.
+**R8-S1 authorization boundary (historical):** no CG-01/C-01 invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, source/test/schema/migration/grant/role/runtime implementation, production/persistent database operation, live provider, campaign expansion or R8-ready transition was authorized by the planning decision. R8-S5 later authorized only the bounded state transition; all other exclusions remain.
 
 
 ## 10. R8-S2 missing-capability decision (2026-12-02)
@@ -282,12 +282,12 @@ No item was classified **Unknown** for the accepted R8-S1 claims: each dependenc
 
 The selected scope remains exactly **CG-01 + C-01**. The accepted proof model remains D6's integrated successful-journey assertions plus component/regression proofs at owning service/transaction boundaries, disposable PostgreSQL evidence, and exact execution/evidence records. No exhaustive integrated failure/concurrency cross-product is added.
 
-R8-S2 is a planning/documentation decision only. It authorizes no scenario invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, source/test/schema/migration/grant/role/runtime implementation, production/persistent database operation, live provider, scope expansion, or R8-ready transition. Criterion 1 remains **PARTIAL**; overall R8-ready entry remains **NOT SATISFIED**; project state remains **Pre-R8-ready**.
+At the time of R8-S2, this was a planning/documentation decision only and criterion 1 remained **PARTIAL**. R8-S2 did not authorize scenario invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, implementation, production/persistent database operation, live provider, scope expansion, or the state transition. R8-S5 later granted the separate bounded state-transition authorization; all other exclusions remain.
 
 
 ## 11. R8-S3 controlled internal-test readiness reconciliation (2026-12-02)
 
-The read-only repository/evidence-record audit is recorded in [R8-S3 controlled internal-test readiness reconciliation](r8-s3-controlled-internal-test-readiness-reconciliation.md). It reconciles R8-S1 and R8-S2, maps both latest bounded evidence packages against all eleven R8-S1 §7 evidence elements, and reassesses all six R8-ready entry criteria. No additional capability or scenario invocation is identified as necessary for the accepted technical-operability objective. R8-S4 has completed the Operator scope-acceptance decision; criterion 1 remains **PARTIAL** pending separate state-transition authorization. The project remains **Pre-R8-ready**. The audit did not access or recompute local evidence-file bytes; it relies on the previously recorded Operator integrity checks and does not authorize evidence regeneration or another run.
+The read-only repository/evidence-record audit is recorded in [R8-S3 controlled internal-test readiness reconciliation](r8-s3-controlled-internal-test-readiness-reconciliation.md). It reconciles R8-S1 and R8-S2, maps both latest bounded evidence packages against all eleven R8-S1 §7 evidence elements, and reassesses all six R8-ready entry criteria. No additional capability or scenario invocation is identified as necessary for the accepted technical-operability objective. At the time of that audit, criterion 1 remained PARTIAL; R8-S4 and R8-S5 subsequently completed scope acceptance and separate transition authorization. The audit did not access or recompute local evidence-file bytes; it relies on the previously recorded Operator integrity checks and does not authorize evidence regeneration or another run.
 
 
 ## 12. R8-S4 Operator scope acceptance and reassessment — 2026-12-02
