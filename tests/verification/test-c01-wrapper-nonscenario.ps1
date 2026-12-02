@@ -58,11 +58,13 @@ if (@($packetParameter).Count -ne 1 -or
     }).Count) {
     throw 'AuthorizedExecutionPacketBlobSha must be a mandatory wrapper parameter.'
 }
-$packetCheckCall = $wrapperAst.Find({
-    param($node)
-    $node -is [System.Management.Automation.Language.CommandAst] -and
-        $node.GetCommandName() -ceq 'Assert-AuthorizedExecutionPacket'
-}, $true)
+$packetCheckCall = @($wrapperAst.EndBlock.Statements | ForEach-Object {
+    $_.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -ceq 'Assert-AuthorizedExecutionPacket'
+    }, $true)
+} | Where-Object { $null -ne $_ }) | Select-Object -First 1
 $runIdAssignment = $wrapperAst.Find({
     param($node)
     $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and

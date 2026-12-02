@@ -16,7 +16,7 @@ $ScenarioFreezePath = 'docs/development/r8-ready-c01-one-source-scenario-freeze.
 $ScenarioFreezeBlobSha = 'f1e7c13e653ac3f02eab67411bee899fd0ec2859'
 $ExecutionPacketPath = 'docs/development/c01-application-identity-execution-packet.md'
 $PreparationPath = 'docs/development/c01-application-identity-preparation.md'
-$PreparationBlobSha = '587d7cb5ba1219cafbf6a8e4c433b39f962ebab7'
+$PreparationBlobSha = '4694f792c3dfe5ea56e699362123864395faf5be'
 $TestPath = 'tests/test_c01_intake_to_operator_update.py'
 $TestBlobSha = '7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612'
 $RunnerPath = 'scripts/test-disposable-postgres.ps1'
@@ -341,6 +341,15 @@ $manifest = $null
 try {
     if ($failure) { throw $failure }
     if ($runnerExitCode -ne 0) { throw "Runner exit code was not zero: $runnerExitCode" }
+    foreach ($expectedLine in @(
+        "EXECUTION_PACKET_PATH=$ExecutionPacketPath",
+        "EXECUTION_PACKET_BLOB_SHA=$AuthorizedExecutionPacketBlobSha",
+        "SCENARIO_FREEZE_BLOB_SHA=$ScenarioFreezeBlobSha"
+    )) {
+        if (@($lines | Where-Object { $_ -ceq $expectedLine }).Count -ne 1) {
+            throw "Execution provenance marker missing or duplicated: $expectedLine"
+        }
+    }
     foreach ($prefix in @('MIGRATION_DATABASE_ROLE_OBSERVATION=','TEST_DATABASE_ROLE_OBSERVATION=','APP_TEST_DATABASE_ROLE_OBSERVATION=')) {
         $matches = @($lines | Where-Object { $_.StartsWith($prefix,[StringComparison]::Ordinal) })
         if ($matches.Count -ne 1) { throw "Expected exactly one $prefix observation; found $($matches.Count)." }

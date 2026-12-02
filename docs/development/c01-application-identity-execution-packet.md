@@ -11,10 +11,10 @@
 | Repository | `abtn/Watch-Architecture-Rev2` |
 | Required source commit | `f5fdc90369c97d586a8ff453c77c28636b1f87a3` (PR #268 squash merge) |
 | Scenario contract | `docs/development/r8-ready-c01-one-source-scenario-freeze.md`, blob `f1e7c13e653ac3f02eab67411bee899fd0ec2859` |
-| C1–C4 identity preparation | `docs/development/c01-application-identity-preparation.md`, blob `587d7cb5ba1219cafbf6a8e4c433b39f962ebab7` |
+| C1–C4 identity preparation | `docs/development/c01-application-identity-preparation.md`, blob `4694f792c3dfe5ea56e699362123864395faf5be` |
 | Executable scenario test | `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612` |
 | Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` |
-| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob to be refreshed after this correction merges |
+| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `7f343ef199b3378127f6aaf9baeded6b2cf42c00` |
 | Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 
