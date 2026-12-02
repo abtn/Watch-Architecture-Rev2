@@ -16,7 +16,7 @@ The accepted R8-S1 objective/protocol and R8-S2 no-capability-expansion decision
 - Retain D6's compositional proof model and its explicit limitations.
 - Keep criterion 1 **PARTIAL** and the project **Pre-R8-ready**. No R8-ready transition is inferred from successful scenario executions or documentation merges.
 
-No additional technical capability or scenario execution is identified as necessary for the accepted objective. The remaining entry blocker is the separate Operator authorization for the Pre-R8-ready → R8-ready state transition. R8-S4 has since recorded the Operator's scope acceptance; it does not grant that authorization.
+At the time of this R8-S3 assessment, no additional technical capability or scenario execution was identified as necessary, and the separate Operator transition authorization remained outstanding. R8-S4 later recorded scope acceptance and R8-S5 subsequently granted the transition authorization; see §8.
 
 ## 2. Reconciled authority and scope
 
@@ -82,7 +82,7 @@ No evidence gap identified in the committed records requires another CG-01 or C-
 | 5 | Reproducible fixtures, baseline, logs/results, exact tested SHA and disposable cleanup | **SATISFIED for bounded runs, with interpreter qualification** | Exact pins, Run IDs, transcripts, excerpts, metadata, hashes, and cleanup are recorded. Python 3.14.7 was used by uv; Python 3.12.12 parity is not claimed. This audit did not reopen local evidence bytes. |
 | 6 | Documented unimplemented Full Design requirements and known limitations | **SATISFIED for selected scope** | R8-S2 and the capability matrix preserve exclusions, owners/gates, limitations, and reopen triggers. |
 
-**Conclusion:** no demonstrated missing technical capability blocks the accepted R8-S1 objective. Criterion 1 remains partial because the final Operator entry decision and separate transition authorization are outstanding. Overall R8-ready entry remains **NOT SATISFIED** and project state remains **Pre-R8-ready**.
+**Conclusion at the R8-S3 audit time:** no demonstrated missing technical capability blocked the accepted R8-S1 objective. Criterion 1 remained partial because the final Operator entry decision and separate transition authorization were outstanding. R8-S4 and R8-S5 subsequently completed those Operator decisions; the current bounded disposition is recorded in §8.
 
 ## 5. Bounded closure plan
 
