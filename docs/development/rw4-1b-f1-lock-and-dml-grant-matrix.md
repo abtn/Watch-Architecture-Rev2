@@ -13,7 +13,7 @@ A single table-level grant for every relation appearing in `.with_for_update()` 
 Use a two-layer model:
 
 1. **Call-site lock ledger (this document):** every production SQLAlchemy lock site records the selected relation, lock mode, transaction ownership, and whether that exact call site mutates the locked row. A call site that only serializes/reads must not cause a direct UPDATE grant on the relation.
-2. **Relation DML capability ledger (to be finalized after the writer audit):** enumerate all INSERT/UPDATE/DELETE/TRUNCATE/sequence operations, including writes to relations not locked at that call site; identify exact changed columns, caller/transaction owner, and supported runtime identity. Only this ledger determines direct DML grants.
+2. **Relation DML capability ledger (companion audit):** the current-main writer inventory in `rw4-1b-f1-dml-writer-audit.md` enumerates application INSERT/UPDATE/DELETE surfaces, migration and test-only DML, changed columns, and transaction ownership. It remains source-derived rather than a grant manifest until emitted SQL, external/maintenance writers, and the actual deployed identity are known. Only the completed, deployment-reconciled ledger can determine direct DML grants.
 
 The implementation direction is therefore hybrid:
 
