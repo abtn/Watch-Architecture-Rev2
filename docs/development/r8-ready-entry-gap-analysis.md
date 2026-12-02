@@ -149,8 +149,8 @@ The successful C-01 result uses frozen scenario source `f5fdc90369c97d586a8ff453
 
 ### 7.4 Sequenced path from this review
 
-1. **Reconcile and freeze the current evidence baseline** across `docs/testing.md`, the scope/proof freeze, capability matrix, this gap analysis, and `PLAN.md`. Preserve the exact Run IDs, pins, evidence hashes, cleanup, and interpreter qualification.
-2. **Resolve criterion 4 narrowly.** Map each invariant actually relied upon by the chosen controlled scope to its scenario assertion or existing component proof. Record only genuine missing proof obligations; do not assume a complete cross-product is required where the scope does not rely on it.
+1. **Completed by the D1–D5 documentation reconciliation in PR #273:** the current evidence baseline is recorded across `docs/testing.md`, the scope/proof freeze, capability matrix, this gap analysis, and `PLAN.md`, preserving exact Run IDs, pins, evidence hashes, cleanup, and interpreter qualification. Reconfirm this baseline if any of those artifacts changes.
+2. **Next — resolve criterion 4 narrowly.** Map each invariant actually relied upon by the chosen controlled scope to its scenario assertion or existing component proof. Record only genuine missing proof obligations; do not assume a complete cross-product is required where the scope does not rely on it.
 3. **Make the separate controlled-scope decision.** Confirm whether the initial controlled R8-ready scope is exactly CG-01 + C-01, and record required/not-required/blocked capabilities and residual risks. This decision is not implicit in technical PASS evidence.
 4. **Reassess all six criteria against the chosen scope.** Retain explicit evidence and limitations. No automatic state transition follows from a revised table.
 5. **Request a separate R8-ready transition authorization only if every applicable entry criterion is supported.** Record the exact baseline and explicit decision in `PLAN.md` before any transition.
