@@ -14,11 +14,11 @@
 | C1–C4 identity preparation | `docs/development/c01-application-identity-preparation.md`, blob `587d7cb5ba1219cafbf6a8e4c433b39f962ebab7` |
 | Executable scenario test | `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612` |
 | Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` |
-| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `b110a401074dafa6489440be0e510a12155dc919` |
+| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob to be refreshed after this correction merges |
 | Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 
-The wrapper's internal pins are expected to match this table after the wrapper-pin correction is merged. The wrapper continues to pin the frozen scenario contract as its `PacketPath`; this document is the proposed execution/authorization packet for the future invocation.
+The wrapper separately verifies the scenario-freeze blob and this execution packet's blob. Because this document cannot contain its own final Git blob SHA without creating a self-reference, the exact execution-packet blob SHA must be supplied as `-AuthorizedExecutionPacketBlobSha` by the separate authorizing operator. The wrapper compares that supplied SHA with `HEAD:docs/development/c01-application-identity-execution-packet.md` before Run ID allocation and records the verified value in the transcript, sanitized excerpt, and metadata.
 
 ## 2. Scope — one invocation only
 
@@ -39,7 +39,8 @@ Run from the clean repository root on `main`, after this wrapper-pin correction 
 $ErrorActionPreference = 'Stop'
 & .\scripts\verification\C-01-one-source-evidence-on-demand.ps1 `
     -EvidenceRoot "$env:LOCALAPPDATA\Watch-Project\Evidence\C-01" `
-    -AuthorizedWrapperBlobSha 'b110a401074dafa6489440be0e510a12155dc919' `
+    -AuthorizedWrapperBlobSha '<merged wrapper blob SHA>' `
+    -AuthorizedExecutionPacketBlobSha '<exact execution-packet blob SHA supplied by the authorizing operator>' `
     -UseApplicationTestIdentity
 ```
 
@@ -51,7 +52,7 @@ The wrapper must pass all of the following before allocating a Run ID:
 
 1. Current checkout is repository `abtn/Watch-Architecture-Rev2`, branch `main`, clean worktree, expected HTTPS GitHub origin.
 2. Local `main` exactly equals live `origin/main`; source commit `f5fdc90369c97d586a8ff453c77c28636b1f87a3` is an ancestor of current `main`.
-3. Scenario freeze, identity preparation, test, runner, and wrapper blob SHAs exactly match the pins above.
+3. Scenario-freeze, identity-preparation, test, runner, and wrapper blob SHAs exactly match the pins above; the supplied execution-packet SHA exactly matches the current execution-packet blob.
 4. App-identity compatibility guard confirms the pinned source test and `tests/conftest.py` contain the selected C-01 application-session wiring.
 5. Git, Docker, uv, and Python are available; Docker daemon is available; the exact PostgreSQL image is already present locally. The wrapper must not pull a different image.
 6. Evidence root is writable; detached-source preflight worktree is created at the exact source SHA and removed/verified absent.
@@ -64,7 +65,7 @@ A preflight refusal before Run ID allocation consumes no Run ID and creates no s
 Evidence root: `%LOCALAPPDATA%\Watch-Project\Evidence\C-01`. The wrapper creates one unique Run-ID child containing:
 - raw transcript captured directly from runner output;
 - sanitized excerpt derived from that raw transcript;
-- metadata with source/artifact pins, runner result, validation result, and SHA-256 hashes.
+- metadata with the execution-packet path and verified blob SHA, distinct scenario-freeze blob SHA, other source/artifact pins, runner result, validation result, and SHA-256 hashes.
 
 Require the wrapper to validate:
 - exactly one well-formed `R8_IDENTITY_MANIFEST=` record;
