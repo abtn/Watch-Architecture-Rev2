@@ -32,7 +32,7 @@ function Get-ProductionFunction {
 Invoke-Expression (Get-ProductionFunction 'Get-GitValue')
 Invoke-Expression (Get-ProductionFunction 'Install-AuthorizedProvisioner')
 
-$provisionerPin = 'de2ca90c1b83f16f85409fe64b15c0f1527f4c2d'
+$provisionerPin = '1fc0ff027b80034086743a49dbafb3ed30273cdf'
 $pinAssignment = $ast.Find(
     {
         param($node)

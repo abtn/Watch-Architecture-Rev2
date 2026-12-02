@@ -22,7 +22,7 @@ $TestBlobSha = '7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612'
 $RunnerPath = 'scripts/test-disposable-postgres.ps1'
 $RunnerBlobSha = '041494253fca55a6d11207d04d55d9959a5fc0b3'
 $ProvisionerPath = 'scripts/provision_disposable_test_app.py'
-$ProvisionerBlobSha = 'de2ca90c1b83f16f85409fe64b15c0f1527f4c2d'
+$ProvisionerBlobSha = '1fc0ff027b80034086743a49dbafb3ed30273cdf'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 $TestNode = 'tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update'
 
@@ -51,12 +51,26 @@ function Install-AuthorizedProvisioner {
         [string]$DestinationPath,
         [string]$ExpectedBlobSha
     )
-    if ($ExpectedBlobSha -cnotmatch '^[0-9a-f]{40}
-    param([string]$Path, [string]$Expected)
-    if ($Expected -cnotmatch '^[0-9a-f]{40}$') {
-        throw 'AuthorizedExecutionPacketBlobSha must be an exact 40-character lowercase Git blob SHA.'
+    if ($ExpectedBlobSha -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Provisioner blob pin must be an exact 40-character lowercase Git blob SHA.'
     }
-    Assert-Blob -Path $Path -Expected $Expected
+    if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) {
+        throw "Authorized provisioner source does not exist: $SourcePath"
+    }
+    $sourceBlob = Get-GitValue @('hash-object', $SourcePath)
+    if ($sourceBlob -cne $ExpectedBlobSha) {
+        throw "Provisioner source blob mismatch. Expected $ExpectedBlobSha; observed $sourceBlob."
+    }
+    $destinationDirectory = Split-Path -Parent $DestinationPath
+    if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
+        throw "Provisioner destination directory does not exist: $destinationDirectory"
+    }
+    Copy-Item -LiteralPath $SourcePath -Destination $DestinationPath -Force -ErrorAction Stop
+    $destinationBlob = Get-GitValue @('hash-object', $DestinationPath)
+    if ($destinationBlob -cne $ExpectedBlobSha) {
+        throw "Staged provisioner blob mismatch. Expected $ExpectedBlobSha; observed $destinationBlob."
+    }
+    return $destinationBlob
 }
 
 function Test-C01WorktreeRegistered {
