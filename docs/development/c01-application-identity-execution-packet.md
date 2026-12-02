@@ -14,12 +14,12 @@
 | C1–C4 identity preparation | `docs/development/c01-application-identity-preparation.md`, blob `4694f792c3dfe5ea56e699362123864395faf5be` |
 | Executable scenario test | `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612` |
 | Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` (from frozen scenario source) |
-| Disposable application provisioner | `scripts/provision_disposable_test_app.py`, blob `1fc0ff027b80034086743a49dbafb3ed30273cdf` (from verified `main`, copied into the detached scenario worktree after hash verification) |
-| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `5fbc162cad334e1b3f133a9acc8e7c7e2046de61` |
+| Disposable application provisioner | `scripts/provision_disposable_test_app.py`, blob `1e555057c36f0698091667d88c731bdd572ffb32` (from verified `main`, copied into the detached scenario worktree after hash verification) |
+| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `9c8ab8c15607d2c8305d560efeab005715241378` |
 | Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 
-The wrapper separately verifies the frozen scenario source ancestry, scenario-freeze blob, identity-preparation blob, test blob, runner blob, wrapper blob, and this execution packet's blob. It verifies the disposable application provisioner against its own mainline blob pin (`1fc0ff027b80034086743a49dbafb3ed30273cdf`), then stages that exact file into both the detached preflight and execution worktrees. The frozen scenario source remains unchanged; only the provisioning helper is overlaid. Both source and staged file hashes must match before the wrapper continues. Because this document cannot contain its own final Git blob SHA without creating a self-reference, the exact execution-packet blob SHA must be supplied as `-AuthorizedExecutionPacketBlobSha` by the separate authorizing operator. The wrapper compares that supplied SHA with `HEAD:docs/development/c01-application-identity-execution-packet.md` before Run ID allocation and records the verified value in the transcript, sanitized excerpt, and metadata.
+The wrapper separately verifies the frozen scenario source ancestry, scenario-freeze blob, identity-preparation blob, test blob, runner blob, wrapper blob, and this execution packet's blob. It verifies the disposable application provisioner against its own mainline blob pin (`1e555057c36f0698091667d88c731bdd572ffb32`), then stages that exact file into both the detached preflight and execution worktrees. The frozen scenario source remains unchanged; only the provisioning helper is overlaid. Both source and staged file hashes must match before the wrapper continues. Because this document cannot contain its own final Git blob SHA without creating a self-reference, the exact execution-packet blob SHA must be supplied as `-AuthorizedExecutionPacketBlobSha` by the separate authorizing operator. The wrapper compares that supplied SHA with `HEAD:docs/development/c01-application-identity-execution-packet.md` before Run ID allocation and records the verified value in the transcript, sanitized excerpt, and metadata.
 
 ## 2. Scope — one invocation only
 
@@ -40,7 +40,7 @@ Run from the clean repository root on `main`, after this wrapper-pin correction 
 $ErrorActionPreference = 'Stop'
 & .\scripts\verification\C-01-one-source-evidence-on-demand.ps1 `
     -EvidenceRoot "$env:LOCALAPPDATA\Watch-Project\Evidence\C-01" `
-    -AuthorizedWrapperBlobSha '5fbc162cad334e1b3f133a9acc8e7c7e2046de61' `
+    -AuthorizedWrapperBlobSha '9c8ab8c15607d2c8305d560efeab005715241378' `
     -AuthorizedExecutionPacketBlobSha '<exact execution-packet blob SHA supplied by the authorizing operator>' `
     -UseApplicationTestIdentity
 ```
@@ -53,7 +53,7 @@ The wrapper must pass all of the following before allocating a Run ID:
 
 1. Current checkout is repository `abtn/Watch-Architecture-Rev2`, branch `main`, clean worktree, expected HTTPS GitHub origin.
 2. Local `main` exactly equals live `origin/main`; source commit `f5fdc90369c97d586a8ff453c77c28636b1f87a3` is an ancestor of current `main`.
-3. Scenario-freeze, identity-preparation, test, runner, and wrapper blob SHAs exactly match the pins above; the supplied execution-packet SHA exactly matches the current execution-packet blob. The provisioner is independently read from the verified clean `main` checkout, must match blob `1fc0ff027b80034086743a49dbafb3ed30273cdf`, and must be copied into the detached worktree with the same Git blob SHA.
+3. Scenario-freeze, identity-preparation, test, runner, and wrapper blob SHAs exactly match the pins above; the supplied execution-packet SHA exactly matches the current execution-packet blob. The provisioner is independently read from the verified clean `main` checkout, must match blob `1e555057c36f0698091667d88c731bdd572ffb32`, and must be copied into the detached worktree with the same Git blob SHA.
 4. App-identity compatibility guard confirms the pinned source test and `tests/conftest.py` contain the selected C-01 application-session wiring.
 5. Git, Docker, uv, and Python are available; Docker daemon is available; the exact PostgreSQL image is already present locally. The wrapper must not pull a different image.
 6. Evidence root is writable; detached-source preflight worktree is created at the exact source SHA and removed/verified absent.

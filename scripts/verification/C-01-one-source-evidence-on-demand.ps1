@@ -22,7 +22,7 @@ $TestBlobSha = '7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612'
 $RunnerPath = 'scripts/test-disposable-postgres.ps1'
 $RunnerBlobSha = '041494253fca55a6d11207d04d55d9959a5fc0b3'
 $ProvisionerPath = 'scripts/provision_disposable_test_app.py'
-$ProvisionerBlobSha = '1fc0ff027b80034086743a49dbafb3ed30273cdf'
+$ProvisionerBlobSha = '1e555057c36f0698091667d88c731bdd572ffb32'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 $TestNode = 'tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update'
 
