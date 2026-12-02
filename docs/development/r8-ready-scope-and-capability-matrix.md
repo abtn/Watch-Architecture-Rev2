@@ -176,7 +176,7 @@ The current implementation and evidence status supersede the historical candidat
 - **Disposable PostgreSQL and roles:** PR #221 merged after Windows full-suite verification (1,341 passed) and hosted exact-head CI. Its runner provisions watch_owner, watch_migrator, and read-only watch_runtime, uses the migrator for Alembic, and restores environment variables. PR #222 adds column-level privilege-test hardening and its exact head passed CI, but PR #222 is still open/unmerged; do not count its changes as part of main.
 - **Current source baseline:** `c648892e4896113700c8103397be01c11c0d22ed`.
 
-The detailed scenario boundary, capability classifications, proof references, and unresolved limitations are in [the internal-test scope and proof freeze](r8-ready-internal-test-scope-and-proof-freeze.md). This reconciliation is documentation only; it does not authorize a test run, production capability, R8-ready transition, or scored execution.
+The detailed scenario boundary, capability classifications, proof references, and unresolved limitations are in [the internal-test scope and proof freeze](r8-ready-internal-test-scope-and-proof-freeze.md). This historical reconciliation did not authorize a test run, production capability, R8-ready transition, or scored execution; R8-S5 later authorized only the bounded state transition.
 
 
 ## 8. Current-source proof disposition (2026-12-02)
