@@ -242,7 +242,8 @@ def main() -> int:
                 )
                 if cursor.fetchone()[0]:
                     raise RuntimeError(
-                        "watch_test_app has an unexpected table-level plans INSERT grant"
+                        "watch_test_app has an unexpected table-level "
+                        "plans INSERT grant"
                     )
                 print("PLANS_INSERT_PRIVILEGE_PREFLIGHT=PASS")
 
