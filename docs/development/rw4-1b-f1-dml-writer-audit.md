@@ -86,6 +86,24 @@ The current source introduces an important test-only distinction:
 - `scripts/provision_database_roles.py` continues to keep `watch_runtime` separate and SELECT-only. The existence of `watch_test_app` must not be interpreted as acceptance of a production writer role.
 - The current `tests/test_database_roles.py` checks table-level runtime privileges but does not check column-level INSERT/UPDATE privileges. This correction adds `has_any_column_privilege` assertions for both privileges on every application table, closing the column-level blind spot without changing grants.
 
+### 3.2.1 Current-main source delta ledger
+
+| Current-main source | Reconciled change or current behavior | DML / privilege disposition |
+|---|---|---|
+| `core/database_locking.py` | Adds `scalar_for_update` and `scalars_for_update`; ordinary Sessions use native SQLAlchemy locking, while explicitly marked disposable test Sessions may call fixed test functions. | No application DML writer; not a production lock-helper implementation. |
+| `core/strategy.py` | Six lock call sites use the wrapper while preserving their requested U/S modes. | No new application DML relation or writer. |
+| `core/plans.py` | Four lock call sites use the wrapper, including the conditional Event lock path. | Existing Plan/PlanAction/Task/Event writes remain within PlanService and caller-owned transaction paths; no new DML relation. |
+| `core/ingestion.py` | Team and TeamPolicy validation locks use the wrapper; Task locks remain native. | Signal INSERT and Event INSERT remain the application DML surface; no Signal UPDATE/DELETE. |
+| `core/operator_application.py` | Team, Thread, and TeamPolicy lock reads use the wrapper at the operator-update path. | No production Thread lifecycle writer added; Task/Event work remains delegated through existing Control Room/TaskRuntime boundaries. |
+| `core/task_runtime.py` | Team admission and TeamPolicy validation use the wrapper. | Task lifecycle writes and associated Event/Outcome writes remain TaskRuntime-owned; no new DML relation. |
+| `core/world_memory.py` | Team and Thread lock reads use the wrapper. | Hypothesis, EvidenceLink, ConfidenceChange, and Event writes remain in WorldMemory transaction paths; no Thread lifecycle DML. |
+| `scripts/provision_database_roles.py` | Adds the disposable `watch_test_app` role to the test/role bootstrap model. | Does not grant production DML to `watch_runtime`; that role remains SELECT-only. |
+| `scripts/provision_disposable_test_app.py` | Creates bounded test-app grants and fixed `watch_test_locks` functions for disposable PostgreSQL tests. | Test-only privileges and functions; excluded from production writer/identity grants. |
+| `tests/test_database_roles.py` | Existing table-level runtime assertions lacked column-level INSERT/UPDATE checks. | This PR adds `has_any_column_privilege` negative assertions; no grant or role change. |
+
+The delta ledger distinguishes the current-main lock-helper adaptation from application write authority. The wrapper change does not convert the production call sites to SECURITY DEFINER functions, and the disposable test-app provisioning does not supply a production runtime identity.
+
+
 Pinned current-main source blobs reviewed for this reconciliation include `core/database_locking.py` (`d47a0f9b2c3d79abcede75349ecfb76c38adad4e`), `core/ingestion.py` (`9eed06729b484254b10030c0d95a51c4fbbc9ab5`), `core/operator_application.py` (`dd4591a4da82be1ea7edc7823ffd18b9d8fb14e9`), `core/task_runtime.py` (`ad401e9dcb1bb6b44e15a736d680f1229f612106`), `core/world_memory.py` (`f195b8be97d4105c873bae9f5e4e162b095af857`), `scripts/provision_database_roles.py` (`47387283b0eaf4ede23004710d56b1f6d372be77`), `scripts/provision_disposable_test_app.py` (`1e555057c36f0698091667d88c731bdd572ffb32`), `core/models.py` (`6f7bc66269af5ba8b4f3ad83bde33b2040bddfca`), and `tests/test_database_roles.py` (`a4edf2a2e091155845ab67a7a5b4a21663476d7c`).
 
 The writer matrix remains a source-derived capability classification, not a final GRANT manifest. Emitted INSERT SQL, external/maintenance writers, actual deployment identity, and positive/negative workflows under a production application login remain unproven. The 21-table inventory does not authorize grants or production privilege changes.
