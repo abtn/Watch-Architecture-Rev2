@@ -1,7 +1,7 @@
 # R8-ready Path A — Scope and Capability Matrix
 
-**Status (reconciled 2026-12-02):** Path A remains selected. CG-01 + C-01 remain the frozen initial technical internal-test scope; both now have bounded application-identity technical PASS records for their exact paths. See the [execution/proof reconciliation](r8-ready-internal-test-scope-and-proof-freeze.md). This is not R8-ready entry or scored-execution authorization.
-**Current state:** Pre-R8-ready. The bounded CG-01 + C-01 technical evidence is recorded; this does not authorize R8-ready entry, scored execution, production use, additional scenario execution, or a state transition.
+**Status (reconciled 2026-12-02):** Path A remains selected. The Operator has separately authorized R8-ready entry for exactly the frozen CG-01 + C-01 technical-operability scope; both paths retain their bounded application-identity technical PASS records. See the [execution/proof reconciliation](r8-ready-internal-test-scope-and-proof-freeze.md) and [R8-S5 transition authorization](r8-s5-operator-r8-ready-transition-authorization.md).
+**Current state:** R8-ready for the bounded CG-01 + C-01 internal-testing scope only, once this reconciliation is merged to the status-authority branch. This does not authorize scored execution, production use, additional scenario execution, or formal/scored R8.
 **Status authority:** [`PLAN.md`](../../PLAN.md).
 **State/behavior authority:** [R8 development states](r8-development-states.md) and [R8 delivery plan](r8-delivery-plan.md).
 
@@ -176,7 +176,7 @@ The current implementation and evidence status supersede the historical candidat
 - **Disposable PostgreSQL and roles:** PR #221 merged after Windows full-suite verification (1,341 passed) and hosted exact-head CI. Its runner provisions watch_owner, watch_migrator, and read-only watch_runtime, uses the migrator for Alembic, and restores environment variables. PR #222 adds column-level privilege-test hardening and its exact head passed CI, but PR #222 is still open/unmerged; do not count its changes as part of main.
 - **Current source baseline:** `c648892e4896113700c8103397be01c11c0d22ed`.
 
-The detailed scenario boundary, capability classifications, proof references, and unresolved limitations are in [the internal-test scope and proof freeze](r8-ready-internal-test-scope-and-proof-freeze.md). This reconciliation is documentation only; it does not authorize a test run, production capability, R8-ready transition, or scored execution.
+The detailed scenario boundary, capability classifications, proof references, and unresolved limitations are in [the internal-test scope and proof freeze](r8-ready-internal-test-scope-and-proof-freeze.md). This historical reconciliation did not authorize a test run, production capability, R8-ready transition, or scored execution; R8-S5 later authorized only the bounded state transition.
 
 
 ## 8. Current-source proof disposition (2026-12-02)
@@ -228,7 +228,7 @@ Source intake and Operator update are separate commits. A later Operator failure
 
 The accepted disposition does not claim a concurrent full C-01 journey, every possible failure interleaving, model-driven abstention, retrieval/Context, retained-experience use, SignalDisposition/triage, Thread creation/reactivation, cross-origin canonicalization, live providers, production host/runtime, treatment effect or scored RWN-01. The C-01 wrapper manifest remains selected observations/provenance, not a complete database-state export; the frozen scenario test owns detailed persisted assertions.
 
-**Criterion 4:** **SATISFIED for the bounded CG-01 + C-01 paths**, subject to this compositional model and limitations. The overall project remains Pre-R8-ready; this does not establish criterion 1 or authorize an R8-ready transition, further execution, or production use.
+**Criterion 4:** **SATISFIED for the bounded CG-01 + C-01 paths**, subject to this compositional model and limitations. At the time of this D6 assessment, the project remained Pre-R8-ready; R8-S5 subsequently authorized the bounded state transition without changing this proof qualification.
 
 
 ## 10. R8-S2 missing-capability decision (2026-12-02)
@@ -237,4 +237,9 @@ The accepted disposition does not claim a concurrent full C-01 journey, every po
 
 No demonstrated missing capability blocks the accepted claims. CG-01 and C-01, their relied-upon application identity/database boundaries, and the D6 compositional proof set are sufficient within their bounded qualifications. C-02, retrieval/Context, RW-D99/RW-D133 attribution, SignalDisposition/triage, Thread lifecycle expansion, cross-origin canonicalization, production host/runtime, live providers, treatment/scoring/RWN-01 and the RW4-1 physical DDL contract remain not required for this objective or separate gates as detailed in §10 of the gap analysis.
 
-This decision does not mark excluded capabilities complete, waive their independent gates, or authorize implementation/execution. Any future objective or claim that depends on an excluded capability must return for a specific scope decision. Criterion 1 remains PARTIAL; project state remains Pre-R8-ready; no R8-ready transition is authorized.
+This historical R8-S2 decision did not mark excluded capabilities complete, waive their independent gates, or authorize implementation/execution. Any future objective or claim that depends on an excluded capability must return for a specific scope decision. At the time of R8-S2, criterion 1 remained PARTIAL and the project remained Pre-R8-ready. R8-S5 later supplied the separate state-transition authorization; all other scope and execution boundaries remain unchanged.
+
+
+## 11. R8-S5 current state — bounded R8-ready entry authorized (2026-12-02)
+
+The Operator separately authorized the Pre-R8-ready → R8-ready transition for exactly CG-01 + C-01, Path A, technical operability only, in a disposable isolated environment, under the accepted D6 compositional proof model and residual limitations. See [R8-S5](r8-s5-operator-r8-ready-transition-authorization.md). Criterion 1 is now satisfied; criteria 2–6 remain satisfied only within their recorded bounded qualifications. The resulting state is R8-ready for this internal-testing scope only. This does not authorize another scenario run, Run ID, evidence creation, environment mutation, implementation, production use, scope expansion, Full Design completion, or formal/scored R8.

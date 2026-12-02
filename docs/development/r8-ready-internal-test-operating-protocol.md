@@ -1,7 +1,7 @@
 # R8-S1 — Controlled internal-test objective and operating protocol
 
-**Status:** PLANNING ONLY — Operator decisions reconciled on 2026-12-02.  
-**Project state:** Pre-R8-ready.  
+**Status:** R8-ready entry authorized for the frozen CG-01 + C-01 Path A scope; scenario execution remains separately unauthorized.  
+**Project state:** R8-ready for bounded internal testing only (transition authorization recorded in R8-S5; status effective on `main` after documentation merge).  
 **Selected path:** Path A.  
 **Technical scope:** exactly CG-01 + C-01.  
 **Purpose:** technical operability only.  
@@ -19,7 +19,7 @@ The Operator selected and confirmed:
 | Scope | **Frozen CG-01 + C-01** | Do not add C-02, retrieval/Context, triage, Thread lifecycle expansion or other capabilities. |
 | Immediate authorization | **Planning and documentation only** | Prepare/reconcile this plan. No execution packet activation, Run ID allocation, evidence creation, scenario invocation or environment mutation. |
 
-These decisions settle the R8-S1 planning choices. They do not satisfy all R8-ready entry criteria and do not authorize an R8-ready state transition.
+These decisions settle the R8-S1 planning choices. They do not satisfy all R8-ready entry criteria and do not authorize an R8-ready state transition. R8-S5 subsequently granted the separate state-transition authorization for this exact bounded scope; that later authorization does not change this protocol's planning-only execution boundary.
 
 ## 2. Objective and test questions
 
@@ -158,7 +158,7 @@ Evidence files are preserved unchanged. Raw transcripts and sensitive local evid
 
 ## 8. Authorization boundary and current status
 
-**This document is a planning artifact only.** The Operator's accepted `authorization=planning` decision permits reconciliation and documentation of the protocol, but does not authorize:
+**This document remains a planning/operating protocol, not an execution packet.** The earlier `authorization=planning` decision governed preparation of this protocol. R8-S5 separately authorizes only the bounded project-state transition; it does not authorize:
 
 - scenario invocation, including CG-01 or C-01;
 - formal Run ID allocation or evidence creation;
@@ -166,11 +166,11 @@ Evidence files are preserved unchanged. Raw transcripts and sensitive local evid
 - database migration, grant, role or persistent database changes;
 - production host, credentials, services or live provider access;
 - implementation changes to tests, source, schema, migrations, wrappers or runners;
-- scope expansion, additional campaign, R8-ready transition or formal/scored R8 activity.
+- scope expansion, additional campaign, or formal/scored R8 activity.
 
 Any future execution or implementation requires a separate explicit authorization identifying the exact source, packet, wrapper, test node, command, identity, image, fixture, evidence root, invocation count, cleanup contract and stop conditions. A planning decision is not that authorization.
 
-**Current project state remains Pre-R8-ready.** Criterion 1 remains PARTIAL. The existing bounded technical evidence and D6 criterion-4 acceptance remain unchanged. R8-S2 is complete and accepted: no additional capability is required for the R8-S1 technical-operability objective; retain exactly CG-01 + C-01 and preserve excluded capabilities behind their independent gates. The current six-criterion and evidence-package reconciliation is recorded in [R8-S3](r8-s3-controlled-internal-test-readiness-reconciliation.md). Criterion 1 remains PARTIAL; no R8-ready transition or further scenario execution is authorized.
+**Current authorized project state:** R8-ready for exactly the bounded CG-01 + C-01 Path A internal-testing scope, once the R8-S5 documentation reconciliation is merged to `main`. Criterion 1 is SATISFIED by the R8-S4 scope acceptance plus the separate R8-S5 state-transition authorization. Criteria 2–6 retain their bounded qualifications in [R8-S3](r8-s3-controlled-internal-test-readiness-reconciliation.md) and the [R8-ready gap analysis](r8-ready-entry-gap-analysis.md). R8-S2 remains accepted: no additional capability is required for this objective; preserve excluded capabilities behind independent gates. Scenario execution, Run ID allocation, evidence creation, environment provisioning/mutation, implementation, production/persistent database operation, scope expansion, and formal/scored R8 remain unauthorized.
 
 ## 9. Decision record
 
@@ -178,5 +178,5 @@ Any future execution or implementation requires a separate explicit authorizatio
 - Purpose: technical operability only.
 - Environment: disposable isolated environment.
 - Scope: frozen CG-01 + C-01.
-- Authorization: planning/documentation only.
-- Execution authorized by this record: **NO**.
+- State-transition authorization: granted separately in R8-S5 for the bounded CG-01 + C-01 scope.
+- Scenario execution authorized by this record: **NO**.
