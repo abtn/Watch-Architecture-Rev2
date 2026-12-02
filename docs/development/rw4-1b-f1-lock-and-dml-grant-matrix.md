@@ -68,8 +68,8 @@ The 114 sites below reconcile to the source count in PR #222 §6.3: 89 unconditi
 | 12 | `core/strategy.py:569 StrategyService._validate` | Task | U | Service | R |
 | 13 | `core/strategy.py:573 StrategyService._validate` | TeamPolicy | S | Service | R |
 | 14 | `core/ingestion.py:115 IngestionService._commit` | Task | U | Service | R — writes Signal/Event, not Task |
-| 15 | `core/ingestion.py:253 IngestionService._validate_task_and_team` | Team | S | Service | R |
-| 16 | `core/ingestion.py:269 IngestionService._validate_task_and_team` | TeamPolicy | S | Service | R |
+| 15 | `core/ingestion.py:251 IngestionService._validate_task_and_team` | Team | S | Service | R |
+| 16 | `core/ingestion.py:265 IngestionService._validate_task_and_team` | TeamPolicy | S | Service | R |
 | 17 | `core/ingestion.py:413 IngestionService._record_rejection` | Task | U | Service | R — inserts rejection Event |
 | 18 | `core/plans.py:113 PlanService._create` | Objective | U | Service | R |
 | 19 | `core/plans.py:178 PlanService._create` | Plan | U | Service | R — existence/replay check |
