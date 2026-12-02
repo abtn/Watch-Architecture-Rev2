@@ -1,6 +1,6 @@
 # R8-ready entry review and gap analysis
 
-**Latest reconciliation:** 2026-12-02 — R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
+**Latest reconciliation:** 2026-12-02 — R8-S2 no-capability-expansion decision is in §10; R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
 **Review date (historical baseline):** 2026-12-01  
 **Repository review baseline:** `main` at `a77b682dc374dc7fb0d678df18e8e60f79772421`  
 **Relevant implementation baselines:** CG-01/C-01 bounded technical scope and December 1 execution records in `docs/testing.md`; C-01 application-identity preparation merged by PR #268 at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; C-01 execution-packet/wrapper reconciliation merged by PR #269 at `a77b682dc374dc7fb0d678df18e8e60f79772421`.  
@@ -228,6 +228,58 @@ The detailed objective, preflight contract, logical sequence, acceptance/disposi
 
 **R8-S1 planning disposition:** decisions reconciled. This settles the purpose/environment/scope/authorization choices for planning; it does not authorize execution or implementation and does not satisfy R8-ready criterion 1. Project state remains **Pre-R8-ready**; criterion 1 remains **PARTIAL**.
 
-**Next planning task:** R8-S2 — review missing capabilities against the technical-operability objective and determine whether any intended test claim depends on them. The default is to retain CG-01 + C-01 and add no capability. If a concrete dependency is identified, return with the specific claim, capability, authority/proof gap and proposed scope change for separate Operator decision.
+**R8-S2 disposition (accepted 2026-12-02):** no demonstrated missing capability blocks the accepted technical-operability objective. Retain exactly CG-01 + C-01; add no capability. The detailed dependency assessment and limitations are recorded in §10. Any future change to the objective or any claim that depends on an excluded capability requires a new, specific scope decision.
 
 **Explicit non-authorization:** no CG-01/C-01 invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, source/test/schema/migration/grant/role/runtime implementation, production/persistent database operation, live provider, campaign expansion or R8-ready transition is authorized by this reconciliation.
+
+
+## 10. R8-S2 missing-capability decision (2026-12-02)
+
+**Operator disposition: ACCEPTED — NO CAPABILITY EXPANSION.** This assessment is limited to the R8-S1 objective: technical operability of the frozen CG-01 + C-01 paths in a disposable isolated environment. It is not a general architecture-completeness assessment.
+
+### 10.1 Dependency result
+
+No demonstrated missing capability blocks any of the four accepted R8-S1 test claims:
+
+1. **CG-01 authenticated Operator-update baseline:** the frozen path and bounded application-identity technical evidence exist.
+2. **C-01 configured synthetic-source intake followed by authenticated Operator update:** the frozen one-source path and bounded application-identity technical evidence exist.
+3. **Authority, Team/domain isolation, provenance, transaction and replay guarantees for exercised operations:** the integrated assertions, component/regression proofs at owning boundaries, and disposable PostgreSQL evidence are sufficient under the D6 compositional proof model for this bounded scope.
+4. **Reproducibility and independent review:** exact source/test/artifact pins, Run IDs, transcript integrity, metadata, and cleanup records are defined and preserved for the existing bounded evidence.
+
+The accepted objective does not require model-assisted Thread updating, retained-experience retrieval, claim-level knowledge-use attribution, SignalDisposition/triage, Thread creation/reactivation, cross-origin canonicalization, a production host/runtime, live model providers, treatment comparison, scored RWN-01, or the full RW-0–RW-5 foundation. These capabilities do not become prerequisites merely because they exist elsewhere in the architecture.
+
+### 10.2 Capability disposition
+
+| Capability / boundary | R8-S1 dependency | R8-S2 disposition | Preserved limitation or gate |
+|---|---|---|---|
+| CG-01 authenticated Operator update | Directly exercised | **Required — satisfied for bounded path** | In-process technical path only; not production host/deployment proof |
+| C-01 configured synthetic-source intake and Operator update | Directly exercised | **Required — satisfied for bounded path** | One configured synthetic source; no cross-origin canonicalization claim |
+| Application identity and disposable PostgreSQL role boundary | Relied upon by selected paths | **Required — satisfied for bounded exercised contract** | Does not establish persistent production roles or deployed runtime identity |
+| Team/domain isolation, provenance, terminal outcomes and replay | Directly asserted or relied upon | **Required — satisfied compositionally** | D6 proof model; no exhaustive integrated interleaving/cross-product claim |
+| Component rejection, rollback, recovery and concurrency proofs | Support selected invariants | **Required — satisfied at owning boundaries** | Integrated failure injection only if a concrete invariant lacks an owning-boundary proof or transaction boundaries change |
+| C-02 \`update_thread\` | No selected scenario invokes it | **Not required** | RW3.4 qualifications and provider gate remain independent |
+| Retrieval/Context and retained-experience use | No selected scenario makes this claim | **Not required** | RW4-4 consumer contract/proofs remain separate |
+| RW-D99/RW-D133 claim-level knowledge-use attribution | No selected claim requires it | **Not required** | Separate mapped slice, authorization and proof obligations remain binding |
+| SignalDisposition / \`triage_signal\` | No selected scenario performs disposition/triage | **Not required** | RW4-1/RW4-2/RW-5 design and implementation gates remain binding |
+| Thread creation/reactivation and broader RW-5 | Both paths use fixture-seeded active Threads | **Not required** | Thread lifecycle remains a separate capability and gate |
+| Cross-origin canonicalization | C-01 uses one configured source | **Not required** | No cross-origin equivalence or arbitration claim |
+| Production host/runtime and live provider | Objective is disposable in-process technical operability | **Not required** | No deployment, production identity, network-provider or operational readiness claim |
+| Treatment comparison, scoring and RWN-01 | Explicitly outside objective | **Not required** | Full Design foundation exit and frozen value-harness gates remain binding |
+| RW4-1 physical DDL contract | Separate Full Design gate | **Separate gate; not an R8-S1 prerequisite** | PR #222 remains intentionally open; no physical DDL acceptance inferred |
+
+No item was classified **Unknown** for the accepted R8-S1 claims: each dependency is either already evidenced within the bounded scope, not required by the objective, or retained as a separate gate. This does not convert excluded capabilities into completed work.
+
+### 10.3 Limitations and reopen triggers
+
+- **Production deployment:** the existing in-process composition does not prove deployed API authentication, worker identity/lifecycle, production transaction ownership, or production database writer privileges. Reopen only if the objective changes to deployment-level operability.
+- **Retrieval and attribution:** no retained Team Experience retrieval or claim-level knowledge-use attribution is established. Reopen only if a future claim requires retained-knowledge use or attribution.
+- **Thread lifecycle:** the selected scenarios use pre-existing active Threads and do not prove creation, dormant reactivation, decay, or broader RW-5 behavior. Reopen only if a selected scenario requires those operations.
+- **Cross-origin intake:** one configured source does not prove cross-origin canonicalization. Reopen only if a scenario requires same-Team cross-origin deduplication/arbitration.
+- **SignalDisposition/triage and C-02:** remain separate Full Design/consumer capabilities and are not partially enabled as a workaround.
+- **RW4-1 physical DDL:** remains a separate Full Design gate and is not waived by this R8-S2 decision.
+
+### 10.4 Accepted scope and authorization boundary
+
+The selected scope remains exactly **CG-01 + C-01**. The accepted proof model remains D6's integrated successful-journey assertions plus component/regression proofs at owning service/transaction boundaries, disposable PostgreSQL evidence, and exact execution/evidence records. No exhaustive integrated failure/concurrency cross-product is added.
+
+R8-S2 is a planning/documentation decision only. It authorizes no scenario invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, source/test/schema/migration/grant/role/runtime implementation, production/persistent database operation, live provider, scope expansion, or R8-ready transition. Criterion 1 remains **PARTIAL**; overall R8-ready entry remains **NOT SATISFIED**; project state remains **Pre-R8-ready**.
