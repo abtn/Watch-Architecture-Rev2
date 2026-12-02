@@ -14,7 +14,7 @@ Path A is selected for the initial R8-ready effort:
 - Do not introduce a caller/Event-only substitute, an ad-hoc disposition write, a second Task lifecycle authority, or a partial triage rollout.
 - Preserve all accepted integrity, provenance, authorization, Team/domain isolation, transaction, replay, and concurrency guarantees for every capability actually exercised.
 
-This is a scope direction, not a verified feasibility claim. The actual scenarios have not yet been frozen, and no existing path is presumed suitable until its exact entrypoint, contract, implementation, and proofs are inspected.
+This paragraph records the historical planning state before the CG-01 + C-01 scenario freeze. At that point, the actual scenarios had not yet been frozen; the later frozen scope and current proof disposition are recorded in §8 and the linked internal-test scope/proof freeze. No existing path was presumed suitable without inspection of its exact entrypoint, contract, implementation, and proofs.
 
 If a candidate scenario requires SignalDisposition or any other gated capability, stop that scenario and return with the concrete dependency and evidence. Do not silently change Path A or weaken a gate. Reopening the scope requires an explicit Operator decision.
 
