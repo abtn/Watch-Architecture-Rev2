@@ -1,6 +1,6 @@
 # R8-ready entry review and gap analysis
 
-**Latest reconciliation:** 2026-12-02 — see §8 (D6); §7 preserves the post-execution assessment and pre-D6 decision sequence.  
+**Latest reconciliation:** 2026-12-02 — D7 current disposition and next steps are in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
 **Review date (historical baseline):** 2026-12-01  
 **Repository review baseline:** `main` at `a77b682dc374dc7fb0d678df18e8e60f79772421`  
 **Relevant implementation baselines:** CG-01/C-01 bounded technical scope and December 1 execution records in `docs/testing.md`; C-01 application-identity preparation merged by PR #268 at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; C-01 execution-packet/wrapper reconciliation merged by PR #269 at `a77b682dc374dc7fb0d678df18e8e60f79772421`.  
