@@ -1,6 +1,6 @@
 # R8-ready entry review and gap analysis
 
-**Latest reconciliation:** 2026-12-02 — D7 current disposition and next steps are in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
+**Latest reconciliation:** 2026-12-02 — R8-S1 accepted planning decisions and operating protocol are in §9 and [the controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md); D7 current disposition is in §1 and §4–§5; D6 proof/scope decision is in §8; §3 is historical and §7 preserves the post-execution reassessment.  
 **Review date (historical baseline):** 2026-12-01  
 **Repository review baseline:** `main` at `a77b682dc374dc7fb0d678df18e8e60f79772421`  
 **Relevant implementation baselines:** CG-01/C-01 bounded technical scope and December 1 execution records in `docs/testing.md`; C-01 application-identity preparation merged by PR #268 at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; C-01 execution-packet/wrapper reconciliation merged by PR #269 at `a77b682dc374dc7fb0d678df18e8e60f79772421`.  
@@ -211,3 +211,23 @@ The proof model is integrated success-path evidence plus component/regression ev
 ### 8.4 Authorization and stop boundary
 
 D6 is a documentation/evidence-assessment decision only. It authorizes no scenario invocation, Run ID allocation, evidence creation, production/persistent database operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, treatment/scoring, or R8-ready transition. Any such action remains separately gated and requires its own explicit authorization. Historical FAIL/INCONCLUSIVE records and the frozen C-01 execution packet remain unchanged.
+
+
+## 9. R8-S1 controlled internal-test planning decision (2026-12-02)
+
+The Operator accepted the following planning choices:
+
+| Decision | Accepted value | Boundary |
+|---|---|---|
+| Purpose | Technical operability only | No model-quality, retained-knowledge, usability, treatment-effect or scored-value claim |
+| Environment | Disposable isolated environment | Synthetic data; no production host, credentials, persistent production database or live provider |
+| Scope | Frozen CG-01 + C-01 | No C-02, retrieval/Context, triage, Thread lifecycle expansion or other capability added |
+| Authorization | Planning/documentation only | No scenario invocation, Run ID allocation, evidence creation, environment provisioning/mutation, implementation or state transition |
+
+The detailed objective, preflight contract, logical sequence, acceptance/disposition model, stop conditions and future evidence requirements are specified in [the R8-S1 controlled internal-test operating protocol](r8-ready-internal-test-operating-protocol.md).
+
+**R8-S1 planning disposition:** decisions reconciled. This settles the purpose/environment/scope/authorization choices for planning; it does not authorize execution or implementation and does not satisfy R8-ready criterion 1. Project state remains **Pre-R8-ready**; criterion 1 remains **PARTIAL**.
+
+**Next planning task:** R8-S2 — review missing capabilities against the technical-operability objective and determine whether any intended test claim depends on them. The default is to retain CG-01 + C-01 and add no capability. If a concrete dependency is identified, return with the specific claim, capability, authority/proof gap and proposed scope change for separate Operator decision.
+
+**Explicit non-authorization:** no CG-01/C-01 invocation, Run ID allocation, evidence creation, disposable environment provisioning or mutation, source/test/schema/migration/grant/role/runtime implementation, production/persistent database operation, live provider, campaign expansion or R8-ready transition is authorized by this reconciliation.
