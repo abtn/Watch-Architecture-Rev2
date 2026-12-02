@@ -21,6 +21,8 @@ $TestPath = 'tests/test_c01_intake_to_operator_update.py'
 $TestBlobSha = '7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612'
 $RunnerPath = 'scripts/test-disposable-postgres.ps1'
 $RunnerBlobSha = '041494253fca55a6d11207d04d55d9959a5fc0b3'
+$ProvisionerPath = 'scripts/provision_disposable_test_app.py'
+$ProvisionerBlobSha = '1e555057c36f0698091667d88c731bdd572ffb32'
 $Image = 'pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
 $TestNode = 'tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update'
 
@@ -41,6 +43,34 @@ function Assert-Blob {
     param([string]$Path, [string]$Expected)
     $actual = Get-GitValue @('rev-parse', "HEAD:$Path")
     if ($actual -cne $Expected) { throw "Pinned blob mismatch for $Path. Expected $Expected; observed $actual." }
+}
+
+function Install-AuthorizedProvisioner {
+    param(
+        [string]$SourcePath,
+        [string]$DestinationPath,
+        [string]$ExpectedBlobSha
+    )
+    if ($ExpectedBlobSha -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Provisioner blob pin must be an exact 40-character lowercase Git blob SHA.'
+    }
+    if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) {
+        throw "Authorized provisioner source does not exist: $SourcePath"
+    }
+    $sourceBlob = Get-GitValue @('hash-object', $SourcePath)
+    if ($sourceBlob -cne $ExpectedBlobSha) {
+        throw "Provisioner source blob mismatch. Expected $ExpectedBlobSha; observed $sourceBlob."
+    }
+    $destinationDirectory = Split-Path -Parent $DestinationPath
+    if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
+        throw "Provisioner destination directory does not exist: $destinationDirectory"
+    }
+    Copy-Item -LiteralPath $SourcePath -Destination $DestinationPath -Force -ErrorAction Stop
+    $destinationBlob = Get-GitValue @('hash-object', $DestinationPath)
+    if ($destinationBlob -cne $ExpectedBlobSha) {
+        throw "Staged provisioner blob mismatch. Expected $ExpectedBlobSha; observed $destinationBlob."
+    }
+    return $destinationBlob
 }
 
 function Assert-AuthorizedExecutionPacket {
@@ -136,6 +166,7 @@ Assert-AuthorizedExecutionPacket -Path $ExecutionPacketPath -Expected $Authorize
 Assert-Blob $PreparationPath $PreparationBlobSha
 Assert-Blob $TestPath $TestBlobSha
 Assert-Blob $RunnerPath $RunnerBlobSha
+Assert-Blob $ProvisionerPath $ProvisionerBlobSha
 $wrapperBlob = Get-GitValue @('rev-parse', "HEAD:scripts/verification/C-01-one-source-evidence-on-demand.ps1")
 if ($wrapperBlob -cne $AuthorizedWrapperBlobSha) { throw "Wrapper blob is not authorized. Expected $AuthorizedWrapperBlobSha; observed $wrapperBlob." }
 if ($UseApplicationTestIdentity) {
@@ -184,6 +215,7 @@ try {
     $exists = Test-Path -LiteralPath $worktree
     if ($addExit -ne 0 -or -not $registered -or -not $exists) { throw 'Could not create the exact detached C-01 source worktree.' }
     if ((Get-GitValue @('-C',$worktree,'rev-parse','HEAD')) -cne $SourceSha) { throw 'Detached worktree HEAD mismatch.' }
+    Install-AuthorizedProvisioner -SourcePath (Join-Path $root $ProvisionerPath) -DestinationPath (Join-Path $worktree $ProvisionerPath) -ExpectedBlobSha $ProvisionerBlobSha | Out-Null
 }
 catch {
     $preflightError = $_.ToString()
@@ -259,7 +291,12 @@ try {
         $runWorktreeExists = Test-Path -LiteralPath $runWorktree
         if ($runWorktreeAddExit -ne 0 -or -not $runWorktreeRegistered -or -not $runWorktreeExists) { throw 'Could not create the execution worktree at the pinned C-01 source.' }
         if ((Get-GitValue @('-C',$runWorktree,'rev-parse','HEAD')) -cne $SourceSha) { throw 'Execution worktree HEAD does not match the pinned C-01 source.' }
+        $stagedProvisionerBlob = Install-AuthorizedProvisioner -SourcePath (Join-Path $root $ProvisionerPath) -DestinationPath (Join-Path $runWorktree $ProvisionerPath) -ExpectedBlobSha $ProvisionerBlobSha
         Push-Location $runWorktree
+        Write-EvidenceLine "PROVISIONER_PATH=$ProvisionerPath"
+        Write-EvidenceLine "PROVISIONER_BLOB_SHA=$stagedProvisionerBlob"
+        Write-EvidenceLine "PROVISIONER_SOURCE_COMMIT=$head"
+        Write-EvidenceLine 'PROVISIONER_STAGING=PASS'
         Write-EvidenceLine "RUNNER_COMMAND=.& $RunnerPath -Image $Image -PytestArgs $TestNode -s"
         Write-EvidenceLine 'RUN_ID_STATE=INVOCATION_BOUNDARY_PREPARED'
         Write-EvidenceLine 'Invoking the pinned disposable PostgreSQL runner once; no retry will be attempted.'
@@ -344,7 +381,11 @@ try {
     foreach ($expectedLine in @(
         "EXECUTION_PACKET_PATH=$ExecutionPacketPath",
         "EXECUTION_PACKET_BLOB_SHA=$AuthorizedExecutionPacketBlobSha",
-        "SCENARIO_FREEZE_BLOB_SHA=$ScenarioFreezeBlobSha"
+        "SCENARIO_FREEZE_BLOB_SHA=$ScenarioFreezeBlobSha",
+        "PROVISIONER_PATH=$ProvisionerPath",
+        "PROVISIONER_BLOB_SHA=$ProvisionerBlobSha",
+        "PROVISIONER_SOURCE_COMMIT=$head",
+        'PROVISIONER_STAGING=PASS'
     )) {
         if (@($lines | Where-Object { $_ -ceq $expectedLine }).Count -ne 1) {
             throw "Execution provenance marker missing or duplicated: $expectedLine"
@@ -407,7 +448,8 @@ try {
         'C01_ON_DEMAND_EXECUTION_GATE=ENABLED',
         'C01_RUNNER_CLEANUP_VERIFICATION=PASS',
         'C01_WORKTREE_CLEANUP=PASS',
-        'C01_RUNNER_EXIT_CODE=0'
+        'C01_RUNNER_EXIT_CODE=0',
+        'PLANS_INSERT_PRIVILEGE_PREFLIGHT=PASS'
     )) {
         if (@($lines | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Required evidence marker missing or duplicated: $marker" }
     }
@@ -416,8 +458,8 @@ catch { $validationFailure = $_.ToString() }
 
 $rawHash = (Get-FileHash -LiteralPath $RawTranscript -Algorithm SHA256).Hash
 $excerptPatterns = @(
-    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|EXECUTION_PACKET_PATH|EXECUTION_PACKET_BLOB_SHA|SCENARIO_FREEZE_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_ON_DEMAND_EXECUTION_GATE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
-    '^(MIGRATION_DATABASE_ROLE_OBSERVATION|TEST_DATABASE_ROLE_OBSERVATION|APP_TEST_DATABASE_ROLE_OBSERVATION|APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD|ALEMBIC_CURRENT|R8_IDENTITY_MANIFEST)=',
+    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|EXECUTION_PACKET_PATH|EXECUTION_PACKET_BLOB_SHA|SCENARIO_FREEZE_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|PROVISIONER_PATH|PROVISIONER_BLOB_SHA|PROVISIONER_SOURCE_COMMIT|PROVISIONER_STAGING|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_ON_DEMAND_EXECUTION_GATE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
+    '^(MIGRATION_DATABASE_ROLE_OBSERVATION|TEST_DATABASE_ROLE_OBSERVATION|APP_TEST_DATABASE_ROLE_OBSERVATION|APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD|ALEMBIC_CURRENT|R8_IDENTITY_MANIFEST|PLANS_INSERT_PRIVILEGE_PREFLIGHT)=',
     '^Disposable container:',
     '^Running targeted pytest selection:',
     '1 passed in ',
@@ -436,6 +478,9 @@ $metadata = @(
     "PREPARATION_BLOB_SHA=$PreparationBlobSha",
     "TEST_BLOB_SHA=$TestBlobSha",
     "RUNNER_BLOB_SHA=$RunnerBlobSha",
+    "PROVISIONER_PATH=$ProvisionerPath",
+    "PROVISIONER_BLOB_SHA=$ProvisionerBlobSha",
+    "PROVISIONER_SOURCE_COMMIT=$head",
     "WRAPPER_BLOB_SHA=$wrapperBlob",
     "RAW_TRANSCRIPT=$RawTranscript",
     "RAW_TRANSCRIPT_SHA256=$rawHash",
