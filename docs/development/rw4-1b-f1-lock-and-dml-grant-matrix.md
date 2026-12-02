@@ -262,12 +262,12 @@ A function that locks multiple relations is acceptable only when it implements a
 ## 6. Ordered implementation and verification plan
 
 ### Step 1 — Freeze the source lock ledger (implemented in this document)
-- Enumerate every SQLAlchemy `.with_for_update()` occurrence in the 19 production modules.
+- Enumerate every production application row-lock call site: direct `.with_for_update()` plus `scalar_for_update`/`scalars_for_update` wrapper calls. The two native lock expressions inside `core/database_locking.py` are wrapper internals, not additional application call sites.
 - Record relation, mode, function, line, and transaction ownership.
 - Reconcile totals to 114, including the conditional Event mode.
 - Re-run the source search at review time; fail the audit if the count or source module list changes without an updated ledger.
 
-### Step 2 — Complete the DML writer ledger (next)
+### Step 2 — Maintain the DML writer ledger against the pinned source
 - Search every production `session.add`, ORM attribute assignment, `session.delete`, bulk `update/delete/insert`, Core `execute`, raw SQL DML, and database trigger write.
 - For each writer, record relation, exact columns, INSERT/UPDATE/DELETE/TRUNCATE/sequence use, producer/service, transaction owner, and whether the operation is authorized through Control Room, TaskRuntime, Operator, ingestion, or a worker.
 - Trace shared helpers to all callers. Do not classify by relation alone.
@@ -316,7 +316,7 @@ This work implements the **source-audit layer only**. It does not install grants
 
 - There is no production host/composition root or runtime DSN consumer in this repository.
 - No complete maintenance/external writer inventory has been provided.
-- The lock ledger is now complete at source-call-site level, but the full cross-relation DML writer ledger is still Step 2.
+- The 114-site lock ledger and the 21-table source-level DML writer inventory are refreshed against the pinned current-main source. External/maintenance writers, emitted SQL, deployed identity mapping, and positive/negative workflows under a production login remain open.
 - F2 Thread creation/status/domain writer ownership remains absent.
 - F3/F4 remain design contracts without their PostgreSQL/SQLAlchemy race proofs.
 - D4.1a, D4.2, RW-5 and Decision 7 remain separate gates.
