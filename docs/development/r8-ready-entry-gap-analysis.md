@@ -294,6 +294,28 @@ The read-only repository/evidence-record audit is recorded in [R8-S3 controlled 
 
 The Operator explicitly **ACCEPTED** the exact bounded CG-01 + C-01 Path A technical-operability scope in a disposable isolated environment, the D6 compositional proof model and all documented residual limitations. No additional conditions or comments were supplied. The decision is recorded in [R8-S4 Operator scope acceptance](r8-s4-operator-scope-acceptance.md).
 
-This closes the Operator scope-acceptance portion of criterion 1, but it does **not** grant the separate Pre-R8-ready → R8-ready state-transition authorization. That authorization was expressly not inferred. Criterion 1 therefore remains **PARTIAL** pending the separate authorization; overall entry remains **NOT SATISFIED** and the project remains **Pre-R8-ready**. Criteria 2–6 retain their bounded statuses and qualifications in §8.3.
+At the time of R8-S4, this closed the scope-acceptance portion of criterion 1 but did **not** grant the separate state-transition authorization. R8-S5 subsequently records that separate authorization and the resulting bounded R8-ready entry disposition; see §13.
 
 No scenario execution, Run ID allocation, evidence creation, environment provisioning/mutation, implementation, production/persistent database operation, scope expansion, or formal/scored R8 is authorized by the R8-S4 scope decision.
+
+
+## 13. R8-S5 Operator authorization and bounded R8-ready transition (2026-12-02)
+
+The Operator separately authorized the **Pre-R8-ready → R8-ready** transition, explicitly naming the accepted CG-01 + C-01 Path A baseline and scope: technical operability only, disposable isolated environment, D6 compositional proof model, and all exclusions and residual limitations accepted in R8-S4. The authorization record is [R8-S5 — Operator authorization for the R8-ready transition](r8-s5-operator-r8-ready-transition-authorization.md).
+
+### 13.1 Final six-criterion disposition
+
+| # | R8-ready entry requirement | Final status | Basis / qualification |
+|---|---|---|---|
+| 1 | Frozen, bounded scope and explicit Operator authorization | **SATISFIED** | Scope and residual limitations accepted in R8-S4; separate Pre-R8-ready → R8-ready authorization granted in R8-S5. |
+| 2 | Runnable end-to-end path through shared authority boundary | **SATISFIED for selected in-process paths only** | Existing bounded CG-01 and C-01 application-identity PASS evidence; no production host/deployment claim. |
+| 3 | Focused tests and real-PostgreSQL proofs for relied-upon invariants | **SATISFIED for bounded paths only** | Existing focused tests and disposable PostgreSQL evidence; no broader database or production claim. |
+| 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity and replay | **SATISFIED compositionally for bounded paths only** | D6 proof model at integrated success-path and owning component/transaction boundaries; no exhaustive integrated failure/concurrency cross-product claim. |
+| 5 | Reproducible fixtures, baseline, logs/results, exact tested SHA and disposable cleanup | **SATISFIED for recorded bounded runs, with qualifications** | Exact pins, Run IDs, hashes and cleanup are recorded; CPython 3.14.7 was used for C-01 through uv, not 3.12.12; R8-S3 did not reopen local evidence bytes or independently recheck all host/tool metadata. |
+| 6 | Documented unimplemented Full Design requirements and known limitations | **SATISFIED for selected scope** | Exclusions, independent gates, limitations and reopen triggers remain documented and binding. |
+
+**Final entry disposition:** **SATISFIED — R8-ready for the bounded CG-01 + C-01 Path A internal-testing scope only.** This is not Full Design completion, production readiness, or formal/scored R8 acceptance.
+
+### 13.2 State and authorization boundary
+
+The status becomes authoritative on `main` when the R8-S5 documentation reconciliation is merged. The transition does not authorize another CG-01/C-01 invocation, any other scenario, Run ID allocation, evidence creation or regeneration, environment provisioning/mutation, implementation, production/persistent database operations, live providers, scope expansion, Full Design acceptance, treatment/scoring, or formal/scored R8. The existing Run IDs, evidence packages, and historical FAIL/INCONCLUSIVE dispositions remain immutable.
