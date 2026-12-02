@@ -229,3 +229,12 @@ Source intake and Operator update are separate commits. A later Operator failure
 The accepted disposition does not claim a concurrent full C-01 journey, every possible failure interleaving, model-driven abstention, retrieval/Context, retained-experience use, SignalDisposition/triage, Thread creation/reactivation, cross-origin canonicalization, live providers, production host/runtime, treatment effect or scored RWN-01. The C-01 wrapper manifest remains selected observations/provenance, not a complete database-state export; the frozen scenario test owns detailed persisted assertions.
 
 **Criterion 4:** **SATISFIED for the bounded CG-01 + C-01 paths**, subject to this compositional model and limitations. The overall project remains Pre-R8-ready; this does not establish criterion 1 or authorize an R8-ready transition, further execution, or production use.
+
+
+## 10. R8-S2 missing-capability decision (2026-12-02)
+
+**Accepted disposition:** no capability expansion for the R8-S1 technical-operability objective. The selected scope remains exactly CG-01 + C-01 in a disposable isolated environment. The authoritative claim-to-capability assessment is in [the R8-ready entry gap analysis §10](r8-ready-entry-gap-analysis.md#10-r8-s2-missing-capability-decision-2026-12-02).
+
+No demonstrated missing capability blocks the accepted claims. CG-01 and C-01, their relied-upon application identity/database boundaries, and the D6 compositional proof set are sufficient within their bounded qualifications. C-02, retrieval/Context, RW-D99/RW-D133 attribution, SignalDisposition/triage, Thread lifecycle expansion, cross-origin canonicalization, production host/runtime, live providers, treatment/scoring/RWN-01 and the RW4-1 physical DDL contract remain not required for this objective or separate gates as detailed in §10 of the gap analysis.
+
+This decision does not mark excluded capabilities complete, waive their independent gates, or authorize implementation/execution. Any future objective or claim that depends on an excluded capability must return for a specific scope decision. Criterion 1 remains PARTIAL; project state remains Pre-R8-ready; no R8-ready transition is authorized.
