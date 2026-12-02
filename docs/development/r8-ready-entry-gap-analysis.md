@@ -37,7 +37,7 @@ The selected initial technical scope remains CG-01 plus C-01. It is not a treatm
 
 **Historical record only.** The criterion scores and C-01 application-identity status in this section describe the pre-execution review on 2026-12-01. They are not the current assessment. The 2026-12-02 successful C-01 application-identity run and updated six-criterion assessment are recorded in §7; D6's accepted criterion-4 disposition and controlled-scope decision are recorded in §8. Do not use this historical table to determine current readiness.
 
-| # | Requirement | Current assessment | Evidence and remaining gap |
+| # | Requirement | 2026-12-01 assessment at that time | Evidence and remaining gap |
 |---|---|---|---|
 | 1 | Frozen scope and explicit slice authorization | **PARTIAL** | CG-01/C-01 technical contracts and bounded test-only implementation are frozen and the December 1 runs were separately authorized. The technical freeze does not itself freeze the complete controlled R8-ready scope or authorize the R8-ready transition. A distinct scope decision and transition authorization remain outstanding. |
 | 2 | Runnable end-to-end path through shared authority | **SATISFIED for the selected in-process technical paths** | The bounded CG-01 and C-01 scenarios passed on their exact authorized paths. This is not a production host/deployment proof and does not claim capabilities outside those scenarios. |
