@@ -107,13 +107,13 @@ They become blockers if a selected scenario or product claim depends on them. Do
 | 5 | **Reassess the six entry criteria.** Incorporate only verified evidence from the exact selected scope; preserve historical dispositions and list any remaining gaps. | Six-criterion assessment with explicit status, evidence, and residual risks. | Assessment only; no automatic state transition. |
 | 6 | **Make the controlled R8-ready scope and transition decision.** Record scope, deferred Full Design work, residual risks, exact baseline, and acceptance evidence. | Explicit Operator decision recorded in `PLAN.md`; all required entry criteria supported. | R8-ready transition requires separate explicit authorization. |
 
-## 6. Immediate next action
+## 6. Immediate next action — historical checkpoint, superseded 2026-12-02
 
-The next technical action is a review of the merged C-01 application-identity execution packet and its exact artifact pins. If that review is satisfactory, request a separate explicit authorization for one on-demand C-01 run under `watch_test_app`.
+At the time of the pre-execution review, the next proposed action was to review the C-01 application-identity packet and, if satisfactory, request separate authorization for one on-demand `watch_test_app` run. That review and the separately authorized execution are now recorded in the 2026-12-02 D1–D5 reconciliation and `docs/testing.md`. The successful bounded run does not authorize another invocation.
 
-Do not run the scenario merely to repair historical records. Do not merge PR #222 as a shortcut. Do not implement production grants, persistent role changes, or physical RW4-1 DDL under this report.
+The historical prohibitions in this checkpoint remain binding: do not run a scenario to repair historical records; do not merge PR #222 as a shortcut; and do not implement production grants, persistent role changes, or physical RW4-1 DDL under this report.
 
-The project remains **Pre-R8-ready** until all applicable entry criteria are evidenced and the Operator separately authorizes the state transition.
+The current criterion assessment, D6 proof decision, controlled-scope decision, and remaining gate are in §8. The project remains **Pre-R8-ready**.
 
 
 ## 7. Post-execution reassessment — 2026-12-02
