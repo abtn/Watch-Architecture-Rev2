@@ -2231,4 +2231,70 @@ PR [#268](https://github.com/abtn/Watch-Architecture-Rev2/pull/268) was squash-m
 
 The preparation preserves bootstrap `session_factory` as the default. Only explicit `WATCH_C01_USE_APPLICATION_TEST_IDENTITY=1` selects `application_session_factory` for the six audited application services; fixture setup, assertions, manifest reads, and cleanup remain bootstrap operations. The wrapper's `-UseApplicationTestIdentity` option verifies compatible source/test pins before Run ID allocation, sets and restores the opt-in environment, and requires exactly one valid `APPLICATION_SESSION_ROLE_OBSERVATION` when enabled. The C-01 scenario is skipped in ordinary CI and only enabled by the on-demand wrapper.
 
-**Disposition:** C1–C4 preparation and non-scenario regression coverage are merged. The 2026-12-01 C-01 run remains a valid bounded behavioral/evidence-protocol PASS for its original frozen execution, which used bootstrap `watch_test`; it does not prove `watch_test_app` application sessions. No C-01 app-identity scenario invocation, Run ID allocation, or evidence creation has occurred under the new wiring. Any such run requires a revised packet pinning the exact merged source, wrapper, test, preparation document, image, command, identity, evidence, and cleanup contract, followed by separate explicit authorization. Project state remains Pre-R8-ready.
+**Historical disposition at the time of this entry (superseded by the 2026-12-02 execution record below):** C1–C4 preparation and non-scenario regression coverage were merged. The 2026-12-01 C-01 run remains a valid bounded behavioral/evidence-protocol PASS for its original frozen execution, which used bootstrap `watch_test`; it did not prove `watch_test_app` application sessions. At that historical point, no C-01 app-identity scenario invocation, Run ID allocation, or evidence creation had occurred under the new wiring. The separately authorized 2026-12-02 application-identity attempts and their dispositions are recorded in the section below. The packet and execution pins remain historical and immutable. Project state remains Pre-R8-ready.
+
+
+---
+
+## C-01 application-identity execution history — 2026-12-02
+
+This section records two separate on-demand invocations against the same frozen C-01 scenario. The failed attempt remains immutable; the later successful attempt uses a new Run ID and is the accepted bounded application-identity result. Neither run changes the scenario scope or authorizes further execution.
+
+### Attempt 1 — application-session privilege failure
+
+| Field | Observed value |
+|---|---|
+| Run ID | `R8IT-C01-20261202T092815Z-9bb7524c` (consumed; never reuse) |
+| Main/source baseline | `169f8836cbcf7b7fff083d793407e9f7761d4b5b`; frozen scenario source `f5fdc90369c97d586a8ff453c77c28636b1f87a3` |
+| Packet / wrapper | Packet `d4f812e4cc82116e238d78db9d361987be7b1c17`; wrapper `7f343ef199b3378127f6aaf9baeded6b2cf42c00` |
+| Scenario / test node | C-01 / `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
+| PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
+| Actual application identity | `watch_test_app` for both `session_user` and `current_user` |
+| Result | Targeted test failed with `psycopg.errors.InsufficientPrivilege: permission denied for table plans` during `PlanService.create()` |
+| Cleanup | Disposable container/anonymous volumes and detached worktree cleanup verified; tracked environment restoration passed |
+| Evidence directory | `%LOCALAPPDATA%\Watch-Project\Evidence\C-01\R8IT-C01-20261202T092815Z-9bb7524c` |
+| Raw transcript SHA-256 | `68C8065BB931F93BB7C3CDCDF4DCCA39B5335B9E644EC09CAB76AF1DC62102E1` |
+| Sanitized excerpt SHA-256 | `AD7A6587988CC10F427D472711B9FDE62D8FEFC436E5F3F473FDEE0CC0AD232D` |
+
+**Disposition: FAIL — disposable application-role INSERT grant defect.** The `plans` column-level INSERT grant omitted `stopped_reason` and `successor_plan_id`, both used by the Plan INSERT. The runner had been invoked, so this Run ID is permanently consumed. Do not retry it or alter its evidence. PR #271 corrected the disposable-only 13-column allow-list and its schema-derived regression proof; PR #272 then pinned and preflighted the corrected mainline provisioner. No table-level INSERT grant was introduced.
+
+### Attempt 2 — successful C-01 application-identity execution
+
+| Field | Observed value |
+|---|---|
+| Run ID | `R8IT-C01-20261202T105559Z-906e9237` (consumed; never reuse) |
+| Mainline baseline | `a092b8c035db30343c11eddf8cc724a0d8f828f0` |
+| Frozen executable scenario source | `f5fdc90369c97d586a8ff453c77c28636b1f87a3` |
+| Execution packet | `docs/development/c01-application-identity-execution-packet.md`, blob `2bc80fcc2de255d6f247330acea0db799b6a832b` |
+| Wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `9c8ab8c15607d2c8305d560efeab005715241378` |
+| Provisioner | `scripts/provision_disposable_test_app.py`, blob `1e555057c36f0698091667d88c731bdd572ffb32`, sourced from mainline `a092b8c035db30343c11eddf8cc724a0d8f828f0` |
+| Scenario freeze | `docs/development/r8-ready-c01-one-source-scenario-freeze.md`, blob `f1e7c13e653ac3f02eab67411bee899fd0ec2859` |
+| Identity preparation | `docs/development/c01-application-identity-preparation.md`, blob `4694f792c3dfe5ea56e699362123864395faf5be` |
+| Test | `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612` |
+| Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` |
+| Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
+| PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
+| UTC interval | `2026-12-02T10:55:59.2159325Z` to `2026-12-02T10:56:32.6408395Z` |
+| Evidence directory | `%LOCALAPPDATA%\Watch-Project\Evidence\C-01\R8IT-C01-20261202T105559Z-906e9237` |
+
+**Result: PASS — bounded C-01 application-identity path.** The wrapper crossed the runner invocation boundary once; the Run ID is consumed. Provisioner staging and the exact 13-column `plans` INSERT privilege preflight passed. The effective `watch_test_app` INSERT privilege set matched the expected 13 columns and no table-level INSERT privilege was present. Alembic head/current both equaled `0020_rw4_task_identity`.
+
+Migration, bootstrap test, app-test, and actual application sessions were observed under their expected roles: `watch_migrator`, `watch_test`, `watch_test_app`, and actual application `watch_test_app` respectively. Both `session_user` and `current_user` for the actual application session were `watch_test_app`. Ruff and Mypy passed; targeted pytest passed (**1 passed in 1.58s**).
+
+The scenario manifest and frozen test assertions established one fake fetch request and one intake Event; terminal source/strategy/plan/operator Task lifecycle; one Operator request, commit and completion Event; one EvidenceLink and Outcome; exact replay identity returning the original Task and Outcome; no confidence change before/after replay; and zero TeamExperience at all recorded checkpoints. The frozen test owns the detailed Signal/Snapshot/EvidenceLink assertions; the wrapper manifest is not a complete database-state export.
+
+Runner exit code was zero. Tracked database and role-bootstrap environment variables were restored exactly. Disposable PostgreSQL container and attached anonymous volumes were removed and verified; wrapper environment restoration and detached worktree cleanup passed.
+
+**Evidence artifact integrity (SHA-256 independently recomputed by the Operator and matched the recorded metadata):**
+
+| Artifact | SHA-256 |
+|---|---|
+| Metadata | `619C2FE6478370CEA0F5361F31DF403B0795B425788FBF11F34F9015C3766E57` |
+| Raw transcript | `C594DA6A75D675A024760CD8335AA686369E4AF395AA614C0050AB71A34DFF06` |
+| Sanitized excerpt | `75DB7E67A2770D061592B9592961CFD1D81B8B26356C826CEF152F599AA12757` |
+
+The evidence directory contains exactly those three files. Preserve it unchanged; raw transcripts and sanitized evidence remain local and are not committed to the repository.
+
+**Interpreter provenance qualification:** preflight observed host Python 3.12.12. During the `uv` commands, the active `.venv` did not match the project environment; `uv` ignored it and created/used CPython 3.14.7. The test and static checks passed under CPython 3.14.7. This is not Python 3.12.12 runtime-parity evidence.
+
+**Disposition boundary:** this PASS closes the specific C-01 application-session identity and disposable `plans` INSERT grant gap for the frozen one-source path. It does not upgrade the earlier failed 09:28 attempt, establish formal R8 acceptance, authorize R8-ready entry, establish production readiness, or prove retrieval/Context, SignalDisposition/triage, treatment/scoring, cross-origin canonicalization, or all integrated negative/failure/concurrency cross-products. No further C-01 invocation is authorized or needed for this bounded acceptance. The packet remains a frozen pre-execution artifact; its historical authorization wording is not edited because its blob is pinned by the execution record.

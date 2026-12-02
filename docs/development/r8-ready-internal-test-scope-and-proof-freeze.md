@@ -1,6 +1,6 @@
 # R8 initial internal-test scope and proof freeze
 
-**Status:** initial CG-01 + C-01 scope and proof contract remain frozen. Each scenario has one original bounded technical execution; CG-01 also has two separately recorded remediation attempts. All overall evidence dispositions remain INCONCLUSIVE.
+**Status (reconciled 2026-12-02):** the CG-01 + C-01 scope and proof contract remain frozen. CG-01 and C-01 each now have a bounded application-identity technical PASS on their exact recorded paths. Historical FAIL/INCONCLUSIVE attempts remain immutable. This does not establish R8-ready entry or authorize another scenario execution.
 **Development state:** Pre-R8-ready. This document does not declare R8-ready entry, formal R8, scored RWN-01 execution, or production readiness.
 **Decision:** initial scope is CG-01 + C-01. Model-assisted C-02 and retained-experience/retrieval tests are deferred.
 **Contract baseline:** PR #223 merge `634ffd24fbaaa1ee531c876ca4f529d89e4d49e2`. The C-01 executable run used the separately pinned source SHA `754c49859ffe5ddcb0328b5c8a443cc3e7a5d2bd`; later documentation-only merges do not change that executable baseline. Current main includes the corrected-baseline CG-01 remediation record through PR #240 merge `8d3d692dfe9b4a71381d3a815a76e9f52e82d6fa`.
@@ -172,12 +172,62 @@ This is the current status update and supersedes earlier statements in this docu
 - C-01's transcript contains the APP_TEST role probe (`watch_test_app`) but no `APPLICATION_SESSION_ROLE_OBSERVATION` marker. No actual-session role observation is claimed for C-01.
 
 
-## C-01 application-session identity preparation update — 2026-12-01
+## C-01 application-session identity preparation update — 2026-12-01 (historical checkpoint)
 
 PR [#268](https://github.com/abtn/Watch-Architecture-Rev2/pull/268) was squash-merged at `f5fdc90369c97d586a8ff453c77c28636b1f87a3` after exact-head CI [#46679034740](https://github.com/abtn/Watch-Architecture-Rev2/actions/runs/46679034740) passed (1,379 passed, 1 skipped, 137 warnings). The merge adds an opt-in C-01 application-session identity path while preserving bootstrap behavior by default. The C-01 scenario is skipped during ordinary CI and is enabled only through its on-demand wrapper. The wrapper fails closed before Run ID allocation if the pinned executable source lacks the C-01 application-session wiring.
 
-This preparation does **not** change the historical 2026-12-01 C-01 execution disposition or identity observation: that run used bootstrap `watch_test`; the runner-level `APP_TEST_DATABASE_ROLE_OBSERVATION` is not proof of actual application-session identity. The new `watch_test_app` path has not been exercised by the C-01 scenario. The C1–C4 implementation and dependency/grant audit are preparation evidence only, not a scenario PASS.
+At the end of this 2026-12-01 preparation checkpoint, the C-01 application-identity path had not yet been exercised. The December 1 C-01 execution used bootstrap `watch_test`; its runner-level `APP_TEST_DATABASE_ROLE_OBSERVATION` was not proof of actual application-session identity. The C1–C4 implementation and dependency/grant audit were preparation evidence only. **This historical status is superseded by the two 2026-12-02 application-identity attempts and final successful bounded result in §9.**
 
-Before a future C-01 app-identity run, prepare and review a revised packet pinning the merged source `f5fdc90369c97d586a8ff453c77c28636b1f87a3`, wrapper blob `859a2c70619733125a3352acd3dd7f081527f97b`, test blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612`, preparation blob `587d7cb5ba1219cafbf6a8e4c433b39f962ebab7`, runner, image, command, fixture, identity, evidence outputs, and cleanup requirements. The wrapper's explicit app-identity mode also performs a pre-Run-ID source compatibility check. Ordinary CI's skip is not execution evidence. A separate explicit authorization naming the exact packet and one invocation remains mandatory; no Run ID may be allocated and no evidence may be created before that authorization.
+The packet-preparation requirement recorded at that time was subsequently fulfilled by the revised, hash-pinned packet and wrapper recorded in §9. A separate explicit authorization was obtained for the one successful bounded invocation. The packet remains frozen; the consumed Run ID must not be reused, and no further C-01 invocation is authorized or needed for this acceptance.
 
-**Current disposition:** the original frozen CG-01 + C-01 bounded technical scope remains PASS for the exact paths actually executed, with the recorded limitations. C-01 application-session identity remains **not yet demonstrated**. Project state remains **Pre-R8-ready**; this preparation does not satisfy R8-ready entry or authorize any gated capability.
+**Historical disposition at the end of 2026-12-01:** C-01 application-session identity was not yet demonstrated; the project remained Pre-R8-ready. The current C-01 identity result and overall project disposition are recorded in §9 and later D6 reconciliation.
+
+
+## 9. Current-source execution reconciliation (2026-12-02)
+
+This section supersedes the initial all-INCONCLUSIVE status in the document header and the earlier execution table only as to the current bounded result. Historical records and their original dispositions remain unchanged.
+
+- **CG-01:** Revision 9 bounded application-identity execution passed on 2026-12-01; actual application Session was `watch_test_app`. See `docs/testing.md`, “CG-01 Revision 9 application-identity execution — PASS”.
+- **C-01 failed application-identity attempt:** Run ID `R8IT-C01-20261202T092815Z-9bb7524c`; actual application Session was `watch_test_app`; the Plan INSERT failed because the disposable role's column-level grant omitted `stopped_reason` and `successor_plan_id`. This remains **FAIL** and its Run ID/evidence are immutable.
+- **C-01 successful application-identity attempt:** Run ID `R8IT-C01-20261202T105559Z-906e9237`; frozen scenario source `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; mainline baseline/provisioner source `a092b8c035db30343c11eddf8cc724a0d8f828f0`; packet blob `2bc80fcc2de255d6f247330acea0db799b6a832b`; wrapper blob `9c8ab8c15607d2c8305d560efeab005715241378`; provisioner blob `1e555057c36f0698091667d88c731bdd572ffb32`; test blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612`; runner blob `041494253fca55a6d11207d04d55d9959a5fc0b3`. Actual application `session_user` and `current_user` were both `watch_test_app`; disposable PostgreSQL 16.16 and Alembic head/current `0020_rw4_task_identity`; targeted test **1 passed**; static checks and cleanup passed.
+- The successful run's metadata/raw-transcript/sanitized-excerpt SHA-256 values are recorded in `docs/testing.md` and were independently recomputed by the Operator. Evidence remains local and unchanged; no raw evidence files are committed.
+- **Interpreter qualification:** preflight observed Python 3.12.12, while `uv` ignored the mismatched active environment and used CPython 3.14.7. No Python 3.12.12 runtime-parity claim is made.
+
+The combined CG-01 + C-01 bounded technical scope is now **PASS for the exact frozen paths and stated limitations**. This updates technical evidence disposition only. It does not widen the two-scenario scope, close every integrated failure/concurrency cross-product, establish production host/deployment, or authorize R8-ready entry, formal/scored R8, or another execution. C-02 and retained-experience/retrieval remain deferred. The exact C-01 execution packet is a frozen, hash-pinned pre-execution artifact and is intentionally not edited to rewrite its historical authorization wording.
+
+
+## 10. D6 criterion-4 proof reconciliation and acceptance — 2026-12-02
+
+**Decision:** the Operator accepted the compositional proof-acceptance rule for the frozen CG-01 + C-01 scope. Criterion 4 is therefore **SATISFIED for these bounded paths**, with the limitations below. This is a scope-bounded proof disposition, not a claim that every negative/failure/concurrency combination has been integrated into one scenario.
+
+### 10.1 Five-obligation claim-to-proof map
+
+| Proof obligation | Integrated scenario evidence | Supporting component/regression evidence | Accepted assessment and boundary |
+|---|---|---|---|
+| Team/domain isolation | CG-01 and C-01 assert same-Team ownership for their exercised Thread, Task, Hypothesis, Signal and EvidenceLink relationships. C-01 asserts the exact source/Snapshot provenance chain. | `test_cross_team_hypothesis_signal_and_snapshot_references_fail_closed`; `test_cross_team_thread_reference_is_rejected_at_task_admission`; exact Team/action grant tests. | **Satisfied for exercised operations.** Foreign references and authorization mismatches fail closed at their owning service/admission boundaries. No claim about unexercised production host boundaries. |
+| Provenance | CG-01 verifies fixture-seeded Signal/Snapshot evidence; C-01 verifies PlanAction-backed configured source identity, pinned policy, fake fetch, Signal/Snapshot bytes/hash, Task attribution, and exact quote/offset/hash EvidenceLink. | Plan/PlanAction provenance and policy tests; dispatcher source-identity tests; ingestion hash, attribution and rejection tests; WorldMemory quote/hash/offset tests. | **Satisfied for frozen paths.** CG-01's source is a fixture prerequisite; C-01 proves the configured-source intake composition. Neither establishes source truth or relevance. |
+| Safe rejection / abstention | The frozen paths verify their accepted successful operation and do not claim general model-driven abstention. | Cross-Team/wrong-domain, wrong grant/action, unconfigured source, invalid hash, invalid quote/offset, and conflicting idempotency-key rejection tests. | **Satisfied for the rejection contracts relied upon by this scope.** No model uncertainty, retrieval abstention, or autonomous triage claim is made. |
+| Atomicity | Integrated tests verify terminal state, Outcome/Event cardinality and successful commit behavior at the selected boundaries. | `test_database_failure_rolls_back_the_entire_valid_proposal_set`; `test_database_failure_rolls_back_signal_and_success_event`; TaskRuntime rollback/recovery tests. | **Satisfied compositionally at the relied-upon transaction boundaries.** Source intake and Operator update are distinct commits; a later Operator failure must not roll back an already committed intake. |
+| Replay / concurrency | CG-01 and C-01 assert exact replay identity and no duplicate writes; C-01 rechecks request/commit/completion cardinality after replay. | Same-Task ingestion replay; Operator idempotency/conflicting-key tests; identical-request and competing-transition concurrency tests in the service suites. | **Satisfied compositionally for the exercised contracts.** A concurrent end-to-end C-01 journey and every possible interleaving are not claimed. |
+
+### 10.2 Evidence layers and acceptance rule
+
+Criterion 4 is evaluated using four complementary evidence layers:
+
+1. **Integrated scenario assertions** establish the intended successful journey, persisted end state, provenance, and exact replay behavior for each frozen path.
+2. **Component/regression tests** establish rejection, isolation, rollback, recovery, idempotency and concurrency contracts at the service or transaction boundary that owns each invariant.
+3. **Disposable PostgreSQL execution** establishes the database behavior relied upon by the selected paths, including the exercised constraints, transactions, role boundary and locking behavior.
+4. **Execution/evidence records** bind the accepted observations to exact source/test pins, Run IDs, transcript integrity and cleanup. The C-01 wrapper manifest is not a complete database-state export; detailed persisted assertions belong to the pinned scenario test.
+
+A proof is sufficient when every invariant actually relied upon by CG-01/C-01 maps to an assertion or existing component proof at its owning boundary, and the combined evidence does not depend on an unproven behavior. An exhaustive cross-product is not a default requirement. Add integrated failure injection only when a concrete, scope-relevant invariant is not established by the existing boundary proofs or when a future change moves/combines transaction boundaries.
+
+### 10.3 Explicit residual limitations
+
+- No complete integrated negative/failure/concurrency cross-product is claimed.
+- No concurrent full C-01 intake-to-Operator journey is claimed.
+- The source-intake commit and Operator-update commit are separate transaction boundaries; they must not be represented as one atomic transaction.
+- No model-driven abstention, retrieval/Context, Team Experience use, SignalDisposition/triage, Thread creation/reactivation, live provider, cross-origin canonicalization, production host/runtime, treatment effect or scored RWN-01 capability is established.
+- The C-01 wrapper manifest does not independently reconstruct every persisted database assertion; the frozen test owns the detailed database assertions.
+- Historical FAIL/INCONCLUSIVE execution records remain immutable.
+
+**Criterion-4 disposition:** **SATISFIED for the exact frozen CG-01 + C-01 technical scope, under the accepted compositional proof model and stated limitations.** This does not satisfy criterion 1, establish all six R8-ready entry criteria, authorize additional execution, or authorize an R8-ready transition. Project state remains **Pre-R8-ready**.
