@@ -1,6 +1,7 @@
 # R8-ready entry review and gap analysis
 
-**Review date:** 2026-12-01  
+**Latest reconciliation:** 2026-12-02 — see §7; the 2026-12-01 assessment below is retained as a historical checkpoint.  
+**Review date (historical baseline):** 2026-12-01  
 **Repository review baseline:** `main` at `a77b682dc374dc7fb0d678df18e8e60f79772421`  
 **Relevant implementation baselines:** CG-01/C-01 bounded technical scope and December 1 execution records in `docs/testing.md`; C-01 application-identity preparation merged by PR #268 at `f5fdc90369c97d586a8ff453c77c28636b1f87a3`; C-01 execution-packet/wrapper reconciliation merged by PR #269 at `a77b682dc374dc7fb0d678df18e8e60f79772421`.  
 **Disposition:** R8-ready entry criteria are **not satisfied**. Project remains **Pre-R8-ready**. This document is an evidence-based assessment and sequenced proposal, not implementation, scenario-execution, database-mutation, or state-transition authorization.
@@ -113,3 +114,45 @@ The next technical action is a review of the merged C-01 application-identity ex
 Do not run the scenario merely to repair historical records. Do not merge PR #222 as a shortcut. Do not implement production grants, persistent role changes, or physical RW4-1 DDL under this report.
 
 The project remains **Pre-R8-ready** until all applicable entry criteria are evidenced and the Operator separately authorizes the state transition.
+
+
+## 7. Post-execution reassessment — 2026-12-02
+
+**Repository baseline:** `main` at `a092b8c035db30343c11eddf8cc724a0d8f828f0`.  
+**Evidence source:** the immutable C-01 execution records in `docs/testing.md`, the current-source scope/proof reconciliation, and the Path A capability matrix.  
+**Disposition:** **Pre-R8-ready. R8-ready entry criteria are not all satisfied.** This section supersedes stale C-01 application-identity statements and the 2026-12-01 criterion scores; it does not rewrite that historical review.
+
+### 7.1 Updated six-criterion assessment
+
+| # | R8-ready entry requirement | Current assessment | Evidence and remaining gap |
+|---|---|---|---|
+| 1 | Frozen, bounded R8-ready scope and explicit authorization for the implementation/test slice | **PARTIAL** | CG-01 + C-01 technical scope and exact bounded test paths remain frozen; their individual executions were separately authorized. This does not itself establish the complete controlled R8-ready scope decision or authorize the R8-ready state transition. |
+| 2 | Runnable end-to-end path through the shared authority boundary | **SATISFIED for the selected in-process technical paths** | CG-01 Revision 9 and C-01 application-identity paths both passed for their exact frozen in-process paths. No production host/deployment claim is made. |
+| 3 | Focused tests and real-PostgreSQL proofs for relied-upon invariants | **SATISFIED for the bounded paths** | Both selected paths passed focused tests against disposable PostgreSQL. C-01 used actual `watch_test_app` application sessions; the effective `plans` INSERT privilege set was exactly the 13-column allow-list with no table-level INSERT. Alembic head/current were `0020_rw4_task_identity`. This is a disposable test identity proof, not production grants or deployment. |
+| 4 | Team/domain isolation, provenance, safe rejection/abstention, atomicity, and replay for exercised operations | **PARTIAL** | The frozen tests and existing component proofs cover the exercised same-Team/domain, source/Snapshot/EvidenceLink provenance, Task lifecycle, exact replay, and no-TeamExperience behavior. Remaining negative/failure/concurrency cross-products are not all integrated end-to-end. The wrapper manifest does not independently reconstruct all persisted database assertions; the frozen scenario test owns detailed DB assertions. |
+| 5 | Reproducible fixtures/baseline/logs/results, exact tested SHA, verified disposable DB cleanup | **SATISFIED for the bounded runs, with interpreter qualification** | C-01 Run ID `R8IT-C01-20261202T105559Z-906e9237` records exact packet/wrapper/provisioner/test/runner/scenario pins, metadata, raw transcript and sanitized excerpt; the Operator independently recomputed all three artifact hashes and they match metadata. Disposable container/anonymous-volume cleanup, environment restoration, and worktree cleanup passed. Preflight observed Python 3.12.12, while `uv` actually used CPython 3.14.7; no 3.12.12 runtime-parity claim is made. |
+| 6 | Unimplemented Full Design requirements and known limitations documented | **SATISFIED for the selected scope** | Path A deferrals, retrieval/Context and attribution boundaries, SignalDisposition/triage, RW-5, production host/runtime, live providers, RWN-01, treatment/scoring, and known proof limitations remain documented and gated. |
+
+### 7.2 C-01 identity and privilege disposition
+
+The C-01 application-identity gap is closed for the frozen one-source path. The successful Run ID is `R8IT-C01-20261202T105559Z-906e9237`; actual application `session_user` and `current_user` were both `watch_test_app`. The exact disposable Plan INSERT privilege preflight passed. The earlier Run ID `R8IT-C01-20261202T092815Z-9bb7524c` remains **FAIL** due to the missing `stopped_reason` and `successor_plan_id` column grants. PR #271 corrected the disposable grant and exact schema-derived test; PR #272 corrected and pinned the provisioner staging/preflight path. Neither correction rewrites the failed run.
+
+The successful C-01 result uses frozen scenario source `f5fdc90369c97d586a8ff453c77c28636b1f87a3`, packet blob `2bc80fcc2de255d6f247330acea0db799b6a832b`, wrapper blob `9c8ab8c15607d2c8305d560efeab005715241378`, provisioner blob `1e555057c36f0698091667d88c731bdd572ffb32`, test blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612`, and runner blob `041494253fca55a6d11207d04d55d9959a5fc0b3`. The provisioner was sourced from mainline baseline `a092b8c035db30343c11eddf8cc724a0d8f828f0`. The full execution and SHA-256 record is in `docs/testing.md`.
+
+### 7.3 Remaining proof and decision gaps
+
+- The frozen CG-01 + C-01 scope is a bounded technical scope, not yet the full controlled R8-ready scope/transition decision. Criterion 1 remains partial until that distinct decision and authorization are recorded.
+- Criterion 4 remains partial: component/regression coverage exists, but the bounded scenario executions do not establish every integrated negative, failure-injection, and concurrency interleaving. Do not expand scope or duplicate tests speculatively; map a concrete relied-upon invariant to its current proof before deciding whether a new proof is necessary.
+- The C-01 wrapper records selected observations and provenance but is not a complete database-state export. Detailed persisted Signal/Snapshot/EvidenceLink assertions are owned by the frozen, pinned scenario test.
+- CPython 3.14.7 is the interpreter used by `uv`; Python 3.12.12 was only the preflight/host observation. If 3.12.12 parity becomes a requirement, it needs a separately reviewed environment correction and new authorization before another scenario run.
+- Historical C-01 and CG-01 FAIL/INCONCLUSIVE records remain immutable. No attempt is authorized to reconstruct or rerun them.
+
+### 7.4 Sequenced path from this review
+
+1. **Reconcile and freeze the current evidence baseline** across `docs/testing.md`, the scope/proof freeze, capability matrix, this gap analysis, and `PLAN.md`. Preserve the exact Run IDs, pins, evidence hashes, cleanup, and interpreter qualification.
+2. **Resolve criterion 4 narrowly.** Map each invariant actually relied upon by the chosen controlled scope to its scenario assertion or existing component proof. Record only genuine missing proof obligations; do not assume a complete cross-product is required where the scope does not rely on it.
+3. **Make the separate controlled-scope decision.** Confirm whether the initial controlled R8-ready scope is exactly CG-01 + C-01, and record required/not-required/blocked capabilities and residual risks. This decision is not implicit in technical PASS evidence.
+4. **Reassess all six criteria against the chosen scope.** Retain explicit evidence and limitations. No automatic state transition follows from a revised table.
+5. **Request a separate R8-ready transition authorization only if every applicable entry criterion is supported.** Record the exact baseline and explicit decision in `PLAN.md` before any transition.
+
+No scenario execution, Run ID allocation, evidence creation, production/persistent DB operation, migration/grant/role change, live provider, retrieval/Context, SignalDisposition/triage, treatment/scoring, or R8-ready transition is authorized by this reconciliation. The project remains **Pre-R8-ready**.
