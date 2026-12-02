@@ -19,7 +19,7 @@ The Operator selected and confirmed:
 | Scope | **Frozen CG-01 + C-01** | Do not add C-02, retrieval/Context, triage, Thread lifecycle expansion or other capabilities. |
 | Immediate authorization | **Planning and documentation only** | Prepare/reconcile this plan. No execution packet activation, Run ID allocation, evidence creation, scenario invocation or environment mutation. |
 
-These decisions settle the R8-S1 planning choices. They do not satisfy all R8-ready entry criteria and do not authorize an R8-ready state transition.
+These decisions settle the R8-S1 planning choices. They do not satisfy all R8-ready entry criteria and do not authorize an R8-ready state transition. R8-S5 subsequently granted the separate state-transition authorization for this exact bounded scope; that later authorization does not change this protocol's planning-only execution boundary.
 
 ## 2. Objective and test questions
 
