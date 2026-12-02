@@ -2,7 +2,7 @@
 
 **Status:** Source audit complete; no production host exists in the current repository. The Operator has accepted the identity-model decision: one shared core application login for the first deployable application, with indexer separation deferred unless a genuine independent worker boundary is introduced. This document records what the source can and cannot prove. It does not create that host or authorize grants.
 
-**Audited source baseline:** PR #222 branch at the time of this audit, based on main `c648892e4896113700c8103397be01c11c0d22ed`. The identity decision is recorded in `rw4-1b-f1-deployment-identity-model-proposal.md`.
+**Audited source baseline:** `main` at `b7fc26a6814b17b77adb0820bf682baef92c1b5a`. The earlier PR #222 audit baseline is historical and is not used for current-source claims. The identity decision is recorded in `rw4-1b-f1-deployment-identity-model-proposal.md`.
 
 ## 1. Executive finding
 
