@@ -10,7 +10,7 @@
 
 The selected CG-01 and C-01 paths have a bounded technical PASS for the exact frozen paths and recorded limitations. The December 1 runs each passed behavioral and evidence-recording checks, and their raw-transcript and sanitized-excerpt hashes were independently verified against their metadata. Their outcomes do not rewrite any earlier attempt.
 
-A distinct C-01 application-identity path has since been prepared and merged. PR #268 adds opt-in C-01 application-session wiring and wrapper support; PR #269 corrects the wrapper's executable-source and packet pins and adds a proposed execution packet. **That C-01 path has not been executed under `watch_test_app`.** The December 1 C-01 run used bootstrap `watch_test`; its runner-level `APP_TEST_DATABASE_ROLE_OBSERVATION` is not proof of the identity used by C-01 application sessions.
+A distinct C-01 application-identity path has since been prepared and merged. PR #268 adds opt-in C-01 application-session wiring and wrapper support; PR #269 corrects the wrapper's executable-source and packet pins and adds a proposed execution packet. **As of this 2026-12-01 review, that C-01 path had not yet been executed under `watch_test_app`; this historical statement is superseded by the 2026-12-02 reassessment in §7.** The December 1 C-01 run used bootstrap `watch_test`; its runner-level `APP_TEST_DATABASE_ROLE_OBSERVATION` is not proof of the identity used by C-01 application sessions.
 
 The six R8-ready entry criteria therefore remain a mixed assessment, not a pass. In particular, the first controlled-testing scope and transition authorization remain separate decisions, C-01's application-session privilege boundary is unproven, and historical evidence dispositions remain immutable.
 
