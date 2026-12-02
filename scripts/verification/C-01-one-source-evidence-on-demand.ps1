@@ -3,6 +3,8 @@ param(
     [string]$EvidenceRoot,
     [Parameter(Mandatory = $true)]
     [string]$AuthorizedWrapperBlobSha,
+    [Parameter(Mandatory = $true)]
+    [string]$AuthorizedExecutionPacketBlobSha,
     [switch]$UseApplicationTestIdentity
 )
 
@@ -10,10 +12,11 @@ $ErrorActionPreference = 'Stop'
 $RepositoryPath = 'abtn/Watch-Architecture-Rev2'
 $ExpectedOriginPath = '/abtn/Watch-Architecture-Rev2'
 $SourceSha = 'f5fdc90369c97d586a8ff453c77c28636b1f87a3'
-$PacketPath = 'docs/development/r8-ready-c01-one-source-scenario-freeze.md'
-$PacketBlobSha = 'f1e7c13e653ac3f02eab67411bee899fd0ec2859'
+$ScenarioFreezePath = 'docs/development/r8-ready-c01-one-source-scenario-freeze.md'
+$ScenarioFreezeBlobSha = 'f1e7c13e653ac3f02eab67411bee899fd0ec2859'
+$ExecutionPacketPath = 'docs/development/c01-application-identity-execution-packet.md'
 $PreparationPath = 'docs/development/c01-application-identity-preparation.md'
-$PreparationBlobSha = '587d7cb5ba1219cafbf6a8e4c433b39f962ebab7'
+$PreparationBlobSha = '4694f792c3dfe5ea56e699362123864395faf5be'
 $TestPath = 'tests/test_c01_intake_to_operator_update.py'
 $TestBlobSha = '7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612'
 $RunnerPath = 'scripts/test-disposable-postgres.ps1'
@@ -38,6 +41,14 @@ function Assert-Blob {
     param([string]$Path, [string]$Expected)
     $actual = Get-GitValue @('rev-parse', "HEAD:$Path")
     if ($actual -cne $Expected) { throw "Pinned blob mismatch for $Path. Expected $Expected; observed $actual." }
+}
+
+function Assert-AuthorizedExecutionPacket {
+    param([string]$Path, [string]$Expected)
+    if ($Expected -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'AuthorizedExecutionPacketBlobSha must be an exact 40-character lowercase Git blob SHA.'
+    }
+    Assert-Blob -Path $Path -Expected $Expected
 }
 
 function Test-C01WorktreeRegistered {
@@ -84,6 +95,9 @@ function Get-C01FailureSummary {
 if ($AuthorizedWrapperBlobSha -cnotmatch '^[0-9a-f]{40}$') {
     throw 'AuthorizedWrapperBlobSha must be an exact 40-character lowercase Git blob SHA.'
 }
+if ($AuthorizedExecutionPacketBlobSha -cnotmatch '^[0-9a-f]{40}$') {
+    throw 'AuthorizedExecutionPacketBlobSha must be an exact 40-character lowercase Git blob SHA.'
+}
 if ($null -eq (Get-Command git -ErrorAction SilentlyContinue) -or
     $null -eq (Get-Command docker -ErrorAction SilentlyContinue) -or
     $null -eq (Get-Command uv -ErrorAction SilentlyContinue) -or
@@ -117,7 +131,8 @@ if (@(& git status --porcelain).Count -ne 0) { throw 'Worktree must be clean.' }
 if ((Get-GitValue @('rev-parse', "$SourceSha^{commit}")) -cne $SourceSha) { throw 'Pinned C-01 source commit is unavailable.' }
 & git merge-base --is-ancestor $SourceSha HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Pinned C-01 source is not an ancestor of current main.' }
-Assert-Blob $PacketPath $PacketBlobSha
+Assert-Blob $ScenarioFreezePath $ScenarioFreezeBlobSha
+Assert-AuthorizedExecutionPacket -Path $ExecutionPacketPath -Expected $AuthorizedExecutionPacketBlobSha
 Assert-Blob $PreparationPath $PreparationBlobSha
 Assert-Blob $TestPath $TestBlobSha
 Assert-Blob $RunnerPath $RunnerBlobSha
@@ -207,7 +222,9 @@ try {
     Write-EvidenceLine "REPOSITORY=$RepositoryPath"
     Write-EvidenceLine "MAIN_HEAD=$head"
     Write-EvidenceLine "EXECUTABLE_SOURCE_SHA=$SourceSha"
-    Write-EvidenceLine "PACKET_BLOB_SHA=$PacketBlobSha"
+    Write-EvidenceLine "EXECUTION_PACKET_PATH=$ExecutionPacketPath"
+    Write-EvidenceLine "EXECUTION_PACKET_BLOB_SHA=$AuthorizedExecutionPacketBlobSha"
+    Write-EvidenceLine "SCENARIO_FREEZE_BLOB_SHA=$ScenarioFreezeBlobSha"
     Write-EvidenceLine "PREPARATION_BLOB_SHA=$PreparationBlobSha"
     Write-EvidenceLine "TEST_BLOB_SHA=$TestBlobSha"
     Write-EvidenceLine "RUNNER_BLOB_SHA=$RunnerBlobSha"
@@ -324,6 +341,15 @@ $manifest = $null
 try {
     if ($failure) { throw $failure }
     if ($runnerExitCode -ne 0) { throw "Runner exit code was not zero: $runnerExitCode" }
+    foreach ($expectedLine in @(
+        "EXECUTION_PACKET_PATH=$ExecutionPacketPath",
+        "EXECUTION_PACKET_BLOB_SHA=$AuthorizedExecutionPacketBlobSha",
+        "SCENARIO_FREEZE_BLOB_SHA=$ScenarioFreezeBlobSha"
+    )) {
+        if (@($lines | Where-Object { $_ -ceq $expectedLine }).Count -ne 1) {
+            throw "Execution provenance marker missing or duplicated: $expectedLine"
+        }
+    }
     foreach ($prefix in @('MIGRATION_DATABASE_ROLE_OBSERVATION=','TEST_DATABASE_ROLE_OBSERVATION=','APP_TEST_DATABASE_ROLE_OBSERVATION=')) {
         $matches = @($lines | Where-Object { $_.StartsWith($prefix,[StringComparison]::Ordinal) })
         if ($matches.Count -ne 1) { throw "Expected exactly one $prefix observation; found $($matches.Count)." }
@@ -390,7 +416,7 @@ catch { $validationFailure = $_.ToString() }
 
 $rawHash = (Get-FileHash -LiteralPath $RawTranscript -Algorithm SHA256).Hash
 $excerptPatterns = @(
-    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|PACKET_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_ON_DEMAND_EXECUTION_GATE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
+    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|EXECUTION_PACKET_PATH|EXECUTION_PACKET_BLOB_SHA|SCENARIO_FREEZE_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_ON_DEMAND_EXECUTION_GATE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
     '^(MIGRATION_DATABASE_ROLE_OBSERVATION|TEST_DATABASE_ROLE_OBSERVATION|APP_TEST_DATABASE_ROLE_OBSERVATION|APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD|ALEMBIC_CURRENT|R8_IDENTITY_MANIFEST)=',
     '^Disposable container:',
     '^Running targeted pytest selection:',
@@ -404,7 +430,9 @@ $excerptHash = (Get-FileHash -LiteralPath $excerptPath -Algorithm SHA256).Hash
 $metadata = @(
     "RUN_ID=$runId",
     "EXECUTABLE_SOURCE_SHA=$SourceSha",
-    "PACKET_BLOB_SHA=$PacketBlobSha",
+    "EXECUTION_PACKET_PATH=$ExecutionPacketPath",
+    "EXECUTION_PACKET_BLOB_SHA=$AuthorizedExecutionPacketBlobSha",
+    "SCENARIO_FREEZE_BLOB_SHA=$ScenarioFreezeBlobSha",
     "PREPARATION_BLOB_SHA=$PreparationBlobSha",
     "TEST_BLOB_SHA=$TestBlobSha",
     "RUNNER_BLOB_SHA=$RunnerBlobSha",
