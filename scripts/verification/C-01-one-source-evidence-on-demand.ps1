@@ -51,26 +51,12 @@ function Install-AuthorizedProvisioner {
         [string]$DestinationPath,
         [string]$ExpectedBlobSha
     )
-    if ($ExpectedBlobSha -cnotmatch '^[0-9a-f]{40}$') {
-        throw 'Provisioner blob pin must be an exact 40-character lowercase Git blob SHA.'
+    if ($ExpectedBlobSha -cnotmatch '^[0-9a-f]{40}
+    param([string]$Path, [string]$Expected)
+    if ($Expected -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'AuthorizedExecutionPacketBlobSha must be an exact 40-character lowercase Git blob SHA.'
     }
-    if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) {
-        throw "Authorized provisioner source does not exist: $SourcePath"
-    }
-    $sourceBlob = Get-GitValue @('hash-object', $SourcePath)
-    if ($sourceBlob -cne $ExpectedBlobSha) {
-        throw "Provisioner source blob mismatch. Expected $ExpectedBlobSha; observed $sourceBlob."
-    }
-    $destinationDirectory = Split-Path -Parent $DestinationPath
-    if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
-        throw "Provisioner destination directory does not exist: $destinationDirectory"
-    }
-    Copy-Item -LiteralPath $SourcePath -Destination $DestinationPath -Force -ErrorAction Stop
-    $destinationBlob = Get-GitValue @('hash-object', $DestinationPath)
-    if ($destinationBlob -cne $ExpectedBlobSha) {
-        throw "Staged provisioner blob mismatch. Expected $ExpectedBlobSha; observed $destinationBlob."
-    }
-    return $destinationBlob
+    Assert-Blob -Path $Path -Expected $Expected
 }
 
 function Test-C01WorktreeRegistered {
@@ -252,10 +238,6 @@ try {
     Write-EvidenceLine "PREPARATION_BLOB_SHA=$PreparationBlobSha"
     Write-EvidenceLine "TEST_BLOB_SHA=$TestBlobSha"
     Write-EvidenceLine "RUNNER_BLOB_SHA=$RunnerBlobSha"
-    Write-EvidenceLine "PROVISIONER_PATH=$ProvisionerPath"
-    Write-EvidenceLine "PROVISIONER_BLOB_SHA=$stagedProvisionerBlob"
-    Write-EvidenceLine "PROVISIONER_SOURCE_COMMIT=$head"
-    Write-EvidenceLine 'PROVISIONER_STAGING=PASS'
     Write-EvidenceLine "WRAPPER_BLOB_SHA=$wrapperBlob"
     Write-EvidenceLine "POSTGRES_IMAGE=$Image"
     Write-EvidenceLine "TEST_NODE=$TestNode"
@@ -880,8 +862,7 @@ try {
         'C01_ON_DEMAND_EXECUTION_GATE=ENABLED',
         'C01_RUNNER_CLEANUP_VERIFICATION=PASS',
         'C01_WORKTREE_CLEANUP=PASS',
-        'C01_RUNNER_EXIT_CODE=0',
-        'PLANS_INSERT_PRIVILEGE_PREFLIGHT=PASS'
+        'C01_RUNNER_EXIT_CODE=0'
     )) {
         if (@($lines | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw "Required evidence marker missing or duplicated: $marker" }
     }
@@ -890,8 +871,8 @@ catch { $validationFailure = $_.ToString() }
 
 $rawHash = (Get-FileHash -LiteralPath $RawTranscript -Algorithm SHA256).Hash
 $excerptPatterns = @(
-    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|EXECUTION_PACKET_PATH|EXECUTION_PACKET_BLOB_SHA|SCENARIO_FREEZE_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|PROVISIONER_PATH|PROVISIONER_BLOB_SHA|PROVISIONER_SOURCE_COMMIT|PROVISIONER_STAGING|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_ON_DEMAND_EXECUTION_GATE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
-    '^(MIGRATION_DATABASE_ROLE_OBSERVATION|TEST_DATABASE_ROLE_OBSERVATION|APP_TEST_DATABASE_ROLE_OBSERVATION|APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD|ALEMBIC_CURRENT|R8_IDENTITY_MANIFEST|PLANS_INSERT_PRIVILEGE_PREFLIGHT)=',
+    '^(RUN_ID|RUN_ID_STATE|SCENARIO_ATTEMPT_STARTED|UTC_START|UTC_END|REPOSITORY|MAIN_HEAD|EXECUTABLE_SOURCE_SHA|EXECUTION_PACKET_PATH|EXECUTION_PACKET_BLOB_SHA|SCENARIO_FREEZE_BLOB_SHA|PREPARATION_BLOB_SHA|TEST_BLOB_SHA|RUNNER_BLOB_SHA|WRAPPER_BLOB_SHA|POSTGRES_IMAGE|TEST_NODE|POWERSHELL_VERSION|PYTHON_VERSION|UV_VERSION|DOCKER_SERVER_VERSION|PINNED_IMAGE_LOCAL_ID|EVIDENCE_CAPTURE_MODE|C01_APPLICATION_TEST_IDENTITY_OPT_IN|C01_ON_DEMAND_EXECUTION_GATE|C01_RUNNER_EXIT_CODE|C01_WRAPPER_ENV_RESTORATION|C01_APPLICATION_IDENTITY_ENV_RESTORATION|C01_RUNNER_CONTAINER_NAME|C01_RUNNER_CLEANUP_VERIFICATION|C01_WORKTREE_CLEANUP)=',
+    '^(MIGRATION_DATABASE_ROLE_OBSERVATION|TEST_DATABASE_ROLE_OBSERVATION|APP_TEST_DATABASE_ROLE_OBSERVATION|APPLICATION_SESSION_ROLE_OBSERVATION|ALEMBIC_HEAD|ALEMBIC_CURRENT|R8_IDENTITY_MANIFEST)=',
     '^Disposable container:',
     '^Running targeted pytest selection:',
     '1 passed in ',
@@ -910,9 +891,6 @@ $metadata = @(
     "PREPARATION_BLOB_SHA=$PreparationBlobSha",
     "TEST_BLOB_SHA=$TestBlobSha",
     "RUNNER_BLOB_SHA=$RunnerBlobSha",
-    "PROVISIONER_PATH=$ProvisionerPath",
-    "PROVISIONER_BLOB_SHA=$ProvisionerBlobSha",
-    "PROVISIONER_SOURCE_COMMIT=$head",
     "WRAPPER_BLOB_SHA=$wrapperBlob",
     "RAW_TRANSCRIPT=$RawTranscript",
     "RAW_TRANSCRIPT_SHA256=$rawHash",

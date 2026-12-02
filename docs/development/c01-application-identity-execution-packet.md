@@ -15,7 +15,7 @@
 | Executable scenario test | `tests/test_c01_intake_to_operator_update.py`, blob `7bedc5ee243f5c12b6e5f8aa26a9b69d23d91612` |
 | Disposable runner | `scripts/test-disposable-postgres.ps1`, blob `041494253fca55a6d11207d04d55d9959a5fc0b3` (from frozen scenario source) |
 | Disposable application provisioner | `scripts/provision_disposable_test_app.py`, blob `1fc0ff027b80034086743a49dbafb3ed30273cdf` (from verified `main`, copied into the detached scenario worktree after hash verification) |
-| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `9f0390beabec9af16aa24592608fcf7799a985d4` |
+| On-demand wrapper | `scripts/verification/C-01-one-source-evidence-on-demand.ps1`, blob `09f01cb64095180e111bcccafe4bb9a52810e484` |
 | Test node | `tests/test_c01_intake_to_operator_update.py::test_c01_configured_source_intake_then_operator_update` |
 | PostgreSQL image | `pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 
