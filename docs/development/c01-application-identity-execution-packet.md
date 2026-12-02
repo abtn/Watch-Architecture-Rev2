@@ -39,7 +39,7 @@ Run from the clean repository root on `main`, after this wrapper-pin correction 
 $ErrorActionPreference = 'Stop'
 & .\scripts\verification\C-01-one-source-evidence-on-demand.ps1 `
     -EvidenceRoot "$env:LOCALAPPDATA\Watch-Project\Evidence\C-01" `
-    -AuthorizedWrapperBlobSha '<merged wrapper blob SHA>' `
+    -AuthorizedWrapperBlobSha '7f343ef199b3378127f6aaf9baeded6b2cf42c00' `
     -AuthorizedExecutionPacketBlobSha '<exact execution-packet blob SHA supplied by the authorizing operator>' `
     -UseApplicationTestIdentity
 ```
