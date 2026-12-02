@@ -50,12 +50,11 @@ if ($wrapperParseErrors.Count -gt 0) {
 $packetParameter = $wrapperAst.ParamBlock.Parameters | Where-Object {
     $_.Name.VariablePath.UserPath -ceq 'AuthorizedExecutionPacketBlobSha'
 }
-if (@($packetParameter).Count -ne 1 -or
-    -not @($packetParameter.Attributes | Where-Object {
-        $_ -is [System.Management.Automation.Language.AttributeAst] -and
-        $_.TypeName.FullName -ceq 'Parameter' -and
-        $_.NamedArguments | Where-Object { $_.ArgumentName -ceq 'Mandatory' -and $_.Argument.Extent.Text -ceq '$true' }
-    }).Count) {
+$mandatoryPacketParameter = @($packetParameter.Attributes | Where-Object {
+    $_.TypeName.FullName -ceq 'Parameter' -and
+    $_.Extent.Text -match 'Mandatory\s*=\s*\$true'
+})
+if (@($packetParameter).Count -ne 1 -or $mandatoryPacketParameter.Count -ne 1) {
     throw 'AuthorizedExecutionPacketBlobSha must be a mandatory wrapper parameter.'
 }
 $packetCheckCall = @($wrapperAst.EndBlock.Statements | ForEach-Object {
