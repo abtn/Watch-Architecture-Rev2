@@ -42,7 +42,7 @@ $pinAssignment = $ast.Find(
     $true
 )
 if ($null -eq $pinAssignment -or
-    $pinAssignment.Right.SafeGetValue() -cne $provisionerPin) {
+    $pinAssignment.Right.Extent.Text -cne "'$provisionerPin'") {
     throw 'Wrapper does not pin the reviewed mainline provisioner blob.'
 }
 $installCalls = @(
