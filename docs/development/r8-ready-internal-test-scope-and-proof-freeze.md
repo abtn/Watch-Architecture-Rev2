@@ -194,3 +194,40 @@ This section supersedes the initial all-INCONCLUSIVE status in the document head
 - **Interpreter qualification:** preflight observed Python 3.12.12, while `uv` ignored the mismatched active environment and used CPython 3.14.7. No Python 3.12.12 runtime-parity claim is made.
 
 The combined CG-01 + C-01 bounded technical scope is now **PASS for the exact frozen paths and stated limitations**. This updates technical evidence disposition only. It does not widen the two-scenario scope, close every integrated failure/concurrency cross-product, establish production host/deployment, or authorize R8-ready entry, formal/scored R8, or another execution. C-02 and retained-experience/retrieval remain deferred. The exact C-01 execution packet is a frozen, hash-pinned pre-execution artifact and is intentionally not edited to rewrite its historical authorization wording.
+
+
+## 10. D6 criterion-4 proof reconciliation and acceptance — 2026-12-02
+
+**Decision:** the Operator accepted the compositional proof-acceptance rule for the frozen CG-01 + C-01 scope. Criterion 4 is therefore **SATISFIED for these bounded paths**, with the limitations below. This is a scope-bounded proof disposition, not a claim that every negative/failure/concurrency combination has been integrated into one scenario.
+
+### 10.1 Five-obligation claim-to-proof map
+
+| Proof obligation | Integrated scenario evidence | Supporting component/regression evidence | Accepted assessment and boundary |
+|---|---|---|---|
+| Team/domain isolation | CG-01 and C-01 assert same-Team ownership for their exercised Thread, Task, Hypothesis, Signal and EvidenceLink relationships. C-01 asserts the exact source/Snapshot provenance chain. | `test_cross_team_hypothesis_signal_and_snapshot_references_fail_closed`; `test_cross_team_thread_reference_is_rejected_at_task_admission`; exact Team/action grant tests. | **Satisfied for exercised operations.** Foreign references and authorization mismatches fail closed at their owning service/admission boundaries. No claim about unexercised production host boundaries. |
+| Provenance | CG-01 verifies fixture-seeded Signal/Snapshot evidence; C-01 verifies PlanAction-backed configured source identity, pinned policy, fake fetch, Signal/Snapshot bytes/hash, Task attribution, and exact quote/offset/hash EvidenceLink. | Plan/PlanAction provenance and policy tests; dispatcher source-identity tests; ingestion hash, attribution and rejection tests; WorldMemory quote/hash/offset tests. | **Satisfied for frozen paths.** CG-01's source is a fixture prerequisite; C-01 proves the configured-source intake composition. Neither establishes source truth or relevance. |
+| Safe rejection / abstention | The frozen paths verify their accepted successful operation and do not claim general model-driven abstention. | Cross-Team/wrong-domain, wrong grant/action, unconfigured source, invalid hash, invalid quote/offset, and conflicting idempotency-key rejection tests. | **Satisfied for the rejection contracts relied upon by this scope.** No model uncertainty, retrieval abstention, or autonomous triage claim is made. |
+| Atomicity | Integrated tests verify terminal state, Outcome/Event cardinality and successful commit behavior at the selected boundaries. | `test_database_failure_rolls_back_the_entire_valid_proposal_set`; `test_database_failure_rolls_back_signal_and_success_event`; TaskRuntime rollback/recovery tests. | **Satisfied compositionally at the relied-upon transaction boundaries.** Source intake and Operator update are distinct commits; a later Operator failure must not roll back an already committed intake. |
+| Replay / concurrency | CG-01 and C-01 assert exact replay identity and no duplicate writes; C-01 rechecks request/commit/completion cardinality after replay. | Same-Task ingestion replay; Operator idempotency/conflicting-key tests; identical-request and competing-transition concurrency tests in the service suites. | **Satisfied compositionally for the exercised contracts.** A concurrent end-to-end C-01 journey and every possible interleaving are not claimed. |
+
+### 10.2 Evidence layers and acceptance rule
+
+Criterion 4 is evaluated using four complementary evidence layers:
+
+1. **Integrated scenario assertions** establish the intended successful journey, persisted end state, provenance, and exact replay behavior for each frozen path.
+2. **Component/regression tests** establish rejection, isolation, rollback, recovery, idempotency and concurrency contracts at the service or transaction boundary that owns each invariant.
+3. **Disposable PostgreSQL execution** establishes the database behavior relied upon by the selected paths, including the exercised constraints, transactions, role boundary and locking behavior.
+4. **Execution/evidence records** bind the accepted observations to exact source/test pins, Run IDs, transcript integrity and cleanup. The C-01 wrapper manifest is not a complete database-state export; detailed persisted assertions belong to the pinned scenario test.
+
+A proof is sufficient when every invariant actually relied upon by CG-01/C-01 maps to an assertion or existing component proof at its owning boundary, and the combined evidence does not depend on an unproven behavior. An exhaustive cross-product is not a default requirement. Add integrated failure injection only when a concrete, scope-relevant invariant is not established by the existing boundary proofs or when a future change moves/combines transaction boundaries.
+
+### 10.3 Explicit residual limitations
+
+- No complete integrated negative/failure/concurrency cross-product is claimed.
+- No concurrent full C-01 intake-to-Operator journey is claimed.
+- The source-intake commit and Operator-update commit are separate transaction boundaries; they must not be represented as one atomic transaction.
+- No model-driven abstention, retrieval/Context, Team Experience use, SignalDisposition/triage, Thread creation/reactivation, live provider, cross-origin canonicalization, production host/runtime, treatment effect or scored RWN-01 capability is established.
+- The C-01 wrapper manifest does not independently reconstruct every persisted database assertion; the frozen test owns the detailed database assertions.
+- Historical FAIL/INCONCLUSIVE execution records remain immutable.
+
+**Criterion-4 disposition:** **SATISFIED for the exact frozen CG-01 + C-01 technical scope, under the accepted compositional proof model and stated limitations.** This does not satisfy criterion 1, establish all six R8-ready entry criteria, authorize additional execution, or authorize an R8-ready transition. Project state remains **Pre-R8-ready**.
