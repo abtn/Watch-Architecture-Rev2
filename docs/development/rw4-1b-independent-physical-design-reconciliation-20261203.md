@@ -12,7 +12,7 @@
 - Work-plan reconciliation: PR [#280](https://github.com/abtn/Watch-Architecture-Rev2/pull/280), `cfec28691166392793b46e9ddde3645b45fd90d5`.
 - Physical-DDL transfer and baseline correction: PR [#282](https://github.com/abtn/Watch-Architecture-Rev2/pull/282), squash merge `123a942dbfe6ead5481b0b87f0fc0c5cc1a35129`, merged from exact head `ba60375f46e5ad5c167a328a96f811c180d7874f`.
 - Open physical-DDL draft: PR [#222](https://github.com/abtn/Watch-Architecture-Rev2/pull/222), head `681b68bdf0e34a1cf3b01bcabb826c475917cb09`, based on `c648892e4896113700c8103397be01c11c0d22ed`.
-- Comparing PR #222's branch with current `main` reports **42 commits ahead / 58 behind**, with merge base `c648892e4896113700c8103397be01c11c0d22ed`. The branch is diverged and its PR metadata reports `mergeable=false`. Do not merge it as-is or treat its embedded F1 ledger as current.
+- Comparing PR #222's branch with current `main` reports **42 commits ahead / 59 behind**, with merge base `c648892e4896113700c8103397be01c11c0d22ed`. The branch is diverged and its PR metadata reports `mergeable=false`. Do not merge it as-is or treat its embedded F1 ledger as current.
 - The F1 source audit was performed against code baseline `b7fc26a6814b17b77adb0820bf682baef92c1b5a`. The subsequent PR #279 and #280 changes are documentation-only; no intervening application-source change was found in those merges. PR #279 corrected the two ingestion lock-ledger line references and refreshed the audit pointer. The code-derived inventory therefore remains applicable, but its source baseline must be stated rather than relabelled as a new code audit at `cfec286`.
 
 ### 1.2 Reviewed artifacts
