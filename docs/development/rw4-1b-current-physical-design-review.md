@@ -1,3 +1,5 @@
+> **Superseded status (2026-12-03):** This read-only review records the 2026-11-27 baseline and is retained for historical context. The current independent reconciliation is [RW4-1B independent physical-design reconciliation](rw4-1b-independent-physical-design-reconciliation-20261203.md), reviewed against `main` at `cfec28691166392793b46e9ddde3645b45fd90d5`. Its disposition is **NOT READY for physical-contract acceptance**; F1 remains open, F2 remains open/blocking, and F3/F4 require further lock-order and ORM-freshness reconciliation. No implementation is authorized.
+
 # RW4-1B — Current physical-design and proof review
 
 **Status:** Read-only source/design review completed on 2026-11-27. The existing physical design remains a proposal; this review does not accept exact DDL, close F1–F4, authorize RW4-1 implementation, or enable any SignalDisposition writes.
