@@ -37,12 +37,14 @@ The merged design's §13.6 explicitly carries forward PR #281's R1–R9 correcti
 | R1 — refresh PR #222 material and baselines | **Addressed in documentation** | The unique proposal is transferred to §13; historical and PR #282 reconciliation baselines are distinguished. |
 | R2 — external/untracked Thread writers | **Open / blocking** | Deployment owner must inventory and classify actual writers and credentials before matched writes. |
 | R3 — sorted Thread/Hypothesis locking | **Contract correction recorded** | Canonical helper integration and real PostgreSQL interleaving proof remain unimplemented/unproven. |
-| R4 — D4.2 Signal-lock placement | **Open** | D4.2 owner must specify mode, timing, ordering, and composition with KnowledgeIndexService, then prove both competing orders. |
+| R4 — D4.2 Signal-lock placement | **Open; proposal/status ambiguity identified** | Earlier D4.2 text proposes trailing sorted Signal `FOR SHARE` after the RW-5 Task/Team/Thread/Hypothesis locks and describes the KnowledgeIndexService `FOR UPDATE` interleaving, while §13.6 still calls placement unresolved. The trailing Signal step is therefore provisional, not an accepted owner contract. D4.2 owner must explicitly accept or revise its mode/order/timing and prove both competing orders. |
 | R5 — F3 domain trigger | **Open** | Complete PL/pgSQL, owner/security/search_path/grants, SQLSTATE and target-version two-session proofs remain absent. |
 | R6 — F4 ORM freshness | **Requirement recorded; proof open** | Refresh after lock acquisition and prove stale preloaded identity-map state cannot authorize a disposition. |
 | R7 — F1 lock/DML privileges | **Open** | Complete per-operation mapping and deployed-identity/effective-privilege evidence remain unavailable; no host is invented. |
 | R8 — exact migration/security/cutover proof | **Open** | Executable DDL, role manifest, rollback, topology, TRUNCATE/CASCADE and NOWAIT proofs remain outstanding. |
 | R9 — proof ownership | **Boundary reaffirmed** | D2, D3/D5, D4.1a, D4.2, RW-5 and D6 retain separate owners and gates. |
+
+**Specific cross-section reconciliation:** the earlier D4.2 finalization proposal describes a trailing sorted Signal `FOR SHARE` lock after the canonical RW-5 lock sequence, with a corresponding interleaving against KnowledgeIndexService Signal `FOR UPDATE`. §13.6 does not accept that proposal; it leaves the D4.2 placement unresolved. The only safe reading is that the trailing Signal lock remains a provisional D4.2 design candidate, not part of the RW-5 helper and not an accepted cross-writer lock contract. The D4.2 owner must explicitly confirm or replace it before the physical design can be accepted.
 
 PR #281's original branch is not a suitable merge base for this record: it is four commits behind current `main` and diverged. This report is being carried forward on a fresh branch based directly on the PR #282 merge commit. The original PR #281 remains an audit trail; it is not being merged as-is.
 
