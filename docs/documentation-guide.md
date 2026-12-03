@@ -60,7 +60,8 @@ Read when the task needs them:
 - docs/control-model.md — Revision 2 Control contract.
 - docs/invariants.md — non-negotiable system constraints.
 - docs/tasks.md — Task types, write scopes, and budgets. For RW work, its implementation-state audit and EvidenceLink contract section distinguish specified behavior from implemented behavior.
-- docs/development/llm-asm-runtime-engineering-lessons.md — non-normative external study mapping `llm.asm` runtime techniques to Watch's provider, Task, and Context boundaries, with future capacity, readiness, observability, and verification considerations. It does not change accepted design, current status, or implementation authorization.\n- docs/domains.md — domain-pack contracts and open domain questions.
+- docs/development/llm-asm-runtime-engineering-lessons.md — non-normative external study mapping `llm.asm` runtime techniques to Watch's provider, Task, and Context boundaries, with future capacity, readiness, observability, and verification considerations. It does not change accepted design, current status, or implementation authorization.
+- docs/domains.md — domain-pack contracts and open domain questions.
 - docs/glossary.md — terminology.
 - docs/decisions.md — ADR index; open the relevant ADR, not every ADR.
 
