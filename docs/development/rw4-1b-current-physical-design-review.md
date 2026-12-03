@@ -1,3 +1,5 @@
+> **Superseded status (2026-12-03):** This read-only review records the 2026-11-27 baseline and is retained for historical context. The current independent reconciliation is [RW4-1B independent physical-design reconciliation](rw4-1b-independent-physical-design-reconciliation-20261203.md), reviewed against post-PR #282 `main` at `123a942dbfe6ead5481b0b87f0fc0c5cc1a35129`. The merged design's §13.6 adopts the R1–R9 corrections, but F1/F2 deployment gates and F3/F4/D4.2 proofs remain open. No physical-contract acceptance or implementation is authorized.
+
 # RW4-1B — Current physical-design and proof review
 
 **Status:** Read-only source/design review completed on 2026-11-27. The existing physical design remains a proposal; this review does not accept exact DDL, close F1–F4, authorize RW4-1 implementation, or enable any SignalDisposition writes.
