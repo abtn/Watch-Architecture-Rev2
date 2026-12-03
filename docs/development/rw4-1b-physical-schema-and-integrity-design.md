@@ -1,8 +1,8 @@
 # RW4-1B — SignalDisposition physical schema and relational-integrity design
 
-**Status:** Proposed physical design for review. Operator-accepted decisions include the logical SignalDisposition row shape; conditional Option A with a forward-only DB-attested provenance cutover; the duplicate-write gate; the merged D2 Task-identity schema plus the still-gated SignalDisposition-to-Task composite FK; and database-enforced immutability, truncation protection, and timestamp assignment as a design direction. Exact physical enforcement remains subject to source review and PostgreSQL proof.
+**Status:** Proposed physical design for review. Operator-accepted decisions include the logical SignalDisposition row shape; conditional Option A with a forward-only DB-attested provenance cutover; the duplicate-write gate; the merged D2 Task-identity schema plus the still-gated SignalDisposition-to-Task composite FK; and database-enforced immutability, truncation protection, and timestamp assignment as a design direction. Exact physical enforcement remains subject to source review and PostgreSQL proof. The useful physical-DDL proposal from PR #222 was transferred and reconciled in §13 on 2026-12-03; this does not accept the physical contract or authorize implementation.
 **Depends on:** accepted D3-A/B/C, D5.1–D5.4, D6.1–D6.6; completed RW4-1A source audit.
-**Historical design baseline:** `main` after PR #203, commit `5d3370127718cee839834b6473b8b5883be95d0b`. PR #203 merged D2 migration `0020_rw4_task_identity` (Task `signal_id`/`identity_version`, identity CHECK/unique keys, canonical Task/request-event preflight, Team-lock insert trigger, and triage Task identity immutability). The current review baseline is `main` at `3a1d897c989a181cfb7f4bf53e7766608dbd8578` after PR #219. Recheck the actual merge base and Alembic head before any implementation; the later SignalDisposition-to-Task composite FK remains a separate future migration.
+**Historical design baseline:** `main` after PR #203, commit `5d3370127718cee839834b6473b8b5883be95d0b`. PR #203 merged D2 migration `0020_rw4_task_identity` (Task `signal_id`/`identity_version`, identity CHECK/unique keys, canonical Task/request-event preflight, Team-lock insert trigger, and triage Task identity immutability). **Historical source-review baseline:** `main` at `3a1d897c989a181cfb7f4bf53e7766608dbd8578` after PR #219. **PR #282 reconciliation baseline:** `main` at `cfec28691166392793b46e9ddde3645b45fd90d5` (the PR #280 merge), which includes the refreshed F1 audit from PR #279. This is the exact base SHA for PR #282; recheck the actual merge base and Alembic head before any implementation. The later SignalDisposition-to-Task composite FK remains a separate future migration.
 **Scope:** SignalDisposition row representation, database constraints, cross-record integrity strategy, immutable evidence, TaskRuntime transaction/replay seam, migration boundary, and a bounded PostgreSQL proof matrix.
 **Not in scope:** code, ORM, migration, SQL, test implementation, database execution, Task creation/dispatch, changes to the already-merged D2 Task identity schema, the later D2-dependent SignalDisposition-to-Task composite-FK migration, D4.1a canonical Team/hash arbitration, RW-5 locks/revision/writer retrofit, RW4-2 Stage B, RW4-3 matching, or RW4-5 reactivation.
 **Authorization:** This proposal does not authorize implementation.
@@ -865,3 +865,197 @@ The current repository now has a real role bootstrap and CI proof, but the follo
 **F2 disposition:** **OPEN / BLOCKING.** Production deployment absence is confirmed and the checked-in source inventory is updated, but no application host/runtime credential consumer or supported Thread lifecycle writer is implemented. Untracked local processes remain outside remote inspection. Do not enable matched/deferred/duplicate disposition writes.
 
 **Scope:** this inventory is source/configuration inspection and hosted-CI evidence. It does not provision local roles, modify migrations, change ORM/application/runtime code, inspect a live local database, or authorize RW4-1 implementation or disposition write enablement.
+
+## 13. Transferred physical-DDL draft and reconciliation (2026-12-03)
+
+**Source transfer:** Consolidates the unique physical-DDL proposal from PR [#222](https://github.com/abtn/Watch-Architecture-Rev2/pull/222), source head 681b68bdf0e34a1cf3b01bcabb826c475917cb09, source file blob 81a5d9b5a5b40ff9c330fba0123b1a910794e28a. This remains a proposal, not accepted executable DDL, physical-contract acceptance, or implementation authorization.
+
+### 13.1 Initial SignalDisposition table contract
+
+Use PostgreSQL UUID, TEXT, unbounded VARCHAR, and TIMESTAMPTZ; no PostgreSQL ENUM. IDs remain application-generated UUIDs. No updated_at, status, Team/hash uniqueness, or caller-selected timestamp semantics.
+
+```sql
+CREATE TABLE signal_dispositions (
+    id UUID NOT NULL,
+    team_id UUID NOT NULL,
+    signal_id UUID NOT NULL,
+    disposition TEXT NOT NULL,
+    thread_id UUID NULL,
+    duplicate_of_signal_id UUID NULL,
+    reason_code TEXT NULL,
+    decided_by_task_id UUID NOT NULL,
+    identity_version VARCHAR NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_signal_dispositions PRIMARY KEY (id),
+    CONSTRAINT uq_signal_dispositions_team_signal UNIQUE (team_id, signal_id),
+    CONSTRAINT ck_signal_dispositions_disposition
+        CHECK (disposition IN ('matched', 'duplicate', 'deferred')),
+    CONSTRAINT ck_signal_dispositions_reference_matrix CHECK (
+        (disposition = 'matched' AND thread_id IS NOT NULL
+            AND duplicate_of_signal_id IS NULL AND reason_code IS NULL)
+        OR
+        (disposition = 'duplicate' AND thread_id IS NULL
+            AND duplicate_of_signal_id IS NOT NULL AND reason_code IS NULL)
+        OR
+        (disposition = 'deferred' AND thread_id IS NULL
+            AND duplicate_of_signal_id IS NULL AND reason_code IS NOT NULL)
+    ),
+    CONSTRAINT ck_signal_dispositions_identity_version
+        CHECK (identity_version = 'triage_identity_v1'),
+    CONSTRAINT ck_signal_dispositions_not_self_duplicate
+        CHECK (duplicate_of_signal_id IS NULL OR duplicate_of_signal_id <> signal_id),
+    CONSTRAINT ck_signal_dispositions_deferred_reason CHECK (
+        (disposition = 'deferred' AND reason_code IS NOT NULL AND reason_code IN (
+            'no_eligible_thread', 'ambiguous_thread_match',
+            'insufficient_evidence', 'no_compatible_evidence',
+            'evidence_limit_exceeded', 'dormant_thread_requires_reactivation'
+        ))
+        OR (disposition IN ('matched', 'duplicate') AND reason_code IS NULL)
+    ),
+    CONSTRAINT fk_signal_dispositions_team
+        FOREIGN KEY (team_id) REFERENCES teams (id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_signal_dispositions_signal
+        FOREIGN KEY (signal_id) REFERENCES signals (id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_signal_dispositions_duplicate_signal
+        FOREIGN KEY (duplicate_of_signal_id) REFERENCES signals (id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_signal_dispositions_thread_team
+        FOREIGN KEY (thread_id, team_id) REFERENCES threads (id, team_id)
+        MATCH SIMPLE ON UPDATE RESTRICT ON DELETE RESTRICT
+);
+```
+
+All FKs are non-deferrable and restrictive. The composite Thread/Team FK proves ownership, not same-domain or active-at-decision. Those remain serialized finalizer obligations plus the matched-only domain guard. The four-column Task FK is intentionally absent from this initial DDL; do not add a temporary Task-ID-only FK.
+
+### 13.2 Supporting indexes and timestamp
+
+Create transactionally in the initial migration; do not use CONCURRENTLY:
+
+| Name | Definition | Purpose |
+|---|---|---|
+| uq_signal_dispositions_team_signal | Unique B-tree (team_id, signal_id) | At-most-one Team/Signal decision; Team lookup/FK support |
+| ix_signal_dispositions_signal_id | B-tree (signal_id) | Signal FK and subject identity guard |
+| ix_signal_dispositions_duplicate_of_signal_id | Partial B-tree (duplicate_of_signal_id) WHERE duplicate_of_signal_id IS NOT NULL | Duplicate-target FK and identity guard |
+| ix_signal_dispositions_thread_id_team_id | Partial B-tree (thread_id, team_id) WHERE thread_id IS NOT NULL | Composite Thread FK and matched-Thread domain guard |
+| ix_signal_dispositions_decided_by_task_identity | B-tree (decided_by_task_id, team_id, signal_id, identity_version) | Child-side support for later Task composite FK |
+
+Do not add created_at, reason_code, or disposition indexes without measured need. The unique constraint already creates its index; do not duplicate it.
+
+PostgreSQL assigns created_at using clock_timestamp(), representing insertion time, not commit order. Proposed mechanism: BEFORE INSERT FOR EACH ROW overwrites NEW.created_at with pg_catalog.clock_timestamp(); column is NOT NULL with no default. ORM treats it as server-generated (e.g. FetchedValue), never caller-controlled. Prefer SECURITY INVOKER, owner the function to watch_owner, use a fixed trusted search_path, and revoke PUBLIC EXECUTE.
+
+### 13.3 Forward-only intake-witness marker
+
+```sql
+ALTER TABLE events
+    ADD COLUMN intake_witness_version SMALLINT NULL;
+
+ALTER TABLE events
+    ADD CONSTRAINT ck_events_intake_witness_version
+    CHECK (
+        intake_witness_version IS NULL
+        OR intake_witness_version = 1
+    ) NOT VALID;
+```
+
+No default, backfill, payload rewrite, historical scan, or implicit VALIDATE CONSTRAINT. Every pre-cutover Event remains NULL and permanently ineligible as RW4-1 provenance.
+
+A single BEFORE INSERT trigger owns the marker:
+- For signal_ingested and fetch_no_change, validate the full witness before setting marker 1; caller-supplied marker data is never trusted.
+- Other Event types reject a non-NULL caller marker and persist NULL.
+- Require a JSON object with exactly five string keys and no extensions: origin_url, source_type, content_hash, signal_id, snapshot_ref. Values must equal the corresponding stored Signal fields.
+- Require an existing running ingest_source Task, its existing active Team, an existing Signal, and Signal.domain = Team.domain.
+- Require signal_id to be a lowercase canonical hyphenated UUID. Check JSON type before parsing and require original text to equal canonical parsed representation.
+- Acquire compatible locks Task FOR SHARE → Team FOR SHARE → Signal FOR SHARE. Existing ingestion already holds Task FOR UPDATE and Team FOR SHARE; do not upgrade Team to FOR NO KEY UPDATE.
+- Preserve the existing five-key Event payload; do not add a payload key instead of the marker.
+
+Reject UPDATE/DELETE of either intake Event type, protected type transitions, and marker mutation. Runtime is separately denied Event UPDATE/DELETE for all Event types. Existing-Signal or ON-CONFLICT reuse with a Signal domain differing from the Task Team fails closed and rolls back. Same-Task prior-outcome replay writes no Event and cannot manufacture a marker.
+
+Use the marker at triage admission and revalidate it at the D4.2 receipt transaction and business finalization. A legacy NULL marker never qualifies. A Signal without a valid marked Event → immutable ingestion Task association for the requested Team is ineligible before triage Task creation. If an admitted Task later lacks or disagrees with the witness, treat it as a technical/integrity failure with no disposition. Provenance corruption is never a deferred reason. Each Team needs its own marked association; this does not implement D4.1a canonical Team/hash arbitration.
+
+### 13.4 Protected history, trigger security, and SQLSTATEs
+
+| Relation | Protected operation | Proposed behavior |
+|---|---|---|
+| events | UPDATE/DELETE | Reject protected intake Event/marker changes and protected type transitions |
+| signals | UPDATE/DELETE | Protect id, domain, source_type, origin_url, fetched_at, content_hash, snapshot_ref when referenced |
+| tasks | UPDATE | Protect actual team_id/task_type changes while marked intake Event references Task; preserve D2 trigger |
+| teams | UPDATE OF domain | Reject actual changes while marked intake provenance or disposition depends on Team domain |
+| threads | UPDATE OF domain | Reject actual change only when matched disposition references Thread |
+| signal_dispositions | UPDATE/DELETE | Unconditionally reject |
+| events, signals, signal_dispositions, tasks, teams | TRUNCATE | Statement-level BEFORE TRUNCATE rejection |
+
+No-op assignments remain harmless. Do not freeze Thread.status/title or later legal lifecycle transitions. Duplicate/deferred dispositions do not freeze Thread domain. Runtime effective TRUNCATE must be revoked on every application table, including knowledge_chunks; verify PUBLIC/inherited grants, direct and CASCADE paths (including Thread → matched disposition), and partition/inheritance topology. Expected topology is non-partitioned/non-inherited; if false, every directly truncatable leaf and attach/create path needs equivalent protection before becoming writable.
+
+Proposed trigger/function pairs:
+- events intake attestation: BEFORE INSERT row; SECURITY DEFINER, VOLATILE, owner watch_owner, SET search_path = pg_catalog, schema-qualified relations.
+- events intake protection: BEFORE UPDATE OR DELETE row; SECURITY INVOKER.
+- signals identity protection: BEFORE UPDATE OR DELETE row; SECURITY INVOKER.
+- tasks ingestion identity protection: BEFORE UPDATE row; SECURITY INVOKER; preserve D2 trigger.
+- teams domain protection: BEFORE UPDATE OF domain row; SECURITY INVOKER.
+- threads matched-domain protection: BEFORE UPDATE OF domain row; SECURITY INVOKER and explicitly VOLATILE for post-wait READ COMMITTED visibility.
+- disposition timestamp: BEFORE INSERT row; SECURITY INVOKER, VOLATILE.
+- disposition immutability: BEFORE UPDATE OR DELETE row; SECURITY INVOKER.
+- protected-table TRUNCATE: one BEFORE TRUNCATE statement trigger per protected table; SECURITY INVOKER.
+
+Use purpose-specific functions, not a generic configurable framework. Proposed SQLSTATEs: CHECK/invalid intake input 23514; missing Task/Team/Signal 23503; protected-history mutation/TRUNCATE 55000; native PK/unique/FK errors 23505/23503; NOWAIT conflict 55P03. Tests assert SQLSTATE, not exception text alone.
+
+The intake-attestation trigger requires SECURITY DEFINER because PostgreSQL row-locking SELECTs require SELECT plus UPDATE privilege on at least one column. The owner-controlled function supplies Task → Team → Signal lock authority without granting runtime UPDATE on Signal or direct runtime EXECUTE. Revoke PUBLIC EXECUTE in the creation transaction; trigger firing does not require runtime EXECUTE. Other guards may be SECURITY INVOKER only where audited runtime SELECT grants suffice. Any row-locking SELECT in another trigger needs the same privilege review. No caller-settable GUC, session flag, temporary-table bypass, or replication-role bypass.
+
+### 13.5 Migration boundaries
+
+**Initial forward-only cutover:** one linear Alembic migration from the actual current head, in one transaction. First potentially waiting operation:
+
+```sql
+LOCK TABLE tasks, teams, signals, events, threads
+    IN ACCESS EXCLUSIVE MODE NOWAIT;
+```
+
+Do not acquire piecemeal or prelock at SHARE ROW EXCLUSIVE then upgrade. If NOWAIT fails, roll back the entire migration transaction to release every acquired lock. While all five locks remain held: add nullable marker and NOT VALID check without scanning Events; create empty SignalDisposition table, row-local constraints and indexes; create/attach marker, immutability, identity, Thread-domain, timestamp and TRUNCATE guards; set reviewed ownership/grants; verify trigger definitions, role memberships, effective privileges and protected-table topology; commit. No historical Event scan or legacy update/backfill. Downgrade refuses after committed forward-only cutover; pre-commit failures rely on transactional rollback.
+
+**Separate D2-dependent Task-FK migration:** install only fk_signal_dispositions_task_identity:
+(decided_by_task_id, team_id, signal_id, identity_version) → tasks(id, team_id, signal_id, identity_version).
+Use the accepted single ordered SHARE ROW EXCLUSIVE NOWAIT preflight on tasks, events, signal_dispositions, with locked preflight and transactional rollback. Verify exact D2 support key; require no pre-gate triage/disposition history; no Task-ID-only substitute. FK is non-deferrable with ON UPDATE/DELETE RESTRICT. Runtime disposition INSERT remains revoked until this migration and every Decision 7 prerequisite are independently verified.
+
+### 13.5.1 Proposed role boundary and external credential cutover
+
+The source draft's proposed role contract is retained as a design constraint, not as an accepted grant manifest:
+
+- watch_owner (NOLOGIN) owns protected tables, indexes/constraints, and trigger functions.
+- watch_migrator (LOGIN/NOINHERIT) is used only for reviewed Alembic CLI migrations and explicitly assumes watch_owner.
+- watch_runtime is neither owner nor member, directly or transitively, of owner/migrator or any role able to assume them; it has no superuser, CREATEROLE, CREATEDB, REPLICATION, or BYPASSRLS capability.
+- Runtime cannot alter schema objects, triggers/functions, grants, ownership, or session_replication_role.
+- Runtime has no effective TRUNCATE on any application table, including PUBLIC/inherited paths.
+- Events are proposed as runtime SELECT/INSERT only, with no UPDATE/DELETE.
+- SignalDisposition is SELECT-only at schema creation. SELECT/INSERT is a future write-enable grant only after the later Task composite FK and every Decision 7 prerequisite; never UPDATE/DELETE/TRUNCATE.
+- Other table/column grants must come from the complete supported-writer inventory. Do not copy a speculative blanket grant matrix into a migration while F1/F2 remain open.
+
+The current bootstrap proves only the role foundation. It does not provide the future application DML matrix, a host runtime consumer, or F1/F2 closure.
+
+**External stopped-writer credential cutover is a separate deployment gate.** Database table locks cannot atomically change external connection strings or revoke credentials held by already-running processes. Before a deployment relies on these protections, the deployment owner must:
+
+1. Provision the NOLOGIN owner, distinct migrator, and least-privilege runtime roles; configure the intended runtime DSN, but do not restart application writers.
+2. Stop and drain every application process and worker; terminate/drain every old application connection using bootstrap superuser, table-owner, or migration credentials. No application writer may remain on a bypass-capable identity.
+3. Run the cutover migration only as the reviewed migrator assuming watch_owner, with no application writers active. Verify ownership, role membership, effective privileges, trigger inventory, and protected-table/partition topology before commit.
+4. After commit, restart writers only with the runtime DSN. Inspect active sessions (including pg_stat_activity) and verify none uses bootstrap superuser, watch_owner, or watch_migrator; repeat effective-privilege and role-membership checks.
+5. If writers cannot be stopped/drained or post-cutover identity cannot be proved, stop and return for a separately reviewed Option B relational-witness design. Do not treat ACCESS EXCLUSIVE locking as a substitute for credential cutover.
+
+This is an external deployment prerequisite, not something current disposable-CI role tests or the migration can prove. No production host/runtime DSN consumer currently exists; F1 remains open.
+
+### 13.6 Reconciliation against independent review PR #281
+
+PR #281's 2026-12-03 disposition is NOT READY for physical-contract acceptance. This transfer adopts its corrections:
+
+1. **F1:** current-main F1 inventories supersede stale PR #222 line references. Keep 114 lock sites separate from 21 application-DML tables. The proposed trigger/role matrix is not a grant manifest. No blanket UPDATE or arbitrary column UPDATE for lock privilege. Classify each lock site as real writer, owner-controlled lock helper, or test/admin path. No host/runtime DSN or external/maintenance writer inventory exists; F1 remains partially delivered/open.
+2. **F2:** Watch application/Kernel, activate_team starter-Thread creation, and typed Operator resolve_thread remain intended owners, not implemented facts. Inventory host, worker, scheduler, bootstrap, import/export, repair, maintenance, migration, direct-SQL and external writers before matched writes. PostgreSQL grants cannot distinguish approved application code from arbitrary SQL using the same credential. F2 remains OPEN/BLOCKING.
+3. **F3:** preserve the narrow row-level BEFORE UPDATE OF domain guard. Equal/no-op succeeds; actual change is rejected only for matched reference; duplicate/deferred do not freeze domain; status/title changes remain allowed. Function must be VOLATILE if relying on fresh post-wait READ COMMITTED SPI visibility. Exact PL/pgSQL, ownership/security/grants, target PostgreSQL version, SQLSTATE and both two-session race proofs remain open.
+4. **F4:** refresh the SQLAlchemy identity-map Thread after acquiring its row lock (populate_existing=True or scoped Session.refresh) and validate Team/domain/status/matcher fields from refreshed values. Prove with two real PostgreSQL sessions that stale preloaded state is refreshed after waiting and rejected eligibility writes no disposition, Outcome or terminal success evidence.
+5. **RW-5 order:** do not use set-based ORDER BY id FOR NO KEY UPDATE as proof of acquisition order. Candidate discovery may be set-based, but acquire Thread locks individually in ascending ID order, then Hypothesis locks individually in ascending ID order, through the canonical RW-5 helper/session lock registry. Revalidate candidates under lock.
+6. **Signal lock:** remove the old draft's appended sorted Signal from the canonical RW-5 sequence. Canonical order remains Task → Team → sorted Thread → sorted Hypothesis. D4.2 must separately specify whether/where finalization needs Signal lock, its mode/timing, and composition with KnowledgeIndexService; prove both competing orders. Do not silently add Signal to RW-5 or assume it is unnecessary.
+7. **Security/deployment:** owner-controlled SECURITY DEFINER functions, fixed search_path, schema-qualified references, PUBLIC EXECUTE revocation, TRUNCATE/CASCADE and partition checks require exact SQL and disposable PostgreSQL proof. Stopped-writer credential cutover is external; table locks do not drain old external credentials. No host/deployed identity proof exists.
+8. **Proof ownership:** consume merged D2 identity schema without re-creating it; keep the disposition Task FK in its later migration; keep D3/D5 TaskRuntime atomicity/replay, D4.1a arbitration, D4.2 receipt/matcher/Signal-lock/projection guard, RW-5 helper/revision/writer retrofit, and D6/RW4-5 reactivation with their respective owners. Decision 7 still requires all three outcomes enabled together only after all prerequisites pass.
+
+### 13.7 Disposition and authorization
+
+This is a consolidated review proposal, not physical-contract acceptance. Exact trigger bodies, security/grant manifest, migration implementation, target PostgreSQL behavior, and race proofs remain open. F1 is partially delivered/open; F2 is open/blocking; F3/F4 remain unproven. D2 is already merged and must not be duplicated. No ORM, SQL, migration, TaskRuntime, runtime, test, database, or disposition-write implementation is authorized by this transfer. Separate explicit implementation authorization remains required after independent design acceptance.
