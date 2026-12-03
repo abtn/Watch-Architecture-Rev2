@@ -211,7 +211,7 @@ Phase 02 reports boot-to-ready, prompt prefill throughput, decode throughput, co
 
 ### Existing Watch instrumentation
 
-The current generation result includes elapsed request time, provider/model identity, token usage, and a request identifier. The generation-cost path durably records provider/model/pricing pins, reserved and reconciled usage, and unknown-call treatment. The provider implementation inspected for this review is a single-request, non-streaming Chat Completions adapter.
+The current generation result includes elapsed request time, model identity, token usage, and a request identifier. The generation-cost path durably records provider/model/pricing pins, reserved and reconciled usage, and unknown-call treatment. The provider implementation inspected for this review is a single-request, non-streaming Chat Completions adapter.
 
 That means Watch can potentially report provider round-trip time and prompt/output usage for the current adapter. It cannot truthfully report internal prompt-prefill time, token-by-token decode throughput, or time to first streamed token from a non-streaming response that exposes no such timing.
 
