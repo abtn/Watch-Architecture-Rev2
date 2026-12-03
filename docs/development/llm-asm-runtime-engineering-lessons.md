@@ -319,7 +319,7 @@ The core Watch authority rule remains unchanged: **Workers propose; application 
 - [Architecture](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0b87f0fc0c5cc1a35129/docs/architecture.md)
 - [Invariants](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0b87f0fc0c5cc1a35129/docs/invariants.md)
 - [Task specifications](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0b87f0fc0c5cc1a35129/docs/tasks.md)
-- [Current development plan](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0f0fc0c5cc1a35129/PLAN.md)
+- [Current development plan](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0b87f0fc0c5cc1a35129/PLAN.md)
 - [RW-3 design and acceptance](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0b87f0fc0c5cc1a35129/docs/development/rw-3-design-and-acceptance.md)
 - [Generation provider contract](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0b87f0fc0c5cc1a35129/core/generation.py)
 - [Task generation cost accounting](https://github.com/abtn/Watch-Architecture-Rev2/blob/123a942dbfe6ead5481b0b87f0fc0c5cc1a35129/core/generation_cost.py)
