@@ -1018,6 +1018,31 @@ Do not acquire piecemeal or prelock at SHARE ROW EXCLUSIVE then upgrade. If NOWA
 (decided_by_task_id, team_id, signal_id, identity_version) → tasks(id, team_id, signal_id, identity_version).
 Use the accepted single ordered SHARE ROW EXCLUSIVE NOWAIT preflight on tasks, events, signal_dispositions, with locked preflight and transactional rollback. Verify exact D2 support key; require no pre-gate triage/disposition history; no Task-ID-only substitute. FK is non-deferrable with ON UPDATE/DELETE RESTRICT. Runtime disposition INSERT remains revoked until this migration and every Decision 7 prerequisite are independently verified.
 
+### 13.5.1 Proposed role boundary and external credential cutover
+
+The source draft's proposed role contract is retained as a design constraint, not as an accepted grant manifest:
+
+- watch_owner (NOLOGIN) owns protected tables, indexes/constraints, and trigger functions.
+- watch_migrator (LOGIN/NOINHERIT) is used only for reviewed Alembic CLI migrations and explicitly assumes watch_owner.
+- watch_runtime is neither owner nor member, directly or transitively, of owner/migrator or any role able to assume them; it has no superuser, CREATEROLE, CREATEDB, REPLICATION, or BYPASSRLS capability.
+- Runtime cannot alter schema objects, triggers/functions, grants, ownership, or session_replication_role.
+- Runtime has no effective TRUNCATE on any application table, including PUBLIC/inherited paths.
+- Events are proposed as runtime SELECT/INSERT only, with no UPDATE/DELETE.
+- SignalDisposition is SELECT-only at schema creation. SELECT/INSERT is a future write-enable grant only after the later Task composite FK and every Decision 7 prerequisite; never UPDATE/DELETE/TRUNCATE.
+- Other table/column grants must come from the complete supported-writer inventory. Do not copy a speculative blanket grant matrix into a migration while F1/F2 remain open.
+
+The current bootstrap proves only the role foundation. It does not provide the future application DML matrix, a host runtime consumer, or F1/F2 closure.
+
+**External stopped-writer credential cutover is a separate deployment gate.** Database table locks cannot atomically change external connection strings or revoke credentials held by already-running processes. Before a deployment relies on these protections, the deployment owner must:
+
+1. Provision the NOLOGIN owner, distinct migrator, and least-privilege runtime roles; configure the intended runtime DSN, but do not restart application writers.
+2. Stop and drain every application process and worker; terminate/drain every old application connection using bootstrap superuser, table-owner, or migration credentials. No application writer may remain on a bypass-capable identity.
+3. Run the cutover migration only as the reviewed migrator assuming watch_owner, with no application writers active. Verify ownership, role membership, effective privileges, trigger inventory, and protected-table/partition topology before commit.
+4. After commit, restart writers only with the runtime DSN. Inspect active sessions (including pg_stat_activity) and verify none uses bootstrap superuser, watch_owner, or watch_migrator; repeat effective-privilege and role-membership checks.
+5. If writers cannot be stopped/drained or post-cutover identity cannot be proved, stop and return for a separately reviewed Option B relational-witness design. Do not treat ACCESS EXCLUSIVE locking as a substitute for credential cutover.
+
+This is an external deployment prerequisite, not something current disposable-CI role tests or the migration can prove. No production host/runtime DSN consumer currently exists; F1 remains open.
+
 ### 13.6 Reconciliation against independent review PR #281
 
 PR #281's 2026-12-03 disposition is NOT READY for physical-contract acceptance. This transfer adopts its corrections:
