@@ -1,6 +1,6 @@
 # RW4-1B F3 — matched-Thread domain guard specification
 
-**Status:** Operator-accepted design specification, 2026-12-04. This document defines the proposed physical guard and proof obligations. It is not executable DDL, physical-contract acceptance, or implementation authorization.
+**Status:** Proposed review specification, 2026-12-04. The Operator has accepted the separate D4.2 Option A Signal-lock decision, not this F3 specification. F3 design disposition remains subject to independent review and explicit acceptance. This document defines the proposed physical guard and proof obligations; it is not executable DDL, physical-contract acceptance, or implementation authorization.
 
 ## 1. Invariant and scope
 
