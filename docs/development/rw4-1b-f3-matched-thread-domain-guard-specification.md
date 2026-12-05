@@ -56,12 +56,14 @@ The exact owner, role memberships, effective SELECT grants, function configurati
 
 The guard depends on serialization through the Thread row and fresh visibility of the matched disposition after a lock wait.
 
+**Required writer-side lock rule:** every transaction that inserts a `matched` SignalDisposition must first acquire the referenced Thread row using the canonical RW-5 Thread lock mode, `FOR NO KEY UPDATE`, through the same individually sorted Thread-lock protocol/helper used by other canonical writers. Acquire the lock before validating the final Thread identity fields and before inserting the matched disposition; retain it until the transaction commits or rolls back. If one transaction inserts matched dispositions for multiple Threads, acquire all referenced Thread locks individually in ascending Thread ID order before inserting any of those rows. This requirement applies to every matched-disposition writer, not only the currently planned finalizer. The FK's referential-integrity check is not a substitute: PostgreSQL's FK-side `FOR KEY SHARE` lock is compatible with `FOR NO KEY UPDATE`, so the FK alone does not serialize a matched insert against a concurrent Thread-domain update. The Thread row lock plus the trigger's post-wait lookup establishes the intended two-way serialization. Any writer that cannot follow this protocol must remain disabled until separately designed and proven.
+
 ### 4.1 Finalizer obtains the Thread lock first
 
-1. Session A acquires the Thread row lock required by the finalizer.
-2. Session A validates the refreshed Thread and inserts the matched SignalDisposition.
+1. Session A acquires the referenced Thread row using `FOR NO KEY UPDATE` through the canonical sorted Thread-lock protocol, before validating or inserting.
+2. Session A validates the refreshed Thread and inserts the matched SignalDisposition while retaining the lock.
 3. Session A commits.
-4. Session B's domain UPDATE, which was waiting for the same Thread row, proceeds.
+4. Session B's domain UPDATE, which was waiting for the same Thread row lock, proceeds.
 5. Its row trigger performs the matched-disposition lookup and must observe A's committed row under READ COMMITTED.
 6. Session B fails with SQLSTATE 23514; the domain remains unchanged.
 
@@ -104,7 +106,7 @@ For each run, record exact tested SHA, PostgreSQL version, Alembic head, isolati
 - **F2:** the complete supported and external Thread-writer/credential inventory remains OPEN/BLOCKING.
 - **F4:** ORM identity-map refresh and stale-state refusal remain open proof obligations.
 - **D4.2:** receipt and finalizer must revalidate the accepted Team/domain and stable projection basis under their lock protocol.
-- **RW-5:** individually acquire sorted Thread locks, then sorted Hypothesis locks; do not use set-based ORDER BY ... FOR UPDATE as proof of lock acquisition order.
+- **RW-5:** individually acquire sorted Thread locks using `FOR NO KEY UPDATE`, then sorted Hypothesis locks; a matched-disposition writer must acquire the same Thread lock before insertion and retain it through commit. Do not use set-based ORDER BY ... FOR UPDATE as proof of lock acquisition order. The FK's `FOR KEY SHARE` check does not satisfy this requirement.
 - **D4.2 Signal locks:** the separately accepted trailing sorted Signal FOR SHARE extension does not alter RW-5's canonical helper order.
 
 ## 7. Acceptance boundary
