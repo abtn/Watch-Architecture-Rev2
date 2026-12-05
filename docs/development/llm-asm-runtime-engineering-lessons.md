@@ -266,28 +266,44 @@ Benchmarks should disclose cold/warm state, model and quantization, context/prom
 
 **Recommendation:** adopt E as a verification philosophy, not as a requirement to reproduce Phase 02's Assembly kernel or its benchmark suite.
 
-## 9. Fit to Watch's current path and recommended sequencing
+## 9. Fit to Watch's delivery path and recommended sequencing
 
-This research does not change the current delivery order.
+### Historical research baseline
 
-At the Watch baseline recorded above:
+The source inspection and Watch implementation comparisons in §§3–8 were performed against Watch `main` at `123a942dbfe6ead5481b0b87f0fc0c5cc1a35129` (the PR #282 merge commit). That is an intentional, reproducible research baseline, not a claim that the repository remains at that state. The external `llm.asm` source remains pinned independently to `2e5203d79786854dc5388ff23b22050958cd31f4`.
 
-- The active Full Design next action in `PLAN.md` is the independent review of the reconciled RW4-1B physical-schema/integrity proposal. The PR #282 reconciliation transferred and aligned proposal material; it did not accept the physical design or authorize implementation.
-- RW4-1B remains design-only with unresolved physical proof and deployment/runtime-boundary findings. Keep physical-contract acceptance, PostgreSQL proofs, and implementation authorization separate.
-- RW-5's canonical Task → Team → sorted Thread → sorted Hypothesis lock order and writer compatibility remain part of the accepted serial delivery sequence; the current physical design also records the unresolved D4.2 Signal-projection lock dependency.
-- RW-3.4 formal acceptance remains deferred with seven PARTIAL qualifications; the live-provider gate remains closed and deterministic fake providers remain the authorized RW-3 test path.
-- The separately accepted R8-ready internal scope is technical-operability-only and frozen to CG-01 + C-01 in a disposable isolated environment. This research note does not expand that scope or authorize local-model execution.
+The implementation observations in this note should therefore be read as findings about that reviewed Watch snapshot. The following reconciliation updates the project-level implications without silently rewriting the historical source review.
 
-A justified future sequence would be:
+### Post-review Watch reconciliation (2026-12-05)
 
-1. **Complete the current RW4-1B design review and existing gated Full Design sequence.** Do not insert model-runtime work into the active production implementation stream.
-2. **Require a concrete deployment decision before A/B/C implementation.** Name the local/hosted provider, process/host topology, model identity, hardware/resource constraints, authentication boundary, and intended Task workload. A local inference runtime is not an implied Watch requirement.
-3. **Design the smallest Worker-host contract.** If the deployment needs it, define readiness/capability reporting (C), resource limits/acquisition/release (B), and immutable shared model versus private invocation state (A) at the provider/host boundary. Preserve the existing TaskRuntime and Task Context Snapshot model.
-4. **Add operational measurements (D) to answer a defined performance question.** Start with provider round-trip and existing usage data; add phase metrics only when the runtime exposes them.
-5. **Add independent implementation verification (E).** Keep Watch contract proofs separate from local inference parity/performance proofs.
-6. **Seek separate review and explicit authorization for each implementation slice.** Any required live provider, host authentication, new network/tool scope, persistence, or schema change must pass its own existing decision and security gates.
+The current Watch `main` head is `de7a59896e1f74b935395905c7f7bb9190b47dd1`, following these relevant documentation milestones:
 
-The first useful implementation might be a small provider/host readiness report plus observable bounded capacity only after an authorized host boundary exists. A shared model pool and block-based KV-cache should be introduced only if a selected local engine and measured concurrency/memory evidence justify them.
+- PR [#283](https://github.com/abtn/Watch-Architecture-Rev2/pull/283) reconciled the independent physical-design findings and merged at `68344b54e705b82121cec8de4be5c27251b2f462`.
+- PR [#285](https://github.com/abtn/Watch-Architecture-Rev2/pull/285) recorded the D4.2 Signal-lock decision and F3 guard specification, then merged at `de7a59896e1f74b935395905c7f7bb9190b47dd1`.
+- The Operator accepted D4.2 Option A: receipt and finalization acquire the complete parent-Signal set individually in ascending ID order using `FOR SHARE`, after the canonical sorted Hypothesis locks. Finalization first re-derives candidate/evidence Signal-ID membership from locked domain inputs and compares it with the receipt's exact set before acquiring Signal locks or reading KnowledgeChunk projections. This is a D4.2-specific extension; it does not change RW-5's canonical helper order.
+
+These are design/documentation decisions, not physical proof or implementation authorization. The RW4-1B physical contract remains **NOT READY**: F1 is partially delivered/open; F2 remains OPEN/BLOCKING; F3's guard and F4's ORM refresh behavior still require physical/concurrency proof. D4.2 Signal-lock placement is decided, but the KnowledgeIndexService interleavings and protection against direct KnowledgeChunk DML bypass remain unproven. The exact current status and authorization continue to belong to [PLAN.md](../../PLAN.md), not this research note.
+
+The research recommendations A–E remain useful as future engineering principles, but none changes the current delivery gates:
+
+- **A — shared immutable model resources/private invocation state:** remains a future local-runtime/provider-host design principle. It does not justify persistent cross-Task conversation memory or shared mutable Context.
+- **B — bounded capacity and reclamation:** remains conditional on a concrete local inference deployment and measured RAM/VRAM, KV-cache, or concurrency constraints. Existing Task spend accounting remains a separate concern.
+- **C — readiness/capability reporting:** remains useful when a real Worker-host composition boundary or multiple selectable Workers exist. It must remain observational and cannot grant authorization.
+- **D — phase-level instrumentation:** use only timing and usage boundaries the selected provider/runtime actually exposes. Do not claim prefill, decode, or first-token metrics from a non-streaming adapter.
+- **E — verification discipline:** continue deterministic tests for Watch application contracts; use a separate pinned-reference differential suite only for a concrete local inference implementation.
+
+### Recommended adoption sequence
+
+1. **Do not insert local-model runtime work into the active Full Design or RW foundation sequence.** Preserve the current RW-4/RW-5 gates and use `PLAN.md` for the live next action.
+2. **Require a concrete deployment decision before implementing A/B/C.** Identify the provider/engine, process and host topology, model and tokenizer revisions, hardware/resource constraints, authentication boundary, and intended Task workload. A local inference runtime is not an implied Watch requirement.
+3. **If that deployment demonstrates a need, design the smallest provider/host boundary.** Start with private invocation state and bounded capacity; add a read-only readiness/capability report only where an operator or dispatcher has a real selection/diagnostic need. Preserve the existing TaskRuntime and Task Context Snapshot model.
+4. **Instrument a defined operational question.** Start with provider round-trip, queue/admission wait, Context assembly, and existing usage/cost data. Add prefill/decode/first-token measurements only when the runtime exposes those phases.
+5. **Verify the correct layer.** Prove Watch authorization, Context isolation, budget, replay, and commit contracts with deterministic application/database tests. Separately prove local-engine numerical and performance claims against a pinned reference.
+6. **Seek separate review and explicit authorization for each implementation slice.** Any live provider, host authentication, network/tool scope, persistence, or schema change must pass its own existing decision and security gates.
+
+The smallest plausible future step, if justified by a real host deployment, is a read-only readiness report plus observable bounded capacity at the provider/host boundary. A shared model pool, block-based KV-cache, durable capacity lease, Worker registry, or second scheduler should be introduced only when a selected engine and measured deployment evidence demonstrate that the simpler boundary is insufficient.
+
+This research does not alter the separately bounded R8-ready internal-testing scope (CG-01 + C-01), authorize local-model execution, or change the principle that **Workers propose; application code validates; the system commits**.
 
 ## 10. Explicit non-goals and safeguards
 
