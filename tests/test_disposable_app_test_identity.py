@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from queue import Queue
+from threading import Event as ThreadEvent, Thread as WorkerThread
+import time
 from datetime import datetime, timezone
 from typing import Iterator
 from uuid import UUID, uuid4
@@ -17,6 +20,7 @@ from core.database_locking import (
     scalar_for_update,
     scalar_with_lock,
     scalars_for_update,
+    scalars_with_lock,
 )
 from core.models import Event, Objective, Task, Team, TeamPolicy, Thread
 from scripts.provision_disposable_test_app import validate_disposable_target
@@ -577,49 +581,98 @@ def test_scalar_with_lock_maps_all_postgres_row_lock_modes(
                 competing.rollback()
 
 
+def _wait_until_blocked(
+    session_factory: sessionmaker[Session], backend_pid: int
+) -> None:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        with session_factory() as observer:
+            blocked = observer.scalar(
+                text(
+                    "SELECT cardinality(pg_blocking_pids(:pid)) > 0"
+                ),
+                {"pid": backend_pid},
+            )
+        if blocked:
+            return
+        time.sleep(0.01)
+    pytest.fail(f"backend {backend_pid} did not block on the expected row lock")
+
+
 @pytest.mark.parametrize("use_test_helper", [False, True])
-def test_scalar_with_lock_refreshes_preloaded_thread_after_concurrent_update(
+def test_scalar_with_lock_refreshes_preloaded_thread_after_lock_wait(
     session_factory: sessionmaker[Session],
     application_session_factory: sessionmaker[Session],
     lock_test_context: LockTestContext,
     use_test_helper: bool,
 ) -> None:
-    """The locked result refreshes an identity-map Thread in either path."""
+    """A waiter sees the committed Thread state after its lock is granted."""
     owner_factory = (
         application_session_factory if use_test_helper else session_factory
     )
-    with owner_factory.begin() as owner:
-        stale = owner.get(Thread, lock_test_context.thread_id)
-        assert stale is not None
-        assert stale.status == "active"
+    waiter_started = ThreadEvent()
+    waiter_pid: Queue[int] = Queue()
+    waiter_result: Queue[object] = Queue()
 
-        with session_factory.begin() as admin:
-            admin.execute(
-                update(Thread)
-                .where(Thread.id == lock_test_context.thread_id)
-                .values(status="resolved")
-            )
+    with session_factory() as blocker:
+        blocker.execute(
+            select(Thread)
+            .where(Thread.id == lock_test_context.thread_id)
+            .with_for_update()
+        )
+        blocker.execute(
+            update(Thread)
+            .where(Thread.id == lock_test_context.thread_id)
+            .values(status="resolved")
+        )
 
-        lock_kwargs = {
-            "session": owner,
-            "statement": select(Thread).where(
-                Thread.id == lock_test_context.thread_id,
-                Thread.team_id == lock_test_context.team_id,
-            ),
-            "model": Thread,
-            "lock_mode": RowLockMode.UPDATE,
-        }
-        if use_test_helper:
-            lock_kwargs["test_lock_sql"] = (
-                "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
-            )
-            lock_kwargs["params"] = {
-                "id": lock_test_context.thread_id,
-                "team_id": lock_test_context.team_id,
-            }
-        locked = scalar_with_lock(**lock_kwargs)
-        assert locked is stale
-        assert locked.status == "resolved"
+        def wait_for_thread_lock() -> None:
+            try:
+                with owner_factory() as owner:
+                    stale = owner.get(Thread, lock_test_context.thread_id)
+                    assert stale is not None
+                    assert stale.status == "active"
+                    backend_pid = owner.scalar(text("SELECT pg_backend_pid()"))
+                    assert backend_pid is not None
+                    waiter_pid.put(backend_pid)
+                    waiter_started.set()
+
+                    lock_kwargs = {
+                        "session": owner,
+                        "statement": select(Thread).where(
+                            Thread.id == lock_test_context.thread_id,
+                            Thread.team_id == lock_test_context.team_id,
+                        ),
+                        "model": Thread,
+                        "lock_mode": RowLockMode.UPDATE,
+                    }
+                    if use_test_helper:
+                        lock_kwargs["test_lock_sql"] = (
+                            "SELECT * FROM watch_test_locks.lock_thread("
+                            ":id, :team_id)"
+                        )
+                        lock_kwargs["params"] = {
+                            "id": lock_test_context.thread_id,
+                            "team_id": lock_test_context.team_id,
+                        }
+                    locked = scalar_with_lock(**lock_kwargs)
+                    assert locked is not None
+                    waiter_result.put((locked.status, locked is stale))
+            except BaseException as error:
+                waiter_result.put(error)
+
+        worker = WorkerThread(target=wait_for_thread_lock)
+        worker.start()
+        assert waiter_started.wait(5), "waiter did not start"
+        _wait_until_blocked(session_factory, waiter_pid.get(timeout=1))
+        blocker.commit()
+
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "row-lock waiter did not finish"
+    result = waiter_result.get(timeout=1)
+    if isinstance(result, BaseException):
+        raise result
+    assert result == ("resolved", True)
 
     with session_factory.begin() as admin:
         admin.execute(
@@ -627,6 +680,37 @@ def test_scalar_with_lock_refreshes_preloaded_thread_after_concurrent_update(
             .where(Thread.id == lock_test_context.thread_id)
             .values(status="active")
         )
+
+
+@pytest.mark.parametrize("use_test_helper", [False, True])
+def test_scalars_with_lock_loads_locked_policy_set(
+    session_factory: sessionmaker[Session],
+    application_session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+    use_test_helper: bool,
+) -> None:
+    owner_factory = (
+        application_session_factory if use_test_helper else session_factory
+    )
+    with owner_factory.begin() as owner:
+        lock_kwargs = {
+            "session": owner,
+            "statement": (
+                select(TeamPolicy)
+                .where(TeamPolicy.team_id == lock_test_context.team_id)
+                .order_by(TeamPolicy.id)
+            ),
+            "model": TeamPolicy,
+            "lock_mode": RowLockMode.SHARE,
+        }
+        if use_test_helper:
+            lock_kwargs["test_lock_sql"] = (
+                "SELECT * FROM watch_test_locks.lock_team_policies(:team_id)"
+            )
+            lock_kwargs["params"] = {"team_id": lock_test_context.team_id}
+        policies = list(scalars_with_lock(**lock_kwargs))
+        assert len(policies) == 1
+        assert policies[0].team_id == lock_test_context.team_id
 
 
 @pytest.mark.parametrize(
