@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from queue import Queue
 from threading import Event as ThreadEvent, Thread as WorkerThread
-from datetime import datetime, timezone
 from typing import Iterator
 from uuid import UUID, uuid4
 
