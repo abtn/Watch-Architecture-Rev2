@@ -979,6 +979,84 @@ def test_team_lock_mode_is_compatible_or_conflicts_with_child_fk_key_share(
         admin.execute(delete(Thread).where(Thread.id == inserted_thread_id))
 
 
+@pytest.mark.parametrize(
+    ("lock_mode", "expected_to_block"),
+    [
+        (RowLockMode.NO_KEY_UPDATE, False),
+        (RowLockMode.UPDATE, True),
+    ],
+)
+def test_thread_lock_mode_is_compatible_or_conflicts_with_hypothesis_fk_key_share(
+    session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+    lock_mode: RowLockMode,
+    expected_to_block: bool,
+) -> None:
+    hypothesis_id = uuid4()
+    worker_started = ThreadEvent()
+    worker_finished = ThreadEvent()
+    worker_pid: Queue[int] = Queue()
+    worker_result: Queue[object] = Queue()
+
+    with session_factory() as blocker:
+        locked_thread = scalar_with_lock(
+            blocker,
+            select(Thread).where(Thread.id == lock_test_context.thread_id),
+            model=Thread,
+            lock_mode=lock_mode,
+        )
+        assert locked_thread is not None
+
+        def insert_child_hypothesis() -> None:
+            try:
+                with session_factory.begin() as writer:
+                    pid = writer.scalar(text("SELECT pg_backend_pid()"))
+                    assert pid is not None
+                    worker_pid.put(pid)
+                    worker_started.set()
+                    writer.add(
+                        Hypothesis(
+                            id=hypothesis_id,
+                            team_id=lock_test_context.team_id,
+                            thread_id=lock_test_context.thread_id,
+                            statement="Foreign-key lock compatibility",
+                        )
+                    )
+                    writer.flush()
+                worker_result.put("inserted")
+            except BaseException as error:
+                worker_result.put(error)
+            finally:
+                worker_finished.set()
+
+        worker = WorkerThread(target=insert_child_hypothesis)
+        worker.start()
+        assert worker_started.wait(5), "child Hypothesis insert worker did not start"
+        pid = worker_pid.get(timeout=1)
+
+        if expected_to_block:
+            _wait_until_blocked(session_factory, pid)
+            assert not worker_finished.is_set()
+            blocker.commit()
+        else:
+            assert worker_finished.wait(5), (
+                "FOR NO KEY UPDATE must coexist with FK KEY SHARE"
+            )
+            assert worker_result.get(timeout=1) == "inserted"
+            blocker.commit()
+
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "child Hypothesis insert worker did not finish"
+    if expected_to_block:
+        result = worker_result.get(timeout=1)
+        if isinstance(result, BaseException):
+            raise result
+        assert result == "inserted"
+
+    with session_factory.begin() as admin:
+        admin.execute(delete(Hypothesis).where(Hypothesis.id == hypothesis_id))
+
+
 @pytest.mark.parametrize("use_test_helper", [False, True])
 def test_scalars_with_lock_refreshes_preloaded_policy_rows(
     session_factory: sessionmaker[Session],
