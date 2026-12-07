@@ -17,13 +17,17 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database_locking import (
+    CanonicalLockCoordinator,
+    LockAcquisitionError,
+    LockOrderViolation,
     RowLockMode,
+    require_locked_task,
     scalar_for_update,
     scalar_with_lock,
     scalars_for_update,
     scalars_with_lock,
 )
-from core.models import Event, Objective, Task, Team, TeamPolicy, Thread
+from core.models import Event, Hypothesis, Objective, Task, Team, TeamPolicy, Thread
 from scripts.provision_disposable_test_app import validate_disposable_target
 
 
@@ -32,15 +36,28 @@ class LockTestContext:
     team_id: UUID
     source_task_id: UUID
     thread_id: UUID
+    thread_ids: tuple[UUID, ...]
+    hypothesis_ids: tuple[UUID, ...]
+    hypothesis_thread_ids: tuple[UUID, ...]
 
 
 @pytest.fixture
 def lock_test_context(
     session_factory: sessionmaker[Session],
 ) -> Iterator[LockTestContext]:
-    team_id, policy_id, task_id, thread_id = (uuid4() for _ in range(4))
+    team_id, policy_id, task_id = (uuid4() for _ in range(3))
+    thread_ids = tuple(uuid4() for _ in range(3))
+    hypothesis_ids = tuple(uuid4() for _ in range(4))
+    hypothesis_thread_ids = tuple(thread_ids[index % 3] for index in range(4))
     now = datetime.now(timezone.utc)
-    context = LockTestContext(team_id, task_id, thread_id)
+    context = LockTestContext(
+        team_id,
+        task_id,
+        thread_ids[0],
+        thread_ids,
+        hypothesis_ids,
+        hypothesis_thread_ids,
+    )
     with session_factory.begin() as admin:
         admin.add(Team(id=team_id, domain="lock_helper_test", status="active"))
         admin.flush()
@@ -65,21 +82,41 @@ def lock_test_context(
                 completed_at=now,
             )
         )
-        admin.add(
-            Thread(
-                id=thread_id,
-                team_id=team_id,
-                domain="lock_helper_test",
-                title="Lock helper verification",
-                status="active",
-            )
+        admin.add_all(
+            [
+                Thread(
+                    id=thread_id,
+                    team_id=team_id,
+                    domain="lock_helper_test",
+                    title=f"Lock helper verification {index}",
+                    status="active",
+                )
+                for index, thread_id in enumerate(thread_ids)
+            ]
+        )
+        admin.flush()
+        admin.add_all(
+            [
+                Hypothesis(
+                    id=hypothesis_id,
+                    team_id=team_id,
+                    thread_id=thread_id,
+                    statement=f"Lock helper hypothesis {index}",
+                )
+                for index, (hypothesis_id, thread_id) in enumerate(
+                    zip(hypothesis_ids, hypothesis_thread_ids, strict=True)
+                )
+            ]
         )
     try:
         yield context
     finally:
         with session_factory.begin() as admin:
             admin.execute(delete(Event).where(Event.task_id == task_id))
-            admin.execute(delete(Thread).where(Thread.id == thread_id))
+            admin.execute(
+                delete(Hypothesis).where(Hypothesis.id.in_(hypothesis_ids))
+            )
+            admin.execute(delete(Thread).where(Thread.id.in_(thread_ids)))
             admin.execute(delete(Task).where(Task.id == task_id))
             admin.execute(delete(TeamPolicy).where(TeamPolicy.id == policy_id))
             admin.execute(delete(Team).where(Team.id == team_id))
