@@ -327,7 +327,21 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 """
             )
         ).mappings().all()
-        assert len(functions) == 7
+        expected_function_signatures = {
+            "lock_team": "uuid,boolean",
+            "lock_team_mode": "uuid,text",
+            "lock_task": "uuid",
+            "lock_team_policy": "uuid,integer,boolean",
+            "lock_team_policies": "uuid",
+            "lock_thread": "uuid,uuid",
+            "lock_thread_mode": "uuid,uuid,text",
+            "lock_hypothesis_mode": "uuid,uuid,text",
+            "lock_objective": "uuid,boolean",
+            "lock_event": "uuid,boolean",
+        }
+        assert {function["proname"] for function in functions} == set(
+            expected_function_signatures
+        )
         for function in functions:
             assert function["prosecdef"] is True
             assert function["owner"] == "watch_owner"
@@ -345,15 +359,7 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 {
                     "function": (
                         f"watch_test_locks.{function['proname']}("
-                        + {
-                            "lock_team": "uuid,boolean",
-                            "lock_team_mode": "uuid,text",
-                            "lock_team_policy": "uuid,integer,boolean",
-                            "lock_team_policies": "uuid",
-                            "lock_thread": "uuid,uuid",
-                            "lock_objective": "uuid,boolean",
-                            "lock_event": "uuid,boolean",
-                        }[function["proname"]]
+                        + expected_function_signatures[function["proname"]]
                         + ")"
                     )
                 },
