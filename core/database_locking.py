@@ -204,7 +204,11 @@ def _clear_canonical_lock_registry_after_rollback(
 event.listen(
     Session, "after_transaction_end", _clear_canonical_lock_registry_after_root_end
 )
-event.listen(Session, "after_soft_rollback", _clear_canonical_lock_registry_after_rollback)
+event.listen(
+    Session,
+    "after_soft_rollback",
+    _clear_canonical_lock_registry_after_rollback,
+)
 
 
 def _ordered_unique_ids(ids: Iterable[UUID], *, row_kind: str) -> tuple[UUID, ...]:
