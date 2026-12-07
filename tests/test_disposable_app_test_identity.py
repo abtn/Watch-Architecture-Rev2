@@ -547,23 +547,25 @@ def test_scalar_with_lock_maps_all_postgres_row_lock_modes(
         application_session_factory if use_test_helper else session_factory
     )
     with owner_factory.begin() as owner:
-        lock_kwargs = {
-            "session": owner,
-            "statement": select(Team).where(
-                Team.id == lock_test_context.team_id
-            ),
-            "model": Team,
-            "lock_mode": held_mode,
-        }
+        statement = select(Team).where(Team.id == lock_test_context.team_id)
         if use_test_helper:
-            lock_kwargs["test_lock_sql"] = (
-                "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
+            locked = scalar_with_lock(
+                owner,
+                statement,
+                model=Team,
+                lock_mode=held_mode,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
+                ),
+                params={
+                    "id": lock_test_context.team_id,
+                    "lock_mode": held_mode.value,
+                },
             )
-            lock_kwargs["params"] = {
-                "id": lock_test_context.team_id,
-                "lock_mode": held_mode.value,
-            }
-        locked = scalar_with_lock(**lock_kwargs)
+        else:
+            locked = scalar_with_lock(
+                owner, statement, model=Team, lock_mode=held_mode
+            )
         assert locked is not None
 
         with session_factory() as competing:
@@ -637,25 +639,32 @@ def test_scalar_with_lock_refreshes_preloaded_thread_after_lock_wait(
                     waiter_pid.put(backend_pid)
                     waiter_started.set()
 
-                    lock_kwargs = {
-                        "session": owner,
-                        "statement": select(Thread).where(
-                            Thread.id == lock_test_context.thread_id,
-                            Thread.team_id == lock_test_context.team_id,
-                        ),
-                        "model": Thread,
-                        "lock_mode": RowLockMode.UPDATE,
-                    }
+                    statement = select(Thread).where(
+                        Thread.id == lock_test_context.thread_id,
+                        Thread.team_id == lock_test_context.team_id,
+                    )
                     if use_test_helper:
-                        lock_kwargs["test_lock_sql"] = (
-                            "SELECT * FROM watch_test_locks.lock_thread("
-                            ":id, :team_id)"
+                        locked = scalar_with_lock(
+                            owner,
+                            statement,
+                            model=Thread,
+                            lock_mode=RowLockMode.UPDATE,
+                            test_lock_sql=(
+                                "SELECT * FROM watch_test_locks.lock_thread("
+                                ":id, :team_id)"
+                            ),
+                            params={
+                                "id": lock_test_context.thread_id,
+                                "team_id": lock_test_context.team_id,
+                            },
                         )
-                        lock_kwargs["params"] = {
-                            "id": lock_test_context.thread_id,
-                            "team_id": lock_test_context.team_id,
-                        }
-                    locked = scalar_with_lock(**lock_kwargs)
+                    else:
+                        locked = scalar_with_lock(
+                            owner,
+                            statement,
+                            model=Thread,
+                            lock_mode=RowLockMode.UPDATE,
+                        )
                     assert locked is not None
                     waiter_result.put((locked.status, locked is stale))
             except BaseException as error:
@@ -693,22 +702,30 @@ def test_scalars_with_lock_loads_locked_policy_set(
         application_session_factory if use_test_helper else session_factory
     )
     with owner_factory.begin() as owner:
-        lock_kwargs = {
-            "session": owner,
-            "statement": (
-                select(TeamPolicy)
-                .where(TeamPolicy.team_id == lock_test_context.team_id)
-                .order_by(TeamPolicy.id)
-            ),
-            "model": TeamPolicy,
-            "lock_mode": RowLockMode.SHARE,
-        }
+        statement = (
+            select(TeamPolicy)
+            .where(TeamPolicy.team_id == lock_test_context.team_id)
+            .order_by(TeamPolicy.id)
+        )
         if use_test_helper:
-            lock_kwargs["test_lock_sql"] = (
-                "SELECT * FROM watch_test_locks.lock_team_policies(:team_id)"
+            policies = list(
+                scalars_with_lock(
+                    owner,
+                    statement,
+                    model=TeamPolicy,
+                    lock_mode=RowLockMode.SHARE,
+                    test_lock_sql=(
+                        "SELECT * FROM watch_test_locks.lock_team_policies(:team_id)"
+                    ),
+                    params={"team_id": lock_test_context.team_id},
+                )
             )
-            lock_kwargs["params"] = {"team_id": lock_test_context.team_id}
-        policies = list(scalars_with_lock(**lock_kwargs))
+        else:
+            policies = list(
+                scalars_with_lock(
+                    owner, statement, model=TeamPolicy, lock_mode=RowLockMode.SHARE
+                )
+            )
         assert len(policies) == 1
         assert policies[0].team_id == lock_test_context.team_id
 
