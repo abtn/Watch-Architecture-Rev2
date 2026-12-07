@@ -224,6 +224,26 @@ def require_locked_task(session: Session, task_id: UUID | None = None) -> Task:
     return registry.task
 
 
+def _canonical_scalar_with_lock(
+    session: Session,
+    statement: Select[Any],
+    *,
+    model: type[_ModelT],
+    lock_mode: RowLockMode,
+    test_lock_sql: str,
+    params: Mapping[str, Any],
+) -> _ModelT | None:
+    with session.no_autoflush:
+        return scalar_with_lock(
+            session,
+            statement,
+            model=model,
+            lock_mode=lock_mode,
+            test_lock_sql=test_lock_sql,
+            params=params,
+        )
+
+
 class CanonicalLockCoordinator:
     """Acquire Task → Team → sorted Thread → sorted Hypothesis row locks.
 
@@ -243,7 +263,7 @@ class CanonicalLockCoordinator:
             or registry.hypothesis_ids
         ):
             raise LockOrderViolation("task_lock_must_be_first_and_acquired_once")
-        task = scalar_with_lock(
+        task = _canonical_scalar_with_lock(
             self._session,
             select(Task).where(Task.id == task_id),
             model=Task,
@@ -265,7 +285,7 @@ class CanonicalLockCoordinator:
             raise LockOrderViolation("team_lock_must_precede_child_locks")
         if registry.task is not None and registry.task.team_id != team_id:
             raise LockAcquisitionError("task_team_mismatch")
-        team = scalar_with_lock(
+        team = _canonical_scalar_with_lock(
             self._session,
             select(Team).where(Team.id == team_id),
             model=Team,
@@ -298,7 +318,7 @@ class CanonicalLockCoordinator:
         for thread_id in ordered_ids:
             if thread_id in registry.thread_ids:
                 raise LockOrderViolation("thread_lock_already_acquired")
-            thread = scalar_with_lock(
+            thread = _canonical_scalar_with_lock(
                 self._session,
                 select(Thread).where(
                     Thread.id == thread_id,
@@ -338,11 +358,29 @@ class CanonicalLockCoordinator:
                     "hypothesis_locks_must_be_acquired_in_uuid_order"
                 )
 
+        if ordered_ids:
+            with self._session.no_autoflush:
+                candidates = self._session.execute(
+                    select(Hypothesis.id, Hypothesis.thread_id).where(
+                        Hypothesis.id.in_(ordered_ids),
+                        Hypothesis.team_id == registry.team_id,
+                    )
+                ).all()
+            if len(candidates) != len(ordered_ids):
+                raise LockAcquisitionError(
+                    "hypothesis_not_found_or_team_mismatch"
+                )
+            if any(
+                thread_id not in registry.thread_ids
+                for _, thread_id in candidates
+            ):
+                raise LockAcquisitionError("hypothesis_thread_not_locked")
+
         locked: list[Hypothesis] = []
         for hypothesis_id in ordered_ids:
             if hypothesis_id in registry.hypothesis_ids:
                 raise LockOrderViolation("hypothesis_lock_already_acquired")
-            hypothesis = scalar_with_lock(
+            hypothesis = _canonical_scalar_with_lock(
                 self._session,
                 select(Hypothesis).where(
                     Hypothesis.id == hypothesis_id,
