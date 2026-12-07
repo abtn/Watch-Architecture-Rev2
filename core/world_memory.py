@@ -671,6 +671,9 @@ def validate_operator_update_task_request(
     if not isinstance(fingerprint, str) or fingerprint != _sha256_json(unsigned):
         raise WorldMemoryError("operator_update_request_fingerprint_mismatch")
 
+    # Read-only envelope/admission validation: do not load a potentially stale
+    # Thread ORM instance here. Commit paths revalidate Thread ownership and
+    # lifecycle after acquiring the canonical Team -> Thread locks.
     thread_team_id = session.scalar(
         select(Thread.team_id).where(Thread.id == request.thread_id)
     )
