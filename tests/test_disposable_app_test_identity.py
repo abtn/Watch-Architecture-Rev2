@@ -768,6 +768,306 @@ def test_scalars_with_lock_loads_locked_policy_set(
         assert policies[0].team_id == lock_test_context.team_id
 
 
+@pytest.mark.parametrize("use_test_helper", [False, True])
+def test_canonical_lock_coordinator_acquires_all_rows_in_canonical_order(
+    session_factory: sessionmaker[Session],
+    application_session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+    use_test_helper: bool,
+) -> None:
+    owner_factory = (
+        application_session_factory if use_test_helper else session_factory
+    )
+    with owner_factory.begin() as owner:
+        coordinator = CanonicalLockCoordinator(owner)
+        task = coordinator.lock_task(lock_test_context.source_task_id)
+        assert require_locked_task(owner, task.id) is task
+
+        team = coordinator.lock_team(lock_test_context.team_id)
+        assert team.id == lock_test_context.team_id
+
+        threads = coordinator.lock_threads(reversed(lock_test_context.thread_ids))
+        assert tuple(row.id for row in threads) == tuple(
+            sorted(lock_test_context.thread_ids)
+        )
+
+        hypotheses = coordinator.lock_hypotheses(
+            reversed(lock_test_context.hypothesis_ids)
+        )
+        assert tuple(row.id for row in hypotheses) == tuple(
+            sorted(lock_test_context.hypothesis_ids)
+        )
+        assert coordinator.require_locked_task(task.id) is task
+
+
+def test_canonical_lock_coordinator_rejects_order_and_membership_violations(
+    session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+) -> None:
+    ordered_threads = tuple(sorted(lock_test_context.thread_ids))
+    with session_factory.begin() as session:
+        coordinator = CanonicalLockCoordinator(session)
+
+        with pytest.raises(LockOrderViolation):
+            coordinator.lock_threads([ordered_threads[0]])
+        with pytest.raises(LockOrderViolation):
+            require_locked_task(session)
+
+        # Task-less Team-first acquisition is permitted for creator operations.
+        coordinator.lock_team(lock_test_context.team_id)
+        with pytest.raises(LockOrderViolation):
+            coordinator.lock_task(lock_test_context.source_task_id)
+        with pytest.raises(LockOrderViolation):
+            coordinator.lock_team(lock_test_context.team_id)
+
+        coordinator.lock_threads([ordered_threads[1]])
+        with pytest.raises(LockOrderViolation):
+            coordinator.lock_threads([ordered_threads[0]])
+        with pytest.raises(LockOrderViolation):
+            coordinator.lock_threads([ordered_threads[1]])
+
+        missing_parent_index = next(
+            index
+            for index, thread_id in enumerate(
+                lock_test_context.hypothesis_thread_ids
+            )
+            if thread_id != ordered_threads[1]
+        )
+        with pytest.raises(LockAcquisitionError):
+            coordinator.lock_hypotheses(
+                [lock_test_context.hypothesis_ids[missing_parent_index]]
+            )
+        with pytest.raises(LockOrderViolation):
+            coordinator.lock_hypotheses(
+                [
+                    lock_test_context.hypothesis_ids[0],
+                    lock_test_context.hypothesis_ids[0],
+                ]
+            )
+
+
+def test_canonical_lock_coordinator_rejects_thread_lock_after_hypothesis_lock(
+    session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+) -> None:
+    first_thread_id = min(lock_test_context.thread_ids)
+    hypothesis_index = lock_test_context.hypothesis_thread_ids.index(
+        first_thread_id
+    )
+    with session_factory.begin() as session:
+        coordinator = CanonicalLockCoordinator(session)
+        coordinator.lock_team(lock_test_context.team_id)
+        coordinator.lock_threads([first_thread_id])
+        coordinator.lock_hypotheses(
+            [lock_test_context.hypothesis_ids[hypothesis_index]]
+        )
+        with pytest.raises(LockOrderViolation):
+            coordinator.lock_threads(
+                [thread_id for thread_id in lock_test_context.thread_ids
+                 if thread_id != first_thread_id][:1]
+            )
+
+
+def test_canonical_lock_registry_clears_on_root_end_and_savepoint_rollback(
+    session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+) -> None:
+    with session_factory() as session:
+        with session.begin():
+            coordinator = CanonicalLockCoordinator(session)
+            task = coordinator.lock_task(lock_test_context.source_task_id)
+            assert require_locked_task(session, task.id) is task
+
+        with pytest.raises(LockOrderViolation):
+            require_locked_task(session)
+
+        with session.begin():
+            coordinator = CanonicalLockCoordinator(session)
+            coordinator.lock_task(lock_test_context.source_task_id)
+            with pytest.raises(RuntimeError, match="force_savepoint_rollback"):
+                with session.begin_nested():
+                    coordinator.lock_team(lock_test_context.team_id)
+                    raise RuntimeError("force_savepoint_rollback")
+
+            # The savepoint may have released locks acquired inside it. The
+            # registry is deliberately invalidated and must be rebuilt.
+            with pytest.raises(LockOrderViolation):
+                require_locked_task(session)
+
+            reacquired = CanonicalLockCoordinator(session).lock_task(
+                lock_test_context.source_task_id
+            )
+            assert require_locked_task(session, reacquired.id) is reacquired
+
+
+@pytest.mark.parametrize(
+    ("lock_mode", "expected_to_block"),
+    [
+        (RowLockMode.NO_KEY_UPDATE, False),
+        (RowLockMode.UPDATE, True),
+    ],
+)
+def test_team_lock_mode_is_compatible_or_conflicts_with_child_fk_key_share(
+    session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+    lock_mode: RowLockMode,
+    expected_to_block: bool,
+) -> None:
+    inserted_thread_id = uuid4()
+    worker_started = ThreadEvent()
+    worker_finished = ThreadEvent()
+    worker_pid: Queue[int] = Queue()
+    worker_result: Queue[object] = Queue()
+
+    with session_factory() as blocker:
+        locked_team = scalar_with_lock(
+            blocker,
+            select(Team).where(Team.id == lock_test_context.team_id),
+            model=Team,
+            lock_mode=lock_mode,
+        )
+        assert locked_team is not None
+
+        def insert_child_thread() -> None:
+            try:
+                with session_factory.begin() as writer:
+                    pid = writer.scalar(text("SELECT pg_backend_pid()"))
+                    assert pid is not None
+                    worker_pid.put(pid)
+                    worker_started.set()
+                    writer.add(
+                        Thread(
+                            id=inserted_thread_id,
+                            team_id=lock_test_context.team_id,
+                            domain="lock_helper_fk_test",
+                            title="Foreign-key lock compatibility",
+                            status="active",
+                        )
+                    )
+                    writer.flush()
+                worker_result.put("inserted")
+            except BaseException as error:
+                worker_result.put(error)
+            finally:
+                worker_finished.set()
+
+        worker = WorkerThread(target=insert_child_thread)
+        worker.start()
+        assert worker_started.wait(5), "child insert worker did not start"
+        pid = worker_pid.get(timeout=1)
+
+        if expected_to_block:
+            _wait_until_blocked(session_factory, pid)
+            assert not worker_finished.is_set()
+            blocker.commit()
+        else:
+            assert worker_finished.wait(5), (
+                "FOR NO KEY UPDATE must coexist with FK KEY SHARE"
+            )
+            assert worker_result.get(timeout=1) == "inserted"
+            blocker.commit()
+
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "child insert worker did not finish"
+    if expected_to_block:
+        result = worker_result.get(timeout=1)
+        if isinstance(result, BaseException):
+            raise result
+        assert result == "inserted"
+
+    with session_factory.begin() as admin:
+        admin.execute(delete(Thread).where(Thread.id == inserted_thread_id))
+
+
+@pytest.mark.parametrize("use_test_helper", [False, True])
+def test_scalars_with_lock_refreshes_preloaded_policy_rows(
+    session_factory: sessionmaker[Session],
+    application_session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+    use_test_helper: bool,
+) -> None:
+    owner_factory = (
+        application_session_factory if use_test_helper else session_factory
+    )
+    result: Queue[object] = Queue()
+    waiter_started = ThreadEvent()
+    waiter_finished = ThreadEvent()
+    waiter_pid: Queue[int] = Queue()
+
+    with session_factory() as blocker:
+        blocker.execute(
+            select(TeamPolicy)
+            .where(TeamPolicy.team_id == lock_test_context.team_id)
+            .with_for_update()
+        )
+        blocker.execute(
+            update(TeamPolicy)
+            .where(TeamPolicy.team_id == lock_test_context.team_id)
+            .values(rules={"refreshed": True})
+        )
+
+        def wait_for_policy_locks() -> None:
+            try:
+                with owner_factory() as owner:
+                    stale = owner.scalar(
+                        select(TeamPolicy).where(
+                            TeamPolicy.team_id == lock_test_context.team_id
+                        )
+                    )
+                    assert stale is not None
+                    assert stale.rules == {}
+                    pid = owner.scalar(text("SELECT pg_backend_pid()"))
+                    assert pid is not None
+                    waiter_pid.put(pid)
+                    waiter_started.set()
+                    statement = (
+                        select(TeamPolicy)
+                        .where(TeamPolicy.team_id == lock_test_context.team_id)
+                        .order_by(TeamPolicy.id)
+                    )
+                    if use_test_helper:
+                        rows = list(
+                            scalars_with_lock(
+                                owner,
+                                statement,
+                                model=TeamPolicy,
+                                lock_mode=RowLockMode.SHARE,
+                                test_lock_sql=(
+                                    "SELECT * FROM "
+                                    "watch_test_locks.lock_team_policies(:team_id)"
+                                ),
+                                params={"team_id": lock_test_context.team_id},
+                            )
+                        )
+                    else:
+                        rows = list(
+                            scalars_with_lock(
+                                owner,
+                                statement,
+                                model=TeamPolicy,
+                                lock_mode=RowLockMode.SHARE,
+                            )
+                        )
+                    result.put((rows[0].rules, rows[0] is stale))
+            except BaseException as error:
+                result.put(error)
+            finally:
+                waiter_finished.set()
+
+        worker = WorkerThread(target=wait_for_policy_locks)
+        worker.start()
+        assert waiter_started.wait(5), "policy waiter did not start"
+        _wait_until_blocked(session_factory, waiter_pid.get(timeout=1))
+        blocker.commit()
+
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "policy lock waiter did not finish"
+    value = result.get(timeout=1)
+    if isinstance(value, BaseException):
+        raise value
+    assert value == ({"refreshed": True}, True)
+
+
 @pytest.mark.parametrize(
     ("admin_url", "app_url", "opt_in"),
     [
