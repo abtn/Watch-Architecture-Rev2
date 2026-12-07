@@ -8,11 +8,16 @@ from typing import Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.database_locking import scalar_for_update, scalars_for_update
+from core.database_locking import (
+    RowLockMode,
+    scalar_for_update,
+    scalar_with_lock,
+    scalars_for_update,
+)
 from core.models import Event, Objective, Task, Team, TeamPolicy, Thread
 from scripts.provision_disposable_test_app import validate_disposable_target
 
@@ -280,7 +285,7 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 """
             )
         ).mappings().all()
-        assert len(functions) == 6
+        assert len(functions) == 7
         for function in functions:
             assert function["prosecdef"] is True
             assert function["owner"] == "watch_owner"
@@ -300,6 +305,7 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                         f"watch_test_locks.{function['proname']}("
                         + {
                             "lock_team": "uuid,boolean",
+                            "lock_team_mode": "uuid,text",
                             "lock_team_policy": "uuid,integer,boolean",
                             "lock_team_policies": "uuid",
                             "lock_thread": "uuid,uuid",
@@ -397,9 +403,9 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                 read=True,
                 test_lock_sql=(
                     "SELECT * FROM watch_test_locks.lock_team_policy("
-                    ":team_id, NULL, true)"
+                    ":team_id, :version, true)"
                 ),
-                params={"team_id": lock_test_context.team_id},
+                params={"team_id": lock_test_context.team_id, "version": 0},
             )
             all_policies = list(
                 scalars_for_update(
@@ -478,6 +484,18 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
                     )
                 competing.rollback()
 
+            with session_factory() as competing:
+                with pytest.raises(DBAPIError):
+                    competing.execute(
+                        select(TeamPolicy)
+                        .where(
+                            TeamPolicy.team_id == lock_test_context.team_id,
+                            TeamPolicy.version == 1,
+                        )
+                        .with_for_update(nowait=True)
+                    )
+                competing.rollback()
+
         with session_factory() as after_commit:
             assert after_commit.scalar(
                 select(Team)
@@ -488,6 +506,127 @@ def test_disposable_lock_helpers_preserve_row_lock_lifetime(
         with session_factory.begin() as admin:
             admin.execute(delete(Event).where(Event.id == event_id))
             admin.execute(delete(Objective).where(Objective.id == objective_id))
+
+
+@pytest.mark.parametrize("use_test_helper", [False, True])
+@pytest.mark.parametrize("held_mode", list(RowLockMode))
+@pytest.mark.parametrize("probe_mode", list(RowLockMode))
+def test_scalar_with_lock_maps_all_postgres_row_lock_modes(
+    session_factory: sessionmaker[Session],
+    application_session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+    use_test_helper: bool,
+    held_mode: RowLockMode,
+    probe_mode: RowLockMode,
+) -> None:
+    """Both execution paths preserve PostgreSQL's complete row-lock matrix."""
+    conflicts = {
+        RowLockMode.UPDATE: set(RowLockMode),
+        RowLockMode.NO_KEY_UPDATE: {
+            RowLockMode.UPDATE,
+            RowLockMode.NO_KEY_UPDATE,
+            RowLockMode.SHARE,
+        },
+        RowLockMode.SHARE: {
+            RowLockMode.UPDATE,
+            RowLockMode.NO_KEY_UPDATE,
+        },
+        RowLockMode.KEY_SHARE: {RowLockMode.UPDATE},
+    }
+    probe_options = {
+        RowLockMode.UPDATE: {"read": False, "key_share": False},
+        RowLockMode.NO_KEY_UPDATE: {"read": False, "key_share": True},
+        RowLockMode.SHARE: {"read": True, "key_share": False},
+        RowLockMode.KEY_SHARE: {"read": True, "key_share": True},
+    }
+    owner_factory = (
+        application_session_factory if use_test_helper else session_factory
+    )
+    with owner_factory.begin() as owner:
+        lock_kwargs = {
+            "session": owner,
+            "statement": select(Team).where(
+                Team.id == lock_test_context.team_id
+            ),
+            "model": Team,
+            "lock_mode": held_mode,
+        }
+        if use_test_helper:
+            lock_kwargs["test_lock_sql"] = (
+                "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
+            )
+            lock_kwargs["params"] = {
+                "id": lock_test_context.team_id,
+                "lock_mode": held_mode.value,
+            }
+        locked = scalar_with_lock(**lock_kwargs)
+        assert locked is not None
+
+        with session_factory() as competing:
+            statement = (
+                select(Team)
+                .where(Team.id == lock_test_context.team_id)
+                .with_for_update(nowait=True, **probe_options[probe_mode])
+            )
+            if probe_mode in conflicts[held_mode]:
+                with pytest.raises(DBAPIError):
+                    competing.scalar(statement)
+                competing.rollback()
+            else:
+                assert competing.scalar(statement) is not None
+                competing.rollback()
+
+
+@pytest.mark.parametrize("use_test_helper", [False, True])
+def test_scalar_with_lock_refreshes_preloaded_thread_after_concurrent_update(
+    session_factory: sessionmaker[Session],
+    application_session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+    use_test_helper: bool,
+) -> None:
+    """The locked result refreshes an identity-map Thread in either path."""
+    owner_factory = (
+        application_session_factory if use_test_helper else session_factory
+    )
+    with owner_factory.begin() as owner:
+        stale = owner.get(Thread, lock_test_context.thread_id)
+        assert stale is not None
+        assert stale.status == "active"
+
+        with session_factory.begin() as admin:
+            admin.execute(
+                update(Thread)
+                .where(Thread.id == lock_test_context.thread_id)
+                .values(status="resolved")
+            )
+
+        lock_kwargs = {
+            "session": owner,
+            "statement": select(Thread).where(
+                Thread.id == lock_test_context.thread_id,
+                Thread.team_id == lock_test_context.team_id,
+            ),
+            "model": Thread,
+            "lock_mode": RowLockMode.UPDATE,
+        }
+        if use_test_helper:
+            lock_kwargs["test_lock_sql"] = (
+                "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
+            )
+            lock_kwargs["params"] = {
+                "id": lock_test_context.thread_id,
+                "team_id": lock_test_context.team_id,
+            }
+        locked = scalar_with_lock(**lock_kwargs)
+        assert locked is stale
+        assert locked.status == "resolved"
+
+    with session_factory.begin() as admin:
+        admin.execute(
+            update(Thread)
+            .where(Thread.id == lock_test_context.thread_id)
+            .values(status="active")
+        )
 
 
 @pytest.mark.parametrize(

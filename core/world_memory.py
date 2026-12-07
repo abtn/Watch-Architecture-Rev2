@@ -671,13 +671,17 @@ def validate_operator_update_task_request(
     if not isinstance(fingerprint, str) or fingerprint != _sha256_json(unsigned):
         raise WorldMemoryError("operator_update_request_fingerprint_mismatch")
 
-    thread = session.get(Thread, request.thread_id)
-    if (
-        thread is None
-        or thread.team_id != task.team_id
-        or (require_thread_available and thread.status == "resolved")
-    ):
+    thread_team_id = session.scalar(
+        select(Thread.team_id).where(Thread.id == request.thread_id)
+    )
+    if thread_team_id is None or thread_team_id != task.team_id:
         raise WorldMemoryError("operator_update_thread_not_available")
+    if require_thread_available:
+        thread_status = session.scalar(
+            select(Thread.status).where(Thread.id == request.thread_id)
+        )
+        if thread_status == "resolved":
+            raise WorldMemoryError("operator_update_thread_not_available")
     return OperatorUpdateEnvelope(
         request=request,
         task_id=task.id,
