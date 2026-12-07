@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from queue import Queue
 from threading import Event as ThreadEvent, Thread as WorkerThread
-import time
 from datetime import datetime, timezone
 from typing import Iterator
 from uuid import UUID, uuid4
