@@ -218,11 +218,14 @@ class OperatorApplicationAdapter:
                 session,
                 select(Team).where(Team.id == team_id),
                 model=Team,
-                lock_mode=RowLockMode.UPDATE,
+                lock_mode=RowLockMode.NO_KEY_UPDATE,
                 test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_team(:id, true)"
+                    "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
                 ),
-                params={"id": team_id},
+                params={
+                    "id": team_id,
+                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
+                },
             )
             if team is None or team.status != "active":
                 raise OperatorApplicationError("update_thread_team_not_active")
@@ -233,11 +236,16 @@ class OperatorApplicationAdapter:
                     Thread.id == request.thread_id, Thread.team_id == team_id
                 ),
                 model=Thread,
-                lock_mode=RowLockMode.UPDATE,
+                lock_mode=RowLockMode.NO_KEY_UPDATE,
                 test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
+                    "SELECT * FROM watch_test_locks.lock_thread_mode("
+                    ":id, :team_id, :lock_mode)"
                 ),
-                params={"id": request.thread_id, "team_id": team_id},
+                params={
+                    "id": request.thread_id,
+                    "team_id": team_id,
+                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
+                },
             )
             if thread is None or thread.status == "resolved":
                 raise OperatorApplicationError(
@@ -711,11 +719,14 @@ class OperatorApplicationAdapter:
                 session,
                 select(Team).where(Team.id == team_id),
                 model=Team,
-                lock_mode=RowLockMode.UPDATE,
+                lock_mode=RowLockMode.NO_KEY_UPDATE,
                 test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                    "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
                 ),
-                params={"team_id": team_id},
+                params={
+                    "id": team_id,
+                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
+                },
             )
             if team is None:
                 raise OperatorApplicationError("operator_update_team_not_found")
@@ -728,11 +739,16 @@ class OperatorApplicationAdapter:
                     Thread.id == request.thread_id, Thread.team_id == team_id
                 ),
                 model=Thread,
-                lock_mode=RowLockMode.UPDATE,
+                lock_mode=RowLockMode.NO_KEY_UPDATE,
                 test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
+                    "SELECT * FROM watch_test_locks.lock_thread_mode("
+                    ":id, :team_id, :lock_mode)"
                 ),
-                params={"id": request.thread_id, "team_id": team_id},
+                params={
+                    "id": request.thread_id,
+                    "team_id": team_id,
+                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
+                },
             )
             if thread is None:
                 raise OperatorApplicationError("operator_update_thread_not_available")
