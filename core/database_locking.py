@@ -23,14 +23,14 @@ class RowLockMode(str, Enum):
     KEY_SHARE = "key_share"
 
 
-def _for_update_options(lock_mode: RowLockMode) -> dict[str, bool]:
+def _for_update_options(lock_mode: RowLockMode) -> tuple[bool, bool]:
     if not isinstance(lock_mode, RowLockMode):
         raise TypeError("lock_mode_must_be_row_lock_mode")
     return {
-        RowLockMode.UPDATE: {"read": False, "key_share": False},
-        RowLockMode.NO_KEY_UPDATE: {"read": False, "key_share": True},
-        RowLockMode.SHARE: {"read": True, "key_share": False},
-        RowLockMode.KEY_SHARE: {"read": True, "key_share": True},
+        RowLockMode.UPDATE: (False, False),
+        RowLockMode.NO_KEY_UPDATE: (False, True),
+        RowLockMode.SHARE: (True, False),
+        RowLockMode.KEY_SHARE: (True, True),
     }[lock_mode]
 
 
@@ -49,7 +49,7 @@ def scalar_with_lock(
     helper supplied by the call site. Both paths use populate_existing so a
     previously loaded object cannot retain stale scalar values after a wait.
     """
-    options = _for_update_options(lock_mode)
+    read, key_share = _for_update_options(lock_mode)
     if session.info.get(_TEST_LOCK_HELPERS_INFO_KEY):
         if test_lock_sql is None:
             raise RuntimeError(
@@ -63,7 +63,7 @@ def scalar_with_lock(
         return session.scalar(locked_statement, dict(params or {}))
 
     return session.scalar(
-        statement.with_for_update(**options).execution_options(
+        statement.with_for_update(read=read, key_share=key_share).execution_options(
             populate_existing=True
         )
     )
@@ -79,7 +79,7 @@ def scalars_with_lock(
     params: Mapping[str, Any] | None = None,
 ) -> ScalarResult[_ModelT]:
     """Load a row set under an explicit lock mode and refresh ORM state."""
-    options = _for_update_options(lock_mode)
+    read, key_share = _for_update_options(lock_mode)
     if session.info.get(_TEST_LOCK_HELPERS_INFO_KEY):
         if test_lock_sql is None:
             raise RuntimeError(
@@ -93,7 +93,7 @@ def scalars_with_lock(
         return session.scalars(locked_statement, dict(params or {}))
 
     return session.scalars(
-        statement.with_for_update(**options).execution_options(
+        statement.with_for_update(read=read, key_share=key_share).execution_options(
             populate_existing=True
         )
     )
