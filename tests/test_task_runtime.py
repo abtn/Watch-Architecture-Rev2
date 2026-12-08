@@ -880,7 +880,8 @@ def test_p2_11_opposite_prerequisite_orders_lock_tasks_by_uuid_under_contention(
             PlanAction, (plan_id, first_dependent.plan_action_id)
         )
         assert current_action is not None
-        action_ids = [UUID(value) for value in current_action.action["prerequisites"]]
+        raw_prereqs = list(current_action.action["prerequisites"])
+        action_ids = [UUID(value) for value in raw_prereqs]
         predecessors = list(
             session.scalars(
                 select(Task).where(
@@ -894,17 +895,13 @@ def test_p2_11_opposite_prerequisite_orders_lock_tasks_by_uuid_under_contention(
         ordered_action_ids = [row.plan_action_id for row in ordered_predecessors]
         assert all(action_id is not None for action_id in ordered_action_ids)
 
-        current_action.action = {
-            **current_action.action,
-            "prerequisites": [str(item) for item in reversed(ordered_action_ids)],
-        }
         session.add(
             PlanAction(
                 plan_id=plan_id,
                 action_id=second_action_id,
                 action={
                     "id": str(second_action_id),
-                    "prerequisites": [str(item) for item in ordered_action_ids],
+                    "prerequisites": list(reversed(raw_prereqs)),
                 },
             )
         )

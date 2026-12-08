@@ -789,6 +789,15 @@ class TaskRuntime:
         ):
             raise TaskNotEligible("operator_task_request_target_invalid")
 
+        if (
+            decision == "accept"
+            and learning_change.operation in {"retire", "supersede"}
+            and (snapshot_store is None or session_factory is None)
+        ):
+            raise TaskNotEligible(
+                "operator_lifecycle_snapshot_context_missing"
+            )
+
         proposal_state = learning_change.proposed_state
         if not isinstance(proposal_state, dict):
             raise TaskNotEligible("operator_task_request_target_invalid")
@@ -852,10 +861,6 @@ class TaskRuntime:
                 require_recorded_assessment as require_lifecycle_assessment,
             )
 
-            if snapshot_store is None or session_factory is None:
-                raise TaskNotEligible(
-                    "operator_lifecycle_snapshot_context_missing"
-                )
             try:
                 lifecycle_assessment = require_lifecycle_assessment(
                     session,
