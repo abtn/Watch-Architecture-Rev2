@@ -906,7 +906,7 @@ def test_p2_18_evaluation_evidence_link_is_independent_of_thread_locks(
     """Evaluation-scoped EvidenceLink FK works while Team/Thread rows are locked."""
     from queue import Queue
     from threading import Event as ThreadEvent
-    from threading import Thread
+    from threading import Thread as WorkerThread
 
     thread_id = uuid4()
     with session_factory.begin() as session:
@@ -935,7 +935,7 @@ def test_p2_18_evaluation_evidence_link_is_independent_of_thread_locks(
         finally:
             completed.set()
 
-    worker = Thread(target=propose_evaluation)
+    worker = WorkerThread(target=propose_evaluation)
     try:
         with session_factory.begin() as blocker:
             # FOR NO KEY UPDATE must remain compatible with the Team KEY SHARE
