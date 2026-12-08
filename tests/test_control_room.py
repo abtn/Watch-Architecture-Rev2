@@ -41,7 +41,7 @@ def test_all_named_creators_use_the_supplied_session() -> None:
     team_id, objective_id, plan_id, action_id = (uuid4() for _ in range(4))
     task_ids = [uuid4() for _ in range(7)]
     payload = {"request": "bound"}
-    session = RecordingSession((task_ids[0], task_ids[1]))
+    session = RecordingSession((task_ids[0], task_ids[1], task_ids[2]))
     db = cast(Session, session)
 
     assert create_update_thread_task(
@@ -59,13 +59,13 @@ def test_all_named_creators_use_the_supplied_session() -> None:
         event_payload=payload,
     ) == task_ids[1]
 
-    create_operator_update_task(
+    assert create_operator_update_task(
         db,
         task_id=task_ids[2],
         team_id=team_id,
         policy_version=1,
         event_payload=payload,
-    )
+    ) == task_ids[2]
     create_ingest_source_task(
         db,
         team_id=team_id,
@@ -107,14 +107,13 @@ def test_all_named_creators_use_the_supplied_session() -> None:
     events = [value for value in session.added if isinstance(value, Event)]
 
     assert [task.task_type for task in tasks] == [
-        "operator_update",
         "ingest_source",
         "assess_knowledge_quality",
         "assess_knowledge_revalidation",
         "assess_knowledge_lifecycle",
         "evaluate_outcome",
     ]
-    assert len(session.statements) == 2
+    assert len(session.statements) == 3
     assert len(events) == 7
     assert all(event.payload == payload for event in events)
     assert {event.type for event in events} == {
@@ -126,14 +125,22 @@ def test_all_named_creators_use_the_supplied_session() -> None:
         "knowledge_lifecycle_assessment_task_requested",
         "evaluation_task_requested",
     }
-    assert session.flush_count == 12
+    assert session.flush_count == 11
 
 
 def test_idempotent_creator_conflict_does_not_create_request_event() -> None:
-    session = RecordingSession((None,))
+    session = RecordingSession((None, None))
     db = cast(Session, session)
 
     assert create_update_thread_task(
+        db,
+        task_id=uuid4(),
+        team_id=uuid4(),
+        policy_version=1,
+        event_payload={"request": "conflict"},
+    ) is None
+
+    assert create_operator_update_task(
         db,
         task_id=uuid4(),
         team_id=uuid4(),
