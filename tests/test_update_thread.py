@@ -5534,3 +5534,153 @@ def test_recovery_refuses_terminalization_for_duplicate_or_future_terminal_marke
                 Outcome.outcome_type == "task_execution",
             )
         ))) == 0
+
+
+def test_model_same_batch_create_and_supersede_includes_successor_id(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from core.world_memory import (
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    old_hypothesis_id = uuid4()
+    new_hypothesis_id = uuid4()
+    now = datetime.now(timezone.utc)
+    with session_factory.begin() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        req_ev = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_requested",
+            )
+        )
+        assert req_ev is not None
+        thread_id = UUID(req_ev.payload["thread_id"])
+        session.add(
+            Hypothesis(
+                id=old_hypothesis_id,
+                team_id=task.team_id,
+                thread_id=thread_id,
+                statement="Original hypothesis to supersede in same batch.",
+                status="active",
+                confidence="low",
+                created_at=now,
+                last_touched_at=now,
+            )
+        )
+
+    provider = _FakeUpdateThreadProvider(
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "kind": "hypothesis_create",
+                        "key": "create-successor",
+                        "hypothesis_id": str(new_hypothesis_id),
+                        "statement": "Successor created in same batch.",
+                        "confidence": "low",
+                    },
+                    {
+                        "kind": "hypothesis_transition",
+                        "key": "supersede-old",
+                        "hypothesis_id": str(old_hypothesis_id),
+                        "action": "supersede",
+                        "reason": "Replaced by same-batch successor.",
+                        "successor_hypothesis_id": str(new_hypothesis_id),
+                    },
+                ]
+            },
+            separators=(",", ":"),
+        )
+    )
+    UpdateThreadWorker(session_factory, snapshot_store, provider).run(
+        created.task_id
+    )
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None and task.status == "done"
+        superseded_event = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "hypothesis_superseded",
+            )
+        )
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert superseded_event is not None
+        assert (
+            superseded_event.payload.get("successor_hypothesis_id")
+            == str(new_hypothesis_id)
+        )
+        assert marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, task.attempt_count, snapshot_store
+        )
+        verified = validate_model_update_thread_marker(
+            session, task, envelope, marker, snapshot_store
+        )
+        assert verified.status == "committed"
+
+
+def test_model_marker_validation_survives_later_hypothesis_confidence_change(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from core.world_memory import (
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    hypothesis_id = uuid4()
+    provider = _FakeUpdateThreadProvider(
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "kind": "hypothesis_create",
+                        "key": "create-initial",
+                        "hypothesis_id": str(hypothesis_id),
+                        "statement": "Created low then later changed to moderate.",
+                        "confidence": "low",
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        )
+    )
+    UpdateThreadWorker(session_factory, snapshot_store, provider).run(
+        created.task_id
+    )
+
+    with session_factory.begin() as session:
+        hypothesis = session.get(Hypothesis, hypothesis_id)
+        assert hypothesis is not None and hypothesis.confidence == "low"
+        hypothesis.confidence = "moderate"
+
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert task is not None and task.status == "done" and marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, task.attempt_count, snapshot_store
+        )
+        verified = validate_model_update_thread_marker(
+            session, task, envelope, marker, snapshot_store
+        )
+        assert verified.status == "committed"

@@ -1991,3 +1991,474 @@ def test_operator_terminal_validator_rejects_model_event_family(
             match="operator_update_commit_marker_count_invalid",
         ):
             validate_operator_update_terminal(session, task, observation)
+
+
+def test_evidence_proposal_rejects_inactive_and_same_batch_transitioned_hypothesis(
+    session_factory, snapshot_store, world_memory_context
+):
+    import hashlib
+
+    from sqlalchemy import delete
+
+    from core.models import Signal
+
+    context = world_memory_context
+    active_id, evidence_id = _seed_hypothesis_and_evidence(session_factory, context)
+    inactive_id, _ = _seed_hypothesis_and_evidence(session_factory, context)
+    original_touched_at = None
+    with session_factory.begin() as session:
+        inactive = session.get(Hypothesis, inactive_id)
+        active = session.get(Hypothesis, active_id)
+        assert inactive is not None and active is not None
+        inactive.status = "rejected"
+        original_touched_at = active.last_touched_at
+        team = session.get(Team, context.team_id)
+        assert team is not None
+        raw = b"Evidence payload for Slice 2A inactive/transition check."
+        snap_ref = snapshot_store.put(raw)
+        snap_hash = "sha256:" + hashlib.sha256(raw).hexdigest()
+        signal_id = uuid4()
+        session.add(
+            Signal(
+                id=signal_id,
+                domain=team.domain,
+                source_type="test_feed",
+                origin_url=f"https://example.test/signals/{signal_id}",
+                fetched_at=datetime.now(timezone.utc),
+                content_hash=snap_hash,
+                snapshot_ref=snap_ref,
+            )
+        )
+
+    try:
+        principal = TrustedOperatorPrincipal(
+            issuer="https://host.example/identity",
+            subject="operator-rw5-slice2a",
+            grants=frozenset({OperatorGrant(context.team_id, "operator_update")}),
+        )
+        adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+
+        # 1) Already-inactive Hypothesis rejects EvidenceLinkProposal
+        # while valid create commits.
+        created_id = uuid4()
+        res_inactive = adapter.operator_update(
+            principal,
+            OperatorUpdateRequest(
+                thread_id=context.thread_id,
+                idempotency_key=uuid4(),
+                proposals=[
+                    EvidenceLinkProposal(
+                        kind="evidence_link_add",
+                        key="ev-on-inactive",
+                        hypothesis_id=inactive_id,
+                        source_kind="signal",
+                        signal_id=signal_id,
+                        stance="supports",
+                    ),
+                    HypothesisCreateProposal(
+                        kind="hypothesis_create",
+                        key="create-alongside-inactive-ev",
+                        hypothesis_id=created_id,
+                        statement="Valid alongside rejected evidence on inactive.",
+                        confidence="low",
+                    ),
+                ],
+            ),
+        )
+        assert res_inactive.task_status == "done"
+        assert res_inactive.committed_count == 1
+        assert res_inactive.rejected_count == 1
+        with session_factory() as session:
+            rej = session.scalar(
+                select(Event).where(
+                    Event.task_id == res_inactive.task_id,
+                    Event.type == "proposal_rejected",
+                )
+            )
+            assert rej is not None
+            assert rej.payload["proposal_key"] == "ev-on-inactive"
+            assert rej.payload["reason"] == "hypothesis_not_active"
+
+        # 2) Same-batch transition rejects confidence change and evidence add/touch.
+        res_batch = adapter.operator_update(
+            principal,
+            OperatorUpdateRequest(
+                thread_id=context.thread_id,
+                idempotency_key=uuid4(),
+                proposals=[
+                    ConfidenceChangeProposal(
+                        kind="confidence_change",
+                        key="conf-same-batch",
+                        hypothesis_id=active_id,
+                        evidence_link_id=evidence_id,
+                        to_confidence="moderate",
+                    ),
+                    EvidenceLinkProposal(
+                        kind="evidence_link_add",
+                        key="ev-same-batch",
+                        hypothesis_id=active_id,
+                        source_kind="signal",
+                        signal_id=signal_id,
+                        stance="supports",
+                    ),
+                    HypothesisTransitionProposal(
+                        kind="hypothesis_transition",
+                        key="reject-same-batch",
+                        hypothesis_id=active_id,
+                        action="reject",
+                        reason="Superseded by direct operator rejection.",
+                    ),
+                ],
+            ),
+        )
+        assert res_batch.task_status == "done"
+        assert res_batch.committed_count == 1
+        assert res_batch.rejected_count == 2
+        with session_factory() as session:
+            h_after = session.get(Hypothesis, active_id)
+            assert h_after is not None
+            assert h_after.status == "rejected"
+            assert h_after.confidence == "low"
+            assert h_after.last_touched_at == original_touched_at
+            rejs = {
+                ev.payload["proposal_key"]: ev.payload["reason"]
+                for ev in session.scalars(
+                    select(Event).where(
+                        Event.task_id == res_batch.task_id,
+                        Event.type == "proposal_rejected",
+                    )
+                )
+            }
+            assert rejs == {
+                "conf-same-batch": "hypothesis_not_active",
+                "ev-same-batch": "hypothesis_not_active",
+            }
+    finally:
+        with session_factory.begin() as session:
+            session.execute(
+                delete(EvidenceLink).where(EvidenceLink.signal_id == signal_id)
+            )
+            session.execute(delete(Signal).where(Signal.id == signal_id))
+
+
+def test_p2_08_09_concurrent_duplicate_operator_update_and_conflict(
+    session_factory, snapshot_store, world_memory_context
+):
+    from core.operator_application import OperatorTaskRequestConflict
+
+    context = world_memory_context
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="operator-rw5-p2-08",
+        grants=frozenset({OperatorGrant(context.team_id, "operator_update")}),
+    )
+    adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+    idem_key = uuid4()
+    hypothesis_id = uuid4()
+    request = OperatorUpdateRequest(
+        thread_id=context.thread_id,
+        idempotency_key=idem_key,
+        proposals=[
+            HypothesisCreateProposal(
+                kind="hypothesis_create",
+                key="concurrent-dup-create",
+                hypothesis_id=hypothesis_id,
+                statement="Concurrent duplicate operator update request.",
+                confidence="low",
+            )
+        ],
+    )
+    barrier = Barrier(2)
+
+    def invoke(_):
+        barrier.wait(timeout=10)
+        return adapter.operator_update(principal, request)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(invoke, range(2)))
+
+    assert results[0].task_id == results[1].task_id
+    assert all(r.task_status == "done" for r in results)
+    assert all(r.committed_count == 1 for r in results)
+    assert sorted(r.replayed for r in results) == [False, True]
+
+    with session_factory() as session:
+        tasks = list(
+            session.scalars(select(Task).where(Task.id == results[0].task_id))
+        )
+        req_events = list(
+            session.scalars(
+                select(Event).where(
+                    Event.task_id == results[0].task_id,
+                    Event.type == "operator_update_requested",
+                )
+            )
+        )
+        assert len(tasks) == 1
+        assert len(req_events) == 1
+
+    # P2-09: Same key with different payload conflicts cleanly.
+    with pytest.raises(OperatorTaskRequestConflict):
+        adapter.operator_update(
+            principal,
+            OperatorUpdateRequest(
+                thread_id=context.thread_id,
+                idempotency_key=idem_key,
+                proposals=[
+                    HypothesisCreateProposal(
+                        kind="hypothesis_create",
+                        key="different-create",
+                        hypothesis_id=uuid4(),
+                        statement="Different payload reusing key.",
+                        confidence="low",
+                    )
+                ],
+            ),
+        )
+
+
+def test_p2_06_opposite_hypothesis_order_serializes_without_deadlock(
+    session_factory, snapshot_store, world_memory_context
+):
+    context = world_memory_context
+    h_low, h_high = sorted((uuid4(), uuid4()))
+    now = datetime.now(timezone.utc)
+    with session_factory.begin() as session:
+        session.add_all(
+            [
+                Hypothesis(
+                    id=h_low,
+                    team_id=context.team_id,
+                    thread_id=context.thread_id,
+                    statement="Lower UUID hypothesis.",
+                    status="active",
+                    confidence="low",
+                    created_at=now,
+                    last_touched_at=now,
+                ),
+                Hypothesis(
+                    id=h_high,
+                    team_id=context.team_id,
+                    thread_id=context.thread_id,
+                    statement="Higher UUID hypothesis.",
+                    status="active",
+                    confidence="low",
+                    created_at=now,
+                    last_touched_at=now,
+                ),
+            ]
+        )
+
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="operator-rw5-p2-06",
+        grants=frozenset({OperatorGrant(context.team_id, "operator_update")}),
+    )
+    adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+    req_asc = OperatorUpdateRequest(
+        thread_id=context.thread_id,
+        idempotency_key=uuid4(),
+        proposals=[
+            HypothesisTransitionProposal(
+                kind="hypothesis_transition",
+                key="rej-low",
+                hypothesis_id=h_low,
+                action="reject",
+                reason="Order A.",
+            ),
+            HypothesisTransitionProposal(
+                kind="hypothesis_transition",
+                key="rej-high",
+                hypothesis_id=h_high,
+                action="reject",
+                reason="Order A.",
+            ),
+        ],
+    )
+    req_desc = OperatorUpdateRequest(
+        thread_id=context.thread_id,
+        idempotency_key=uuid4(),
+        proposals=[
+            HypothesisTransitionProposal(
+                kind="hypothesis_transition",
+                key="rej-high",
+                hypothesis_id=h_high,
+                action="reject",
+                reason="Order B.",
+            ),
+            HypothesisTransitionProposal(
+                kind="hypothesis_transition",
+                key="rej-low",
+                hypothesis_id=h_low,
+                action="reject",
+                reason="Order B.",
+            ),
+        ],
+    )
+    barrier = Barrier(2)
+
+    def run_req(req):
+        barrier.wait(timeout=10)
+        return adapter.operator_update(principal, req)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(run_req, [req_asc, req_desc]))
+
+    assert sorted(r.task_status for r in results) == ["done", "failed"]
+
+
+def test_p2_07_concurrent_confidence_update_race_does_not_overwrite(
+    session_factory, snapshot_store, world_memory_context
+):
+    context = world_memory_context
+    hypothesis_id, evidence_id = _seed_hypothesis_and_evidence(session_factory, context)
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="operator-rw5-p2-07",
+        grants=frozenset({OperatorGrant(context.team_id, "operator_update")}),
+    )
+    adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+    reqs = [
+        OperatorUpdateRequest(
+            thread_id=context.thread_id,
+            idempotency_key=uuid4(),
+            proposals=[
+                ConfidenceChangeProposal(
+                    kind="confidence_change",
+                    key=f"bump-{idx}",
+                    hypothesis_id=hypothesis_id,
+                    evidence_link_id=evidence_id,
+                    to_confidence="moderate",
+                )
+            ],
+        )
+        for idx in range(2)
+    ]
+    barrier = Barrier(2)
+
+    def run_req(req):
+        barrier.wait(timeout=10)
+        return adapter.operator_update(principal, req)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(run_req, reqs))
+
+    assert sorted(r.task_status for r in results) == ["done", "failed"]
+    loser = next(r for r in results if r.task_status == "failed")
+    with session_factory() as session:
+        changes = list(
+            session.scalars(
+                select(ConfidenceChange).where(
+                    ConfidenceChange.hypothesis_id == hypothesis_id
+                )
+            )
+        )
+        assert len(changes) == 1
+        rej = session.scalar(
+            select(Event).where(
+                Event.task_id == loser.task_id,
+                Event.type == "proposal_rejected",
+            )
+        )
+        assert rej is not None
+        assert rej.payload["reason"] == "confidence_change_must_change_band"
+
+
+def test_p2_01_operator_update_serializes_with_team_lock_and_pg_locks_evidence(
+    session_factory, snapshot_store, world_memory_context
+):
+    from queue import Queue
+    from threading import Thread as PyThread
+    from time import monotonic, sleep
+
+    from sqlalchemy import event as sqlalchemy_event
+    from sqlalchemy import text
+
+    from core.database_locking import CanonicalLockCoordinator
+
+    context = world_memory_context
+
+    class ObservedSession(Session):
+        pass
+
+    worker_pid_q: Queue[int] = Queue()
+    worker_result_q: Queue[object] = Queue()
+
+    def on_begin(session, transaction, connection):
+        if transaction.parent is None:
+            worker_pid_q.put(
+                connection.exec_driver_sql("SELECT pg_backend_pid()").scalar_one()
+            )
+
+    sqlalchemy_event.listen(ObservedSession, "after_begin", on_begin)
+    worker_factory = sessionmaker(
+        bind=session_factory.kw["bind"],
+        class_=ObservedSession,
+        expire_on_commit=False,
+    )
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="operator-rw5-p2-01",
+        grants=frozenset({OperatorGrant(context.team_id, "operator_update")}),
+    )
+    req = OperatorUpdateRequest(
+        thread_id=context.thread_id,
+        idempotency_key=uuid4(),
+        proposals=[
+            HypothesisCreateProposal(
+                kind="hypothesis_create",
+                key="p2-01-create",
+                hypothesis_id=uuid4(),
+                statement="Serialized behind Team NO KEY UPDATE lock.",
+                confidence="low",
+            )
+        ],
+    )
+
+    def invoke_worker():
+        try:
+            adapter = OperatorApplicationAdapter(worker_factory, snapshot_store)
+            worker_result_q.put(adapter.operator_update(principal, req))
+        except BaseException as error:
+            worker_result_q.put(error)
+
+    worker = PyThread(target=invoke_worker)
+    try:
+        with session_factory.begin() as blocker:
+            blocker_pid = blocker.scalar(text("SELECT pg_backend_pid()"))
+            CanonicalLockCoordinator(blocker).lock_team(context.team_id)
+            worker.start()
+            waiter_pid = worker_pid_q.get(timeout=5)
+            deadline = monotonic() + 8
+            blocking_pids: list[int] = []
+            while monotonic() < deadline:
+                with session_factory() as monitor:
+                    blocking_pids = list(
+                        monitor.scalar(
+                            text("SELECT pg_blocking_pids(:pid)"),
+                            {"pid": waiter_pid},
+                        )
+                        or []
+                    )
+                    if blocking_pids:
+                        locks = monitor.execute(
+                            text(
+                                "SELECT locktype, mode, granted "
+                                "FROM pg_locks "
+                                "WHERE pid = :waiter AND NOT granted"
+                            ),
+                            {"waiter": waiter_pid},
+                        ).all()
+                        assert locks, "expected waiting ungranted pg_locks row"
+                        break
+                sleep(0.01)
+            assert blocker_pid in blocking_pids
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        outcome = worker_result_q.get(timeout=2)
+        assert not isinstance(outcome, BaseException), outcome
+        assert outcome.task_status == "done"
+    finally:
+        if worker.is_alive():
+            worker.join(timeout=5)
+        sqlalchemy_event.remove(ObservedSession, "after_begin", on_begin)

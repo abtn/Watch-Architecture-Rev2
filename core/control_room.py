@@ -163,7 +163,7 @@ def create_operator_update_task(
     team_id: UUID,
     policy_version: int,
     event_payload: dict[str, Any],
-) -> Task:
+) -> UUID | None:
     from core.world_memory import (
         ALLOWED_WRITES,
         MAX_ATTEMPTS,
@@ -172,18 +172,38 @@ def create_operator_update_task(
         TASK_TYPE,
     )
 
-    return _create_task(
-        session,
-        task_id=task_id,
-        team_id=team_id,
-        task_type=TASK_TYPE,
-        policy_version=policy_version,
-        allowed_writes=ALLOWED_WRITES,
-        budget=TASK_BUDGET,
-        max_attempts=MAX_ATTEMPTS,
-        request_event_type=REQUEST_EVENT_TYPE,
-        request_event_payload=event_payload,
+    inserted_id = session.scalar(
+        pg_insert(Task)
+        .values(
+            id=task_id,
+            team_id=team_id,
+            task_type=TASK_TYPE,
+            status="pending",
+            attempt_count=0,
+            policy_version=policy_version,
+            objective_id=None,
+            plan_id=None,
+            plan_action_id=None,
+            allowed_writes=list(ALLOWED_WRITES),
+            budget=dict(TASK_BUDGET),
+            completed_at=None,
+            max_attempts=MAX_ATTEMPTS,
+        )
+        .on_conflict_do_nothing(index_elements=[Task.id])
+        .returning(Task.id)
     )
+    if inserted_id is not None:
+        session.add(
+            Event(
+                id=uuid4(),
+                task_id=task_id,
+                type=REQUEST_EVENT_TYPE,
+                payload=event_payload,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+        session.flush()
+    return inserted_id
 
 
 def create_ingest_source_task(

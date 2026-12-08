@@ -19,7 +19,11 @@ from core.control_room import (
     create_assess_knowledge_revalidation_task,
     create_evaluate_outcome_task,
 )
-from core.database_locking import scalar_for_update
+from core.database_locking import (
+    CanonicalLockCoordinator,
+    LockAcquisitionError,
+    scalar_for_update,
+)
 from core.learning_history import (
     KnowledgeHistoryError,
     decode_state_snapshot,
@@ -1552,9 +1556,14 @@ class TaskRuntime:
         """
         recovered_observation: TerminalObservation | None = None
         with self._session_factory.begin() as session:
-            task = ObjectiveService._lock_task(session, candidate.task_id)
-            if task is None:
-                return "skipped"
+            try:
+                task = CanonicalLockCoordinator(session).lock_task(
+                    candidate.task_id
+                )
+            except LockAcquisitionError as error:
+                if str(error) == "task_not_found":
+                    return "skipped"
+                raise
 
             # Recheck under the lock: another caller may have completed,
             # re-admitted, or already recovered this Task since discovery.
