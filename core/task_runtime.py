@@ -5962,10 +5962,13 @@ class TaskRuntime:
         )
         predecessors_by_action: dict[UUID, Task] = {}
         for predecessor in predecessors:
-            action_id = predecessor.plan_action_id
-            if action_id is None or action_id in predecessors_by_action:
+            predecessor_action_id = predecessor.plan_action_id
+            if (
+                predecessor_action_id is None
+                or predecessor_action_id in predecessors_by_action
+            ):
                 raise TaskNotEligible("plan_prerequisite_not_done")
-            predecessors_by_action[action_id] = predecessor
+            predecessors_by_action[predecessor_action_id] = predecessor
         if len(predecessors_by_action) != len(action_ids):
             raise TaskNotEligible("plan_prerequisite_not_done")
 
@@ -5977,7 +5980,7 @@ class TaskRuntime:
             key=lambda item: item[0],
         )
         for predecessor_id, action_id in ordered:
-            predecessor = scalar_with_lock(
+            locked_predecessor = scalar_with_lock(
                 session,
                 select(Task).where(
                     Task.id == predecessor_id,
@@ -5991,5 +5994,8 @@ class TaskRuntime:
                 ),
                 params={"id": predecessor_id},
             )
-            if predecessor is None or predecessor.status != "done":
+            if (
+                locked_predecessor is None
+                or locked_predecessor.status != "done"
+            ):
                 raise TaskNotEligible("plan_prerequisite_not_done")
