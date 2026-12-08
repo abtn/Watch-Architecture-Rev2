@@ -10,7 +10,7 @@ from typing import Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.knowledge_quality import (
@@ -61,6 +61,7 @@ from core.task_runtime import (
     TaskRuntime,
     TerminalObservation,
 )
+import core.task_runtime as task_runtime_module
 
 
 @dataclass(frozen=True)
@@ -1287,3 +1288,108 @@ def test_task_runtime_rejects_rehashed_but_stale_approval_binding(
             )
         ) == 0
 
+
+
+def test_p2_10_operator_admission_serializes_after_team_first_writer_without_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+    session_factory: sessionmaker[Session],
+    approval_context: ApprovalContext,
+) -> None:
+    """Runtime waits on Team before taking LearningChange; no lock cycle forms."""
+    from queue import Queue
+    from threading import Thread
+    import time
+
+    request_result = OperatorApplicationAdapter(
+        session_factory
+    ).request_learning_change_decision(
+        _principal(approval_context.team_id),
+        _request(approval_context.learning_change_id),
+    )
+    runtime_pid: Queue[int] = Queue()
+    runtime_result: Queue[BaseException | None] = Queue()
+    original_scalar_with_lock = task_runtime_module.scalar_with_lock
+
+    def observe_team_lock(
+        session,
+        statement,
+        *,
+        model,
+        lock_mode,
+        test_lock_sql=None,
+        params=None,
+    ):
+        if model is Team:
+            pid = session.scalar(text("SELECT pg_backend_pid()"))
+            assert pid is not None
+            runtime_pid.put(pid)
+        return original_scalar_with_lock(
+            session,
+            statement,
+            model=model,
+            lock_mode=lock_mode,
+            test_lock_sql=test_lock_sql,
+            params=params,
+        )
+
+    monkeypatch.setattr(
+        task_runtime_module, "scalar_with_lock", observe_team_lock
+    )
+
+    def admit_operator_task() -> None:
+        try:
+            TaskRuntime(session_factory).admit(request_result.task_id)
+            runtime_result.put(None)
+        except BaseException as error:
+            runtime_result.put(error)
+
+    worker = Thread(target=admit_operator_task)
+    blocker = session_factory()
+    try:
+        # Team-first writer owns NO KEY UPDATE. This is compatible with
+        # EvidenceLink's KEY SHARE checks, but serializes other parent writers.
+        blocker.execute(
+            select(Team)
+            .where(Team.id == approval_context.team_id)
+            .with_for_update(key_share=True)
+        )
+        worker.start()
+        backend_pid = runtime_pid.get(timeout=5)
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with session_factory() as observer:
+                blocked = observer.scalar(
+                    text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"),
+                    {"pid": backend_pid},
+                )
+                waiting = observer.scalar(
+                    text(
+                        "SELECT COUNT(*) FROM pg_locks "
+                        "WHERE pid = :pid AND NOT granted"
+                    ),
+                    {"pid": backend_pid},
+                )
+            if blocked and waiting:
+                break
+            time.sleep(0.01)
+        assert blocked and waiting
+
+        # Runtime must not have taken the LearningChange lock while waiting on
+        # Team. A canonical Team-first writer can acquire it without waiting.
+        change = blocker.scalar(
+            select(LearningChange)
+            .where(LearningChange.id == approval_context.learning_change_id)
+            .with_for_update(nowait=True)
+        )
+        assert change is not None
+        blocker.commit()
+
+        worker.join(timeout=8)
+        assert not worker.is_alive(), "TaskRuntime.admit() did not finish"
+        outcome = runtime_result.get(timeout=1)
+        assert outcome is None, outcome
+    finally:
+        blocker.rollback()
+        blocker.close()
+        worker.join(timeout=8)

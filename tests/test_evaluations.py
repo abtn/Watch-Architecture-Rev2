@@ -896,3 +896,79 @@ def test_rw1_evidence_subject_and_task_fks_enforce_team_ownership(
         ),
         constraint,
     )
+
+
+def test_p2_18_evaluation_evidence_link_is_independent_of_thread_locks_and_team_no_key_update(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    evaluation_context,
+) -> None:
+    """Evaluation-scoped EvidenceLink FK works while Team/Thread rows are locked."""
+    from queue import Queue
+    from threading import Event as ThreadEvent
+    from threading import Thread
+
+    thread_id = uuid4()
+    with session_factory.begin() as session:
+        session.add(
+            Thread(
+                id=thread_id,
+                team_id=evaluation_context["team_id"],
+                domain="evaluation_test",
+                title="Independent evaluation evidence boundary",
+            )
+        )
+
+    completed = ThreadEvent()
+    results: Queue[object] = Queue()
+
+    def propose_evaluation() -> None:
+        try:
+            results.put(
+                _propose(
+                    EvaluationService(session_factory, snapshot_store),
+                    evaluation_context,
+                )
+            )
+        except BaseException as error:
+            results.put(error)
+        finally:
+            completed.set()
+
+    worker = Thread(target=propose_evaluation)
+    try:
+        with session_factory.begin() as blocker:
+            # FOR NO KEY UPDATE must remain compatible with the Team KEY SHARE
+            # taken by the EvidenceLink foreign-key check.
+            blocker.scalar(
+                select(Team)
+                .where(Team.id == evaluation_context["team_id"])
+                .with_for_update(key_share=True)
+            )
+            blocker.scalar(
+                select(Thread).where(Thread.id == thread_id).with_for_update()
+            )
+            worker.start()
+            finished_while_locked = completed.wait(timeout=4)
+        worker.join(timeout=5)
+        assert finished_while_locked, "Evaluation insertion waited on a Thread/Team lock"
+        proposed = results.get(timeout=1)
+        assert not isinstance(proposed, BaseException), proposed
+        assert proposed.status == "proposed"
+        with session_factory() as session:
+            links = list(
+                session.scalars(
+                    select(EvidenceLink).where(
+                        EvidenceLink.subject_kind == "evaluation",
+                        EvidenceLink.evaluation_id == proposed.evaluation_id,
+                        EvidenceLink.team_id == evaluation_context["team_id"],
+                    )
+                )
+            )
+            assert links
+            assert all(link.hypothesis_id is None for link in links)
+    finally:
+        if worker.is_alive():
+            worker.join(timeout=5)
+        with session_factory.begin() as session:
+            session.execute(delete(Thread).where(Thread.id == thread_id))

@@ -8,13 +8,14 @@ from typing import Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.models import Event, Objective, Plan, PlanAction, Task, Team, TeamPolicy
 from core.objectives import TaskNotFound
 from core.task_runtime import TaskNotEligible, TaskRuntime
+import core.task_runtime as task_runtime_module
 
 
 @pytest.fixture
@@ -853,3 +854,172 @@ def test_non_operator_task_still_requires_positive_deadline(
 
     with pytest.raises(TaskNotEligible, match="invalid_task_budget"):
         TaskRuntime(session_factory).admit(pending_task)
+
+
+@pytest.mark.parametrize("linked_task_graph", ["completed"], indirect=True)
+def test_p2_11_opposite_prerequisite_orders_lock_tasks_by_uuid_under_contention(
+    monkeypatch: pytest.MonkeyPatch,
+    session_factory: sessionmaker[Session],
+    linked_task_graph,
+) -> None:
+    """Opposite PlanAction JSON orders wait on and lock predecessor Tasks identically."""
+    from collections import defaultdict
+    from queue import Queue
+    from threading import Lock, Thread
+    import time
+
+    graph = linked_task_graph
+    second_task_id = uuid4()
+    second_action_id = uuid4()
+    with session_factory.begin() as session:
+        first_dependent = session.get(Task, graph["task_id"])
+        assert first_dependent is not None
+        plan_id = first_dependent.plan_id
+        assert plan_id is not None
+        current_action = session.get(
+            PlanAction, (plan_id, first_dependent.plan_action_id)
+        )
+        assert current_action is not None
+        action_ids = [UUID(value) for value in current_action.action["prerequisites"]]
+        predecessors = list(
+            session.scalars(
+                select(Task).where(
+                    Task.plan_id == plan_id,
+                    Task.plan_action_id.in_(action_ids),
+                )
+            )
+        )
+        assert len(predecessors) == 2
+        ordered_predecessors = sorted(predecessors, key=lambda row: row.id)
+        ordered_action_ids = [row.plan_action_id for row in ordered_predecessors]
+        assert all(action_id is not None for action_id in ordered_action_ids)
+
+        current_action.action = {
+            **current_action.action,
+            "prerequisites": [str(item) for item in reversed(ordered_action_ids)],
+        }
+        session.add(
+            PlanAction(
+                plan_id=plan_id,
+                action_id=second_action_id,
+                action={
+                    "id": str(second_action_id),
+                    "prerequisites": [str(item) for item in ordered_action_ids],
+                },
+            )
+        )
+        session.add(
+            Task(
+                id=second_task_id,
+                team_id=first_dependent.team_id,
+                objective_id=first_dependent.objective_id,
+                plan_id=plan_id,
+                plan_action_id=second_action_id,
+                task_type=first_dependent.task_type,
+                status="pending",
+                policy_version=first_dependent.policy_version,
+                allowed_writes=list(first_dependent.allowed_writes),
+                budget=dict(first_dependent.budget),
+                max_attempts=first_dependent.max_attempts,
+            )
+        )
+
+    predecessor_ids = [row.id for row in ordered_predecessors]
+    assert predecessor_ids == sorted(predecessor_ids)
+    original_scalar_with_lock = task_runtime_module.scalar_with_lock
+    orders: dict[UUID, list[UUID]] = defaultdict(list)
+    order_lock = Lock()
+
+    def tracked_scalar_with_lock(
+        session,
+        statement,
+        *,
+        model,
+        lock_mode,
+        test_lock_sql=None,
+        params=None,
+    ):
+        if model is Task and params and isinstance(params.get("id"), UUID):
+            with order_lock:
+                worker_task = session.info["p2_11_worker_task_id"]
+                orders[worker_task].append(params["id"])
+        return original_scalar_with_lock(
+            session,
+            statement,
+            model=model,
+            lock_mode=lock_mode,
+            test_lock_sql=test_lock_sql,
+            params=params,
+        )
+
+    monkeypatch.setattr(
+        task_runtime_module, "scalar_with_lock", tracked_scalar_with_lock
+    )
+    blocker = session_factory()
+    blocker.execute(
+        select(Task).where(Task.id == predecessor_ids[0]).with_for_update()
+    )
+
+    pids: Queue[tuple[UUID, int]] = Queue()
+    results: Queue[tuple[UUID, BaseException | None]] = Queue()
+
+    def check_prerequisites(dependent_id: UUID) -> None:
+        try:
+            with session_factory.begin() as session:
+                session.info["p2_11_worker_task_id"] = dependent_id
+                pid = session.scalar(text("SELECT pg_backend_pid()"))
+                assert pid is not None
+                pids.put((dependent_id, pid))
+                dependent = session.get(Task, dependent_id)
+                assert dependent is not None
+                TaskRuntime._require_prerequisites(session, dependent)
+            results.put((dependent_id, None))
+        except BaseException as error:
+            results.put((dependent_id, error))
+
+    workers = [
+        Thread(target=check_prerequisites, args=(task_id,))
+        for task_id in (graph["task_id"], second_task_id)
+    ]
+    try:
+        for worker in workers:
+            worker.start()
+        worker_pids = [pids.get(timeout=5) for _ in workers]
+
+        deadline = time.monotonic() + 5
+        blocked: set[UUID] = set()
+        while time.monotonic() < deadline and len(blocked) < 2:
+            with session_factory() as observer:
+                for dependent_id, pid in worker_pids:
+                    if observer.scalar(
+                        text("SELECT cardinality(pg_blocking_pids(:pid))"),
+                        {"pid": pid},
+                    ):
+                        blocked.add(dependent_id)
+            if len(blocked) < 2:
+                time.sleep(0.02)
+        assert blocked == {graph["task_id"], second_task_id}
+
+        with session_factory() as observer:
+            waiting_locks = observer.execute(
+                text(
+                    "SELECT COUNT(*) FROM pg_locks "
+                    "WHERE pid IN (:pid_one, :pid_two) AND NOT granted"
+                ),
+                {
+                    "pid_one": worker_pids[0][1],
+                    "pid_two": worker_pids[1][1],
+                },
+            ).scalar_one()
+            assert waiting_locks >= 2
+
+        blocker.commit()
+        completed = [results.get(timeout=8) for _ in workers]
+        assert all(error is None for _, error in completed), completed
+        assert orders[graph["task_id"]] == predecessor_ids
+        assert orders[second_task_id] == predecessor_ids
+    finally:
+        blocker.rollback()
+        blocker.close()
+        for worker in workers:
+            worker.join(timeout=5)

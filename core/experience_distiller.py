@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import RowLockMode, scalar_with_lock
 from core.evaluations import (
     EvaluationService,
     EvaluationValidationError,
@@ -294,7 +295,19 @@ class ExperienceDistiller:
             task = ObjectiveService._lock_task(session, task_id)
             if task is None:
                 raise ExperienceDistillerError("task_not_found")
-            team = session.get(Team, task.team_id)
+            team = scalar_with_lock(
+                session,
+                select(Team).where(Team.id == task.team_id),
+                model=Team,
+                lock_mode=RowLockMode.NO_KEY_UPDATE,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
+                ),
+                params={
+                    "id": task.team_id,
+                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
+                },
+            )
             prior_changes = list(
                 session.scalars(
                     select(LearningChange).where(
