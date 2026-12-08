@@ -13,6 +13,8 @@ import pytest
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+import core.task_runtime as task_runtime_module
+
 from core.knowledge_quality import (
     DIMENSIONS,
     EVALUATOR_IDENTITY,
@@ -61,7 +63,6 @@ from core.task_runtime import (
     TaskRuntime,
     TerminalObservation,
 )
-import core.task_runtime as task_runtime_module
 
 
 @dataclass(frozen=True)
@@ -1296,9 +1297,9 @@ def test_p2_10_operator_admission_serializes_after_team_first_writer_without_dea
     approval_context: ApprovalContext,
 ) -> None:
     """Runtime waits on Team before taking LearningChange; no lock cycle forms."""
+    import time
     from queue import Queue
     from threading import Thread
-    import time
 
     request_result = OperatorApplicationAdapter(
         session_factory

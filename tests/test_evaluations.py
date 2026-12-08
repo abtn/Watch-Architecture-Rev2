@@ -898,7 +898,7 @@ def test_rw1_evidence_subject_and_task_fks_enforce_team_ownership(
     )
 
 
-def test_p2_18_evaluation_evidence_link_is_independent_of_thread_locks_and_team_no_key_update(
+def test_p2_18_evaluation_evidence_link_is_independent_of_thread_locks(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
     evaluation_context,
@@ -951,7 +951,9 @@ def test_p2_18_evaluation_evidence_link_is_independent_of_thread_locks_and_team_
             worker.start()
             finished_while_locked = completed.wait(timeout=4)
         worker.join(timeout=5)
-        assert finished_while_locked, "Evaluation insertion waited on a Thread/Team lock"
+        assert finished_while_locked, (
+            "Evaluation insertion waited on a Thread/Team lock"
+        )
         proposed = results.get(timeout=1)
         assert not isinstance(proposed, BaseException), proposed
         assert proposed.status == "proposed"

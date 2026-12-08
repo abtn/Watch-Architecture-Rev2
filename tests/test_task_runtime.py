@@ -12,10 +12,11 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+import core.task_runtime as task_runtime_module
+
 from core.models import Event, Objective, Plan, PlanAction, Task, Team, TeamPolicy
 from core.objectives import TaskNotFound
 from core.task_runtime import TaskNotEligible, TaskRuntime
-import core.task_runtime as task_runtime_module
 
 
 @pytest.fixture
@@ -862,11 +863,11 @@ def test_p2_11_opposite_prerequisite_orders_lock_tasks_by_uuid_under_contention(
     session_factory: sessionmaker[Session],
     linked_task_graph,
 ) -> None:
-    """Opposite PlanAction JSON orders wait on and lock predecessor Tasks identically."""
+    """Opposite PlanAction JSON orders use one predecessor Task lock order."""
+    import time
     from collections import defaultdict
     from queue import Queue
     from threading import Lock, Thread
-    import time
 
     graph = linked_task_graph
     second_task_id = uuid4()
