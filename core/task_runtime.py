@@ -861,6 +861,11 @@ class TaskRuntime:
                 require_recorded_assessment as require_lifecycle_assessment,
             )
 
+            if snapshot_store is None or session_factory is None:
+                raise TaskNotEligible(
+                    "operator_lifecycle_snapshot_context_missing"
+                )
+
             try:
                 lifecycle_assessment = require_lifecycle_assessment(
                     session,
