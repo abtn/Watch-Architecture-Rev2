@@ -11,6 +11,7 @@ from uuid import UUID, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.database_locking import RowLockMode, scalar_with_lock
 from core.models import Event, Task, TeamPolicy
 from core.operator_approval import (
     OperatorApprovalValidationError,
@@ -242,13 +243,19 @@ def validate_update_thread_task_request(
 def load_pinned_policy(
     session: Session, team_id: UUID, policy_version: int
 ) -> TeamPolicy:
-    policy = session.scalar(
-        select(TeamPolicy)
-        .where(
+    policy = scalar_with_lock(
+        session,
+        select(TeamPolicy).where(
             TeamPolicy.team_id == team_id,
             TeamPolicy.version == policy_version,
-        )
-        .with_for_update(read=True)
+        ),
+        model=TeamPolicy,
+        lock_mode=RowLockMode.SHARE,
+        test_lock_sql=(
+            "SELECT * FROM watch_test_locks.lock_team_policy("
+            ":team_id, :version, false)"
+        ),
+        params={"team_id": team_id, "version": policy_version},
     )
     if policy is None:
         raise UpdateThreadTaskError("update_thread_policy_missing")
