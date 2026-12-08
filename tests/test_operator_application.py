@@ -14,7 +14,6 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 import core.task_runtime as task_runtime_module
-
 from core.knowledge_quality import (
     DIMENSIONS,
     EVALUATOR_IDENTITY,

@@ -13,7 +13,6 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 import core.task_runtime as task_runtime_module
-
 from core.models import Event, Objective, Plan, PlanAction, Task, Team, TeamPolicy
 from core.objectives import TaskNotFound
 from core.task_runtime import TaskNotEligible, TaskRuntime
