@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select, text, update
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -28,6 +29,13 @@ from core.database_locking import (
     scalars_with_lock,
 )
 from core.models import Event, Hypothesis, Objective, Task, Team, TeamPolicy, Thread
+from core.operator_application import (
+    OperatorApplicationAdapter,
+    OperatorApplicationError,
+    OperatorGrant,
+    TrustedOperatorPrincipal,
+)
+from core.update_thread import UpdateThreadTaskRequest
 from scripts.provision_disposable_test_app import validate_disposable_target
 
 
@@ -645,6 +653,93 @@ def _wait_until_blocked(
     pytest.fail(f"backend {backend_pid} did not block on the expected row lock")
 
 
+def test_update_thread_creator_refreshes_thread_after_team_lock_wait(
+    session_factory: sessionmaker[Session],
+    lock_test_context: LockTestContext,
+) -> None:
+    """The creator rejects a Thread resolved while it waits for the Team lock."""
+
+    class ObservedSession(Session):
+        pass
+
+    backend_pid: Queue[int] = Queue()
+    result: Queue[object] = Queue()
+
+    def capture_backend_pid(session, transaction, connection) -> None:
+        if transaction.parent is None:
+            backend_pid.put(
+                connection.exec_driver_sql("SELECT pg_backend_pid()").scalar_one()
+            )
+
+    sqlalchemy_event.listen(ObservedSession, "after_begin", capture_backend_pid)
+    worker_factory = sessionmaker(
+        bind=session_factory.kw["bind"],
+        class_=ObservedSession,
+        expire_on_commit=False,
+    )
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="rw5-f4-operator",
+        grants=frozenset(
+            {OperatorGrant(lock_test_context.team_id, "request_update_thread")}
+        ),
+    )
+    request = UpdateThreadTaskRequest(
+        thread_id=lock_test_context.thread_id,
+        idempotency_key=uuid4(),
+    )
+
+    def create_request() -> None:
+        try:
+            result.put(
+                OperatorApplicationAdapter(worker_factory).create_update_thread_task(
+                    principal, request
+                )
+            )
+        except BaseException as error:
+            result.put(error)
+
+    worker = WorkerThread(target=create_request)
+    try:
+        with session_factory() as blocker:
+            blocker.execute(
+                select(Team)
+                .where(Team.id == lock_test_context.team_id)
+                .with_for_update()
+            )
+            worker.start()
+            _wait_until_blocked(
+                session_factory, backend_pid.get(timeout=5)
+            )
+            blocker.execute(
+                update(Thread)
+                .where(Thread.id == lock_test_context.thread_id)
+                .values(status="resolved")
+            )
+            blocker.commit()
+
+        worker.join(timeout=5)
+        assert not worker.is_alive(), "Operator entrypoint did not finish"
+        outcome = result.get(timeout=1)
+        assert isinstance(outcome, OperatorApplicationError)
+        assert outcome.reason == "update_thread_target_not_available"
+
+        with session_factory() as verify:
+            task = verify.scalar(
+                select(Task).where(
+                    Task.team_id == lock_test_context.team_id,
+                    Task.task_type == "update_thread",
+                )
+            )
+            assert task is None
+    finally:
+        if worker.is_alive():
+            worker.join(timeout=5)
+        sqlalchemy_event.remove(
+            ObservedSession, "after_begin", capture_backend_pid
+        )
+
+
 @pytest.mark.parametrize("use_test_helper", [False, True])
 def test_scalar_with_lock_refreshes_preloaded_thread_after_lock_wait(
     session_factory: sessionmaker[Session],
@@ -874,7 +969,7 @@ def test_canonical_lock_coordinator_rejects_thread_lock_after_hypothesis_lock(
             )
 
 
-def test_canonical_lock_registry_clears_on_root_end_and_savepoint_rollback(
+def test_canonical_lock_registry_tracks_root_and_invalidates_after_savepoint_rollback(
     session_factory: sessionmaker[Session],
     lock_test_context: LockTestContext,
 ) -> None:
@@ -884,28 +979,38 @@ def test_canonical_lock_registry_clears_on_root_end_and_savepoint_rollback(
             task = coordinator.lock_task(lock_test_context.source_task_id)
             assert require_locked_task(session, task.id) is task
 
+            with session.begin_nested():
+                assert require_locked_task(session, task.id) is task
+                assert coordinator.require_locked_task(task.id) is task
+
+            assert require_locked_task(session, task.id) is task
+            assert coordinator.require_locked_task(task.id) is task
+
         with pytest.raises(LockOrderViolation):
             require_locked_task(session)
 
         with session.begin():
             coordinator = CanonicalLockCoordinator(session)
-            coordinator.lock_task(lock_test_context.source_task_id)
+            coordinator.lock_team(lock_test_context.team_id)
             with pytest.raises(RuntimeError, match="force_savepoint_rollback"):
                 with session.begin_nested():
-                    coordinator.lock_team(lock_test_context.team_id)
+                    coordinator.lock_threads([min(lock_test_context.thread_ids)])
                     raise RuntimeError("force_savepoint_rollback")
 
-            # The savepoint may have released locks acquired inside it. The
-            # registry is deliberately invalidated and must be rebuilt.
-            with pytest.raises(LockOrderViolation):
-                require_locked_task(session)
-
-            reacquired = CanonicalLockCoordinator(session).lock_task(
-                lock_test_context.source_task_id
+            invalidated = (
+                "canonical_row_locks_invalidated_by_savepoint_rollback"
             )
-            assert require_locked_task(session, reacquired.id) is reacquired
+            with pytest.raises(LockOrderViolation, match=invalidated):
+                coordinator.lock_task(lock_test_context.source_task_id)
+            with pytest.raises(LockOrderViolation, match=invalidated):
+                coordinator.lock_team(lock_test_context.team_id)
+            with pytest.raises(LockOrderViolation, match=invalidated):
+                require_locked_task(session)
+            with pytest.raises(LockOrderViolation, match=invalidated):
+                coordinator.require_locked_task()
 
 
+@pytest.mark.parametrize("use_test_helper", [False, True])
 @pytest.mark.parametrize(
     ("lock_mode", "expected_to_block"),
     [
@@ -915,23 +1020,45 @@ def test_canonical_lock_registry_clears_on_root_end_and_savepoint_rollback(
 )
 def test_team_lock_mode_is_compatible_or_conflicts_with_child_fk_key_share(
     session_factory: sessionmaker[Session],
+    application_session_factory: sessionmaker[Session],
     lock_test_context: LockTestContext,
     lock_mode: RowLockMode,
     expected_to_block: bool,
+    use_test_helper: bool,
 ) -> None:
+    owner_factory = (
+        application_session_factory if use_test_helper else session_factory
+    )
     inserted_thread_id = uuid4()
     worker_started = ThreadEvent()
     worker_finished = ThreadEvent()
     worker_pid: Queue[int] = Queue()
     worker_result: Queue[object] = Queue()
 
-    with session_factory() as blocker:
-        locked_team = scalar_with_lock(
-            blocker,
-            select(Team).where(Team.id == lock_test_context.team_id),
-            model=Team,
-            lock_mode=lock_mode,
-        )
+    with owner_factory() as blocker:
+        statement = select(Team).where(Team.id == lock_test_context.team_id)
+        if use_test_helper:
+            locked_team = scalar_with_lock(
+                blocker,
+                statement,
+                model=Team,
+                lock_mode=lock_mode,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_mode("
+                    ":id, :lock_mode)"
+                ),
+                params={
+                    "id": lock_test_context.team_id,
+                    "lock_mode": lock_mode.value,
+                },
+            )
+        else:
+            locked_team = scalar_with_lock(
+                blocker,
+                statement,
+                model=Team,
+                lock_mode=lock_mode,
+            )
         assert locked_team is not None
 
         def insert_child_thread() -> None:
@@ -985,6 +1112,7 @@ def test_team_lock_mode_is_compatible_or_conflicts_with_child_fk_key_share(
         admin.execute(delete(Thread).where(Thread.id == inserted_thread_id))
 
 
+@pytest.mark.parametrize("use_test_helper", [False, True])
 @pytest.mark.parametrize(
     ("lock_mode", "expected_to_block"),
     [
@@ -994,23 +1122,48 @@ def test_team_lock_mode_is_compatible_or_conflicts_with_child_fk_key_share(
 )
 def test_thread_lock_mode_is_compatible_or_conflicts_with_hypothesis_fk_key_share(
     session_factory: sessionmaker[Session],
+    application_session_factory: sessionmaker[Session],
     lock_test_context: LockTestContext,
     lock_mode: RowLockMode,
     expected_to_block: bool,
+    use_test_helper: bool,
 ) -> None:
+    owner_factory = (
+        application_session_factory if use_test_helper else session_factory
+    )
     hypothesis_id = uuid4()
     worker_started = ThreadEvent()
     worker_finished = ThreadEvent()
     worker_pid: Queue[int] = Queue()
     worker_result: Queue[object] = Queue()
 
-    with session_factory() as blocker:
-        locked_thread = scalar_with_lock(
-            blocker,
-            select(Thread).where(Thread.id == lock_test_context.thread_id),
-            model=Thread,
-            lock_mode=lock_mode,
+    with owner_factory() as blocker:
+        statement = select(Thread).where(
+            Thread.id == lock_test_context.thread_id
         )
+        if use_test_helper:
+            locked_thread = scalar_with_lock(
+                blocker,
+                statement,
+                model=Thread,
+                lock_mode=lock_mode,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_thread_mode("
+                    ":id, :team_id, :lock_mode)"
+                ),
+                params={
+                    "id": lock_test_context.thread_id,
+                    "team_id": lock_test_context.team_id,
+                    "lock_mode": lock_mode.value,
+                },
+            )
+        else:
+            locked_thread = scalar_with_lock(
+                blocker,
+                statement,
+                model=Thread,
+                lock_mode=lock_mode,
+            )
         assert locked_thread is not None
 
         def insert_child_hypothesis() -> None:

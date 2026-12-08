@@ -157,12 +157,12 @@ class LockAcquisitionError(RuntimeError):
 class _CanonicalLockRegistry:
     """Locks held through one root transaction.
 
-    A savepoint rollback invalidates this registry conservatively. PostgreSQL may
-    release locks acquired after that savepoint; callers must reacquire any lock
-    they need to rely on after rolling back a savepoint.
+    A savepoint rollback poisons the registry until the root transaction ends.
+    The coordinator cannot safely infer which locks remain held after rollback.
     """
 
     root_transaction: Any
+    invalidated: bool = False
     task_id: UUID | None = None
     task: Task | None = None
     team_id: UUID | None = None
@@ -176,6 +176,8 @@ def _canonical_lock_registry(session: Session) -> _CanonicalLockRegistry:
     root_transaction = session.get_transaction()
     if root_transaction is None:
         raise LockOrderViolation("canonical_row_locks_require_active_transaction")
+    while root_transaction.parent is not None:
+        root_transaction = root_transaction.parent
     registry = session.info.get(_LOCK_REGISTRY_INFO_KEY)
     if (
         not isinstance(registry, _CanonicalLockRegistry)
@@ -183,6 +185,10 @@ def _canonical_lock_registry(session: Session) -> _CanonicalLockRegistry:
     ):
         registry = _CanonicalLockRegistry(root_transaction=root_transaction)
         session.info[_LOCK_REGISTRY_INFO_KEY] = registry
+    if registry.invalidated:
+        raise LockOrderViolation(
+            "canonical_row_locks_invalidated_by_savepoint_rollback"
+        )
     return registry
 
 
@@ -196,9 +202,13 @@ def _clear_canonical_lock_registry_after_root_end(
 def _clear_canonical_lock_registry_after_rollback(
     session: Session, previous_transaction: Any
 ) -> None:
-    # A nested rollback can release locks acquired since the savepoint. Clear all
-    # entries rather than risk treating a released lock as still owned.
-    session.info.pop(_LOCK_REGISTRY_INFO_KEY, None)
+    if previous_transaction.parent is None:
+        session.info.pop(_LOCK_REGISTRY_INFO_KEY, None)
+        return
+
+    registry = session.info.get(_LOCK_REGISTRY_INFO_KEY)
+    if isinstance(registry, _CanonicalLockRegistry):
+        registry.invalidated = True
 
 
 event.listen(
