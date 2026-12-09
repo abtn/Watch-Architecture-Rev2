@@ -616,7 +616,10 @@ def test_validate_lifecycle_task_request_reuses_proposal_context_once(
         status="proposed",
     )
     proposal = SimpleNamespace(learning_change=change)
-    request_payload = {"policy_version": 3}
+    request_payload = {
+        "learning_change_id": str(change.id),
+        "policy_version": 3,
+    }
     request_hash = "sha256:" + "a" * 64
     request_event = SimpleNamespace(
         payload={**request_payload, "request_hash": request_hash}
