@@ -1469,7 +1469,9 @@ class LearningCommitService:
                 )
             )
             or (
-                learning_change.operation in {"revise", "revalidate", "retire", "supersede"}
+                learning_change.operation in {
+                    "revise", "revalidate", "retire", "supersede"
+                }
                 and (
                     learning_change.previous_state is None
                     or learning_change.target_id is None
@@ -1689,7 +1691,9 @@ class LearningCommitService:
                     and history.learning_change_ids[0] != learning_change.id
                 )
                 or (
-                    learning_change.operation in {"revise", "revalidate", "retire", "supersede"}
+                    learning_change.operation in {
+                        "revise", "revalidate", "retire", "supersede"
+                    }
                     and (
                         committed_state is None
                         or history.states[

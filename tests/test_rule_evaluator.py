@@ -288,4 +288,3 @@ def test_in_session_evaluation_uses_the_callers_transaction_session(
 
     assert draft.conclusion == "worked"
     assert len(draft.evidence) == 2
-

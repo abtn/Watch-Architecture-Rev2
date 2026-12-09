@@ -417,4 +417,3 @@ def test_quality_draft_rejects_novelty_claim_without_validated_knowledge_item():
 def test_canonical_json_rejects_non_finite_numbers(value: float) -> None:
     with pytest.raises(ValueError):
         canonical_json({"value": value})
-

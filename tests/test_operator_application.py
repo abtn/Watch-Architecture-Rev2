@@ -1446,4 +1446,6 @@ def test_admission_race_reconciles_a_task_that_became_failed(
         adapter.decide_learning_change(principal, request)
 
     assert finalized == [observation]
-
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None and task.status == "failed"

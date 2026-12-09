@@ -997,7 +997,9 @@ class OperatorApplicationAdapter:
                     raise
                 with self._session_factory() as session:
                     task = session.get(Task, request_result.task_id)
-                    if task is None or task.status not in {"running", "done"}:
+                    if task is None or task.status not in {
+                        "running", "done", "failed"
+                    }:
                         raise OperatorApplicationError(
                             "approval_task_admission_race_lost"
                         ) from error

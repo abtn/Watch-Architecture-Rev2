@@ -11,13 +11,13 @@ import pytest
 
 from core.knowledge_lifecycle import (
     ALLOWED_WRITES,
+    ASSESSMENT_HASH_DOMAIN,
+    KnowledgeLifecycleAssessmentError,
+    OperatorRationale,
+    PROPOSED_STATE_HASH_DOMAIN,
     TASK_BUDGET,
     TASK_MAX_ATTEMPTS,
     TASK_TYPE,
-    ASSESSMENT_HASH_DOMAIN,
-    PROPOSED_STATE_HASH_DOMAIN,
-    KnowledgeLifecycleAssessmentError,
-    OperatorRationale,
     _domain_hash,
     _normalize_json,
     _validate_proposed_state,
@@ -679,4 +679,3 @@ def test_validate_lifecycle_task_request_reuses_proposal_context_once(
     assert calls == 1
     assert result.proposal is proposal
     assert result.request_payload == request_event.payload
-

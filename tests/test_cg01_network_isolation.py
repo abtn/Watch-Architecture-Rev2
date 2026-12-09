@@ -64,4 +64,3 @@ def test_network_guard_allows_loopback_without_af_unix_constant(
     finally:
         client.close()
         listener.close()
-
