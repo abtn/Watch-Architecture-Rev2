@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import CanonicalLockCoordinator, LockAcquisitionError
 from core.models import (
     Event,
     EvidenceLink,
@@ -20,14 +21,17 @@ from core.models import (
     Signal,
     Task,
     Team,
+    TeamPolicy,
     Thread,
 )
 from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
 from core.update_thread import (
+    MAX_ATTEMPTS,
     REQUEST_EVENT_TYPE,
     UpdateThreadTaskEnvelope,
     UpdateThreadTaskError,
     load_pinned_policy,
+    validate_update_thread_policy,
     validate_update_thread_task_request,
 )
 
@@ -37,6 +41,7 @@ MAX_HYPOTHESES = 8
 MAX_EVIDENCE_LINKS = 8
 MAX_SOURCE_SNAPSHOTS = 8
 MAX_EVIDENCE_CHARACTERS = 8_000
+MAX_ASSEMBLY_RETRIES = 3
 
 
 class UpdateThreadContextError(ValueError):
@@ -109,306 +114,463 @@ class UpdateThreadContextAssembler:
         if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
             raise UpdateThreadContextError("update_thread_attempt_invalid")
 
-        with self._session_factory.begin() as session:
-            task = session.scalar(
-                select(Task).where(Task.id == task_id).with_for_update()
-            )
-            if (
-                task is None
-                or task.status != "running"
-                or task.attempt_count != attempt
-            ):
-                raise UpdateThreadContextError("update_thread_task_attempt_not_current")
-
-            try:
-                request = validate_update_thread_task_request(session, task)
-            except UpdateThreadTaskError as error:
-                raise UpdateThreadContextError(error.reason) from error
-
-            team = session.scalar(
-                select(Team).where(Team.id == task.team_id).with_for_update()
-            )
-            thread = session.scalar(
-                select(Thread)
-                .where(
-                    Thread.id == request.thread_id,
-                    Thread.team_id == task.team_id,
-                )
-                .with_for_update()
-            )
-            if team is None or team.status != "active":
-                raise UpdateThreadContextError("update_thread_team_not_active")
-            if (
-                thread is None
-                or thread.status == "resolved"
-            ):
-                raise UpdateThreadContextError("update_thread_target_not_available")
-
-            try:
-                policy = load_pinned_policy(
-                    session, task.team_id, task.policy_version
-                )
-            except UpdateThreadTaskError as error:
-                raise UpdateThreadContextError(error.reason) from error
-
-            prior = self._prior_context(session, task, request, attempt)
-            if prior is not None:
-                return prior
-
-            hypotheses = list(
-                session.scalars(
-                    select(Hypothesis)
-                    .where(
-                        Hypothesis.team_id == task.team_id,
-                        Hypothesis.thread_id == thread.id,
-                        Hypothesis.status == "active",
-                    )
-                    .order_by(Hypothesis.created_at, Hypothesis.id)
-                    .limit(MAX_HYPOTHESES + 1)
-                    .with_for_update()
-                )
-            )
-            if len(hypotheses) > MAX_HYPOTHESES:
-                raise UpdateThreadContextError(
-                    "update_thread_hypothesis_bound_exceeded"
-                )
-
-            hypothesis_ids = [item.id for item in hypotheses]
-            links: list[EvidenceLink] = []
-            if hypothesis_ids:
-                links = list(
-                    session.scalars(
-                        select(EvidenceLink)
-                        .where(
-                            EvidenceLink.team_id == task.team_id,
-                            EvidenceLink.subject_kind == "hypothesis",
-                            EvidenceLink.hypothesis_id.in_(hypothesis_ids),
-                        )
-                        .order_by(
-                            EvidenceLink.hypothesis_id,
-                            EvidenceLink.created_at,
-                            EvidenceLink.id,
-                        )
-                        .limit(MAX_EVIDENCE_LINKS + 1)
-                        .with_for_update()
-                    )
-                )
-            if len(links) > MAX_EVIDENCE_LINKS:
-                raise UpdateThreadContextError(
-                    "update_thread_evidence_link_bound_exceeded"
-                )
-
-            source_snapshots: dict[str, dict[str, str]] = {}
-            source_snapshot_texts: dict[str, str] = {}
-            evidence_documents: list[dict[str, Any]] = []
-            evidence_characters = 0
-
-            active_hypothesis_ids = set(hypothesis_ids)
-            for link in links:
-                if link.hypothesis_id not in active_hypothesis_ids:
-                    raise UpdateThreadContextError(
-                        "update_thread_evidence_hypothesis_mismatch"
-                    )
-                reference, expected_hash = self._source_snapshot(
-                    session, team, link
-                )
-                if (
-                    link.snapshot_ref != reference
-                    or link.snapshot_hash != expected_hash
-                ):
-                    raise UpdateThreadContextError(
-                        "update_thread_evidence_snapshot_stale"
-                    )
-
-                snapshot = source_snapshots.get(reference)
-                if snapshot is None:
-                    try:
-                        raw = self._snapshot_store.read(reference)
-                    except SnapshotIntegrityError as error:
-                        raise UpdateThreadContextError(
-                            "update_thread_source_snapshot_integrity_failure"
-                        ) from error
-                    actual_hash = "sha256:" + hashlib.sha256(raw).hexdigest()
-                    if actual_hash != expected_hash:
-                        raise UpdateThreadContextError(
-                            "update_thread_source_snapshot_hash_mismatch"
-                        )
-                    try:
-                        source_text = raw.decode("utf-8")
-                    except UnicodeDecodeError as error:
-                        raise UpdateThreadContextError(
-                            "update_thread_source_snapshot_not_utf8"
-                        ) from error
-                    source_snapshot_texts[reference] = source_text
-                    snapshot = {
-                        "snapshot_ref": reference,
-                        "snapshot_hash": expected_hash,
-                    }
-                    source_snapshots[reference] = snapshot
-
-                source_text = source_snapshot_texts[reference]
-                quote = link.quote_text
-                if (
-                    (quote is None and (
-                        link.quote_start is not None or link.quote_end is not None
-                    ))
-                    or (
-                        quote is not None
-                        and (
-                            link.quote_start is None or link.quote_end is None
-                        )
-                    )
-                ):
-                    raise UpdateThreadContextError(
-                        "update_thread_evidence_quote_shape_invalid"
-                    )
-                if quote is not None and (
-                    not quote
-                    or link.quote_start is None
-                    or link.quote_end is None
-                    or link.quote_start < 0
-                    or link.quote_end <= link.quote_start
-                    or link.quote_end > len(source_text)
-                    or source_text[link.quote_start:link.quote_end] != quote
-                ):
-                    raise UpdateThreadContextError(
-                        "update_thread_evidence_quote_mismatch"
-                    )
-                if quote is not None:
-                    evidence_characters += len(quote)
-                    if evidence_characters > MAX_EVIDENCE_CHARACTERS:
-                        raise UpdateThreadContextError(
-                            "update_thread_evidence_character_bound_exceeded"
-                        )
-
-                evidence_documents.append(
-                    {
-                        "id": str(link.id),
-                        "hypothesis_id": str(link.hypothesis_id),
-                        "source_kind": link.source_kind,
-                        "signal_id": str(link.signal_id) if link.signal_id else None,
-                        "outcome_id": str(link.outcome_id) if link.outcome_id else None,
-                        "stance": link.stance,
-                        "snapshot_ref": reference,
-                        "snapshot_hash": expected_hash,
-                        "quote_text": quote,
-                        "quote_start": link.quote_start,
-                        "quote_end": link.quote_end,
-                        "created_at": _utc(link.created_at),
-                    }
-                )
-
-            if len(source_snapshots) > MAX_SOURCE_SNAPSHOTS:
-                raise UpdateThreadContextError("update_thread_snapshot_bound_exceeded")
-
-            ordered_snapshots = [
-                source_snapshots[reference]
-                for reference in sorted(source_snapshots)
-            ]
-            request_event = session.scalar(
-                select(Event).where(
-                    Event.task_id == task.id,
-                    Event.type == REQUEST_EVENT_TYPE,
-                )
-            )
-            if request_event is None:
-                raise UpdateThreadContextError("update_thread_request_event_missing")
+        for _ in range(MAX_ASSEMBLY_RETRIES):
             assembled_at = datetime.now(timezone.utc)
-            manifest: dict[str, Any] = {
-                "schema_version": CONTEXT_SCHEMA_VERSION,
-                "task_id": str(task.id),
-                "team_id": str(task.team_id),
-                "thread_id": str(thread.id),
-                "attempt": attempt,
-                "policy_version": task.policy_version,
-                "request_event_id": str(request_event.id),
-                "assembled_at": _utc(assembled_at),
-                "hypothesis_ids": [str(item.id) for item in hypotheses],
-                "evidence_link_ids": [item["id"] for item in evidence_documents],
-                "source_snapshot_refs": sorted(source_snapshots),
-                "source_snapshot_hashes": {
-                    reference: source_snapshots[reference]["snapshot_hash"]
-                    for reference in sorted(source_snapshots)
-                },
-                "evidence_characters": evidence_characters,
-            }
-            document: dict[str, Any] = {
-                "schema_version": CONTEXT_SCHEMA_VERSION,
-                "task": {
-                    "id": str(task.id),
-                    "type": task.task_type,
-                    "team_id": str(task.team_id),
-                    "thread_id": str(thread.id),
-                    "attempt": attempt,
-                    "policy_version": task.policy_version,
-                },
-                "team": {"id": str(team.id), "domain": team.domain},
-                "thread": {
-                    "id": str(thread.id),
-                    "domain": thread.domain,
-                    "title": thread.title,
-                    "status": thread.status,
-                    "created_at": _utc(thread.created_at),
-                    "last_updated_at": _utc(thread.last_updated_at),
-                },
-                "policy": {
-                    "version": policy.version,
-                    "schema_version": policy.schema_version,
-                    "rules": policy.rules,
-                },
-                "hypotheses": [
-                    {
-                        "id": str(item.id),
-                        "statement": item.statement,
-                        "status": item.status,
-                        "confidence": item.confidence,
-                        "created_at": _utc(item.created_at),
-                        "last_touched_at": _utc(item.last_touched_at),
-                    }
-                    for item in hypotheses
-                ],
-                "evidence_links": evidence_documents,
-                "source_snapshots": ordered_snapshots,
-                "manifest": manifest,
-            }
-            snapshot_bytes = _canonical_json(document)
-            content_hash = "sha256:" + hashlib.sha256(snapshot_bytes).hexdigest()
+            # TX 1: lock-free REPEATABLE READ snapshot build so SnapshotStore.put()
+            # fsync never runs while holding database row locks.
+            with self._session_factory.begin() as session:
+                session.connection(
+                    execution_options={"isolation_level": "REPEATABLE READ"}
+                )
+                task = session.scalar(select(Task).where(Task.id == task_id))
+                if (
+                    task is None
+                    or task.status != "running"
+                    or task.attempt_count != attempt
+                ):
+                    raise UpdateThreadContextError(
+                        "update_thread_task_attempt_not_current"
+                    )
+                try:
+                    request = validate_update_thread_task_request(session, task)
+                except UpdateThreadTaskError as error:
+                    raise UpdateThreadContextError(error.reason) from error
+
+                team = session.scalar(select(Team).where(Team.id == task.team_id))
+                thread = session.scalar(
+                    select(Thread).where(
+                        Thread.id == request.thread_id,
+                        Thread.team_id == task.team_id,
+                    )
+                )
+                if team is None or team.status != "active":
+                    raise UpdateThreadContextError("update_thread_team_not_active")
+                if thread is None or thread.status == "resolved":
+                    raise UpdateThreadContextError(
+                        "update_thread_target_not_available"
+                    )
+
+                policy = session.scalar(
+                    select(TeamPolicy).where(
+                        TeamPolicy.team_id == task.team_id,
+                        TeamPolicy.version == task.policy_version,
+                    )
+                )
+                if policy is None:
+                    raise UpdateThreadContextError("update_thread_policy_missing")
+                try:
+                    validate_update_thread_policy(policy, task.team_id)
+                except UpdateThreadTaskError as error:
+                    raise UpdateThreadContextError(error.reason) from error
+
+                prior = self._prior_context(session, task, request, attempt)
+                if prior is not None:
+                    return prior
+
+                hypotheses = list(
+                    session.scalars(
+                        select(Hypothesis)
+                        .where(
+                            Hypothesis.team_id == task.team_id,
+                            Hypothesis.thread_id == thread.id,
+                            Hypothesis.status == "active",
+                        )
+                        .order_by(Hypothesis.created_at, Hypothesis.id)
+                        .limit(MAX_HYPOTHESES + 1)
+                    )
+                )
+                if len(hypotheses) > MAX_HYPOTHESES:
+                    raise UpdateThreadContextError(
+                        "update_thread_hypothesis_bound_exceeded"
+                    )
+                links = self._load_evidence_links(
+                    session, task.team_id, [item.id for item in hypotheses]
+                )
+                manifest, document, snapshot_bytes, content_hash = (
+                    self._build_context_document(
+                        session,
+                        task,
+                        team,
+                        thread,
+                        policy,
+                        attempt,
+                        assembled_at,
+                        hypotheses,
+                        links,
+                    )
+                )
+
+            # Persist snapshot outside all database transactions and locks.
             snapshot_ref, stored_hash = self._snapshot_store.put(snapshot_bytes)
             if stored_hash != content_hash:
                 raise UpdateThreadContextError(
                     "update_thread_context_snapshot_hash_mismatch"
                 )
 
-            event = Event(
-                id=uuid4(),
-                task_id=task.id,
-                type=CONTEXT_EVENT_TYPE,
-                payload={
-                    "schema_version": 1,
-                    "task_id": str(task.id),
-                    "team_id": str(task.team_id),
-                    "thread_id": str(thread.id),
-                    "attempt": attempt,
-                    "policy_version": task.policy_version,
-                    "snapshot_ref": snapshot_ref,
-                    "content_hash": content_hash,
-                    "manifest": manifest,
-                },
-                created_at=assembled_at,
+            # TX 2: acquire canonical locks, re-verify context state equals the
+            # persisted snapshot, and durably record the context Event.
+            with self._session_factory.begin() as session:
+                coordinator = CanonicalLockCoordinator(session)
+                try:
+                    task = coordinator.lock_task(task_id)
+                except LockAcquisitionError as error:
+                    if str(error) == "task_not_found":
+                        raise UpdateThreadContextError(
+                            "update_thread_task_attempt_not_current"
+                        ) from error
+                    raise
+                if task.status != "running" or task.attempt_count != attempt:
+                    raise UpdateThreadContextError(
+                        "update_thread_task_attempt_not_current"
+                    )
+                try:
+                    request = validate_update_thread_task_request(session, task)
+                except UpdateThreadTaskError as error:
+                    raise UpdateThreadContextError(error.reason) from error
+
+                try:
+                    team = coordinator.lock_team(task.team_id)
+                except LockAcquisitionError as error:
+                    if str(error) == "team_not_found":
+                        raise UpdateThreadContextError(
+                            "update_thread_team_not_active"
+                        ) from error
+                    raise
+                if team.status != "active":
+                    raise UpdateThreadContextError("update_thread_team_not_active")
+
+                try:
+                    (thread,) = coordinator.lock_threads([request.thread_id])
+                except LockAcquisitionError as error:
+                    if str(error) == "thread_not_found_or_team_mismatch":
+                        raise UpdateThreadContextError(
+                            "update_thread_target_not_available"
+                        ) from error
+                    raise
+                if thread.status == "resolved":
+                    raise UpdateThreadContextError(
+                        "update_thread_target_not_available"
+                    )
+
+                try:
+                    policy = load_pinned_policy(
+                        session, task.team_id, task.policy_version
+                    )
+                except UpdateThreadTaskError as error:
+                    raise UpdateThreadContextError(error.reason) from error
+
+                prior = self._prior_context(session, task, request, attempt)
+                if prior is not None:
+                    return prior
+
+                with session.no_autoflush:
+                    candidate_ids = list(
+                        session.scalars(
+                            select(Hypothesis.id)
+                            .where(
+                                Hypothesis.team_id == task.team_id,
+                                Hypothesis.thread_id == thread.id,
+                                Hypothesis.status == "active",
+                            )
+                            .order_by(Hypothesis.created_at, Hypothesis.id)
+                            .limit(MAX_HYPOTHESES + 1)
+                        )
+                    )
+                if len(candidate_ids) > MAX_HYPOTHESES:
+                    raise UpdateThreadContextError(
+                        "update_thread_hypothesis_bound_exceeded"
+                    )
+                locked_by_id = {
+                    item.id: item
+                    for item in coordinator.lock_hypotheses(candidate_ids)
+                }
+                hypotheses = sorted(
+                    (
+                        item
+                        for item in locked_by_id.values()
+                        if item.status == "active" and item.thread_id == thread.id
+                    ),
+                    key=lambda item: (item.created_at, item.id),
+                )
+                links = self._load_evidence_links(
+                    session, task.team_id, [item.id for item in hypotheses]
+                )
+                tx2_manifest, tx2_document, _, tx2_hash = (
+                    self._build_context_document(
+                        session,
+                        task,
+                        team,
+                        thread,
+                        policy,
+                        attempt,
+                        assembled_at,
+                        hypotheses,
+                        links,
+                    )
+                )
+                if tx2_hash != content_hash:
+                    continue
+
+                event = Event(
+                    id=uuid4(),
+                    task_id=task.id,
+                    type=CONTEXT_EVENT_TYPE,
+                    payload={
+                        "schema_version": 1,
+                        "task_id": str(task.id),
+                        "team_id": str(task.team_id),
+                        "thread_id": str(thread.id),
+                        "attempt": attempt,
+                        "policy_version": task.policy_version,
+                        "snapshot_ref": snapshot_ref,
+                        "content_hash": content_hash,
+                        "manifest": tx2_manifest,
+                    },
+                    created_at=assembled_at,
+                )
+                session.add(event)
+                session.flush()
+                return AssembledUpdateThreadContext(
+                    task_id=task.id,
+                    team_id=task.team_id,
+                    thread_id=thread.id,
+                    attempt=attempt,
+                    snapshot_ref=snapshot_ref,
+                    content_hash=content_hash,
+                    event_id=event.id,
+                    manifest=tx2_manifest,
+                    document=tx2_document,
+                )
+
+        raise UpdateThreadContextError(
+            "update_thread_context_concurrently_modified"
+        )
+
+    @staticmethod
+    def _load_evidence_links(
+        session: Session, team_id: UUID, hypothesis_ids: list[UUID]
+    ) -> list[EvidenceLink]:
+        if not hypothesis_ids:
+            return []
+        links = list(
+            session.scalars(
+                select(EvidenceLink)
+                .where(
+                    EvidenceLink.team_id == team_id,
+                    EvidenceLink.subject_kind == "hypothesis",
+                    EvidenceLink.hypothesis_id.in_(hypothesis_ids),
+                )
+                .order_by(
+                    EvidenceLink.hypothesis_id,
+                    EvidenceLink.created_at,
+                    EvidenceLink.id,
+                )
+                .limit(MAX_EVIDENCE_LINKS + 1)
             )
-            session.add(event)
-            session.flush()
-            return AssembledUpdateThreadContext(
-                task_id=task.id,
-                team_id=task.team_id,
-                thread_id=thread.id,
-                attempt=attempt,
-                snapshot_ref=snapshot_ref,
-                content_hash=content_hash,
-                event_id=event.id,
-                manifest=manifest,
-                document=document,
+        )
+        if len(links) > MAX_EVIDENCE_LINKS:
+            raise UpdateThreadContextError(
+                "update_thread_evidence_link_bound_exceeded"
             )
+        return links
+
+    def _build_context_document(
+        self,
+        session: Session,
+        task: Task,
+        team: Team,
+        thread: Thread,
+        policy: TeamPolicy,
+        attempt: int,
+        assembled_at: datetime,
+        hypotheses: list[Hypothesis],
+        links: list[EvidenceLink],
+    ) -> tuple[dict[str, Any], dict[str, Any], bytes, str]:
+        hypothesis_ids = [item.id for item in hypotheses]
+        source_snapshots: dict[str, dict[str, str]] = {}
+        source_snapshot_texts: dict[str, str] = {}
+        evidence_documents: list[dict[str, Any]] = []
+        evidence_characters = 0
+
+        active_hypothesis_ids = set(hypothesis_ids)
+        for link in links:
+            if link.hypothesis_id not in active_hypothesis_ids:
+                raise UpdateThreadContextError(
+                    "update_thread_evidence_hypothesis_mismatch"
+                )
+            reference, expected_hash = self._source_snapshot(
+                session, team, link
+            )
+            if (
+                link.snapshot_ref != reference
+                or link.snapshot_hash != expected_hash
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_evidence_snapshot_stale"
+                )
+
+            snapshot = source_snapshots.get(reference)
+            if snapshot is None:
+                try:
+                    raw = self._snapshot_store.read(reference)
+                except SnapshotIntegrityError as error:
+                    raise UpdateThreadContextError(
+                        "update_thread_source_snapshot_integrity_failure"
+                    ) from error
+                actual_hash = "sha256:" + hashlib.sha256(raw).hexdigest()
+                if actual_hash != expected_hash:
+                    raise UpdateThreadContextError(
+                        "update_thread_source_snapshot_hash_mismatch"
+                    )
+                try:
+                    source_text = raw.decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise UpdateThreadContextError(
+                        "update_thread_source_snapshot_not_utf8"
+                    ) from error
+                source_snapshot_texts[reference] = source_text
+                snapshot = {
+                    "snapshot_ref": reference,
+                    "snapshot_hash": expected_hash,
+                }
+                source_snapshots[reference] = snapshot
+
+            source_text = source_snapshot_texts[reference]
+            quote = link.quote_text
+            if (
+                (
+                    quote is None
+                    and (
+                        link.quote_start is not None
+                        or link.quote_end is not None
+                    )
+                )
+                or (
+                    quote is not None
+                    and (
+                        link.quote_start is None or link.quote_end is None
+                    )
+                )
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_evidence_quote_shape_invalid"
+                )
+            if quote is not None and (
+                not quote
+                or link.quote_start is None
+                or link.quote_end is None
+                or link.quote_start < 0
+                or link.quote_end <= link.quote_start
+                or link.quote_end > len(source_text)
+                or source_text[link.quote_start:link.quote_end] != quote
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_evidence_quote_mismatch"
+                )
+            if quote is not None:
+                evidence_characters += len(quote)
+                if evidence_characters > MAX_EVIDENCE_CHARACTERS:
+                    raise UpdateThreadContextError(
+                        "update_thread_evidence_character_bound_exceeded"
+                    )
+
+            evidence_documents.append(
+                {
+                    "id": str(link.id),
+                    "hypothesis_id": str(link.hypothesis_id),
+                    "source_kind": link.source_kind,
+                    "signal_id": str(link.signal_id) if link.signal_id else None,
+                    "outcome_id": (
+                        str(link.outcome_id) if link.outcome_id else None
+                    ),
+                    "stance": link.stance,
+                    "snapshot_ref": reference,
+                    "snapshot_hash": expected_hash,
+                    "quote_text": quote,
+                    "quote_start": link.quote_start,
+                    "quote_end": link.quote_end,
+                    "created_at": _utc(link.created_at),
+                }
+            )
+
+        if len(source_snapshots) > MAX_SOURCE_SNAPSHOTS:
+            raise UpdateThreadContextError(
+                "update_thread_snapshot_bound_exceeded"
+            )
+
+        ordered_snapshots = [
+            source_snapshots[reference]
+            for reference in sorted(source_snapshots)
+        ]
+        request_event = session.scalar(
+            select(Event).where(
+                Event.task_id == task.id,
+                Event.type == REQUEST_EVENT_TYPE,
+            )
+        )
+        if request_event is None:
+            raise UpdateThreadContextError("update_thread_request_event_missing")
+
+        manifest: dict[str, Any] = {
+            "schema_version": CONTEXT_SCHEMA_VERSION,
+            "task_id": str(task.id),
+            "team_id": str(task.team_id),
+            "thread_id": str(thread.id),
+            "attempt": attempt,
+            "policy_version": task.policy_version,
+            "request_event_id": str(request_event.id),
+            "assembled_at": _utc(assembled_at),
+            "hypothesis_ids": [str(item.id) for item in hypotheses],
+            "evidence_link_ids": [item["id"] for item in evidence_documents],
+            "source_snapshot_refs": sorted(source_snapshots),
+            "source_snapshot_hashes": {
+                reference: source_snapshots[reference]["snapshot_hash"]
+                for reference in sorted(source_snapshots)
+            },
+            "evidence_characters": evidence_characters,
+        }
+        document: dict[str, Any] = {
+            "schema_version": CONTEXT_SCHEMA_VERSION,
+            "task": {
+                "id": str(task.id),
+                "type": task.task_type,
+                "team_id": str(task.team_id),
+                "thread_id": str(thread.id),
+                "attempt": attempt,
+                "policy_version": task.policy_version,
+            },
+            "team": {"id": str(team.id), "domain": team.domain},
+            "thread": {
+                "id": str(thread.id),
+                "domain": thread.domain,
+                "title": thread.title,
+                "status": thread.status,
+                "created_at": _utc(thread.created_at),
+                "last_updated_at": _utc(thread.last_updated_at),
+            },
+            "policy": {
+                "version": policy.version,
+                "schema_version": policy.schema_version,
+                "rules": policy.rules,
+            },
+            "hypotheses": [
+                {
+                    "id": str(item.id),
+                    "statement": item.statement,
+                    "status": item.status,
+                    "confidence": item.confidence,
+                    "created_at": _utc(item.created_at),
+                    "last_touched_at": _utc(item.last_touched_at),
+                }
+                for item in hypotheses
+            ],
+            "evidence_links": evidence_documents,
+            "source_snapshots": ordered_snapshots,
+            "manifest": manifest,
+        }
+        snapshot_bytes = _canonical_json(document)
+        content_hash = "sha256:" + hashlib.sha256(snapshot_bytes).hexdigest()
+        return manifest, document, snapshot_bytes, content_hash
 
     def verify_context(
         self, context: AssembledUpdateThreadContext
@@ -418,12 +580,22 @@ class UpdateThreadContextAssembler:
             raise UpdateThreadContextError(
                 "update_thread_context_session_factory_required"
             )
-        with self._session_factory.begin() as session:
-            task = session.scalar(
-                select(Task)
-                .where(Task.id == getattr(context, "task_id", None))
-                .with_for_update()
+        if not isinstance(context, AssembledUpdateThreadContext) or not isinstance(
+            context.task_id, UUID
+        ):
+            raise UpdateThreadContextError(
+                "update_thread_context_identity_invalid"
             )
+        with self._session_factory.begin() as session:
+            try:
+                task: Task | None = CanonicalLockCoordinator(session).lock_task(
+                    context.task_id
+                )
+            except LockAcquisitionError as error:
+                if str(error) == "task_not_found":
+                    task = None
+                else:
+                    raise
             return self.verify_context_in_session(session, task, context)
 
     def verify_context_in_session(
@@ -530,7 +702,7 @@ class UpdateThreadContextAssembler:
             if (
                 not isinstance(event.payload, dict)
                 or not _is_exact_int(event.payload.get("attempt"))
-                or not 1 <= event.payload["attempt"] <= 3
+                or not 1 <= event.payload["attempt"] <= MAX_ATTEMPTS
             ):
                 raise UpdateThreadContextError("update_thread_context_event_corrupt")
         if any(event.payload["attempt"] > attempt for event in events):

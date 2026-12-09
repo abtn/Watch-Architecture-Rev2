@@ -21,7 +21,12 @@ from core.control_room import (
     create_operator_update_task,
     create_update_thread_task,
 )
-from core.database_locking import RowLockMode, scalar_with_lock
+from core.database_locking import (
+    CanonicalLockCoordinator,
+    LockAcquisitionError,
+    RowLockMode,
+    scalar_with_lock,
+)
 from core.knowledge_approval import (
     KnowledgeApprovalBindingError,
     build_approval_binding,
@@ -715,43 +720,26 @@ class OperatorApplicationAdapter:
             if team_id is None:
                 raise OperatorApplicationError("operator_update_thread_not_found")
             _require_team_grant(principal, team_id, action=TASK_TYPE)
-            team = scalar_with_lock(
-                session,
-                select(Team).where(Team.id == team_id),
-                model=Team,
-                lock_mode=RowLockMode.NO_KEY_UPDATE,
-                test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
-                ),
-                params={
-                    "id": team_id,
-                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
-                },
-            )
-            if team is None:
-                raise OperatorApplicationError("operator_update_team_not_found")
+            coordinator = CanonicalLockCoordinator(session)
+            try:
+                team = coordinator.lock_team(team_id)
+            except LockAcquisitionError as error:
+                if str(error) == "team_not_found":
+                    raise OperatorApplicationError(
+                        "operator_update_team_not_found"
+                    ) from error
+                raise
 
             task_id = task_id_for_request(team_id, request.idempotency_key)
             existing = session.get(Task, task_id)
-            thread = scalar_with_lock(
-                session,
-                select(Thread).where(
-                    Thread.id == request.thread_id, Thread.team_id == team_id
-                ),
-                model=Thread,
-                lock_mode=RowLockMode.NO_KEY_UPDATE,
-                test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_thread_mode("
-                    ":id, :team_id, :lock_mode)"
-                ),
-                params={
-                    "id": request.thread_id,
-                    "team_id": team_id,
-                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
-                },
-            )
-            if thread is None:
-                raise OperatorApplicationError("operator_update_thread_not_available")
+            try:
+                (thread,) = coordinator.lock_threads([request.thread_id])
+            except LockAcquisitionError as error:
+                if str(error) == "thread_not_found_or_team_mismatch":
+                    raise OperatorApplicationError(
+                        "operator_update_thread_not_available"
+                    ) from error
+                raise
             if existing is None and (
                 team.status != "active" or thread.status == "resolved"
             ):
@@ -811,14 +799,55 @@ class OperatorApplicationAdapter:
                     )
                 replayed_request = True
             else:
-                create_operator_update_task(
+                inserted_id = create_operator_update_task(
                     session,
                     task_id=task_id,
                     team_id=team_id,
                     policy_version=policy_version,
                     event_payload=event_payload,
                 )
-                replayed_request = False
+                if inserted_id is None:
+                    # Read unlocked on conflict so we never invert
+                    # admit()'s Task -> Team order.
+                    existing = session.get(Task, task_id)
+                    if existing is None:
+                        raise OperatorTaskRequestCorrupt(
+                            "operator_update_task_insert_conflict_unresolved"
+                        )
+                    try:
+                        stored = validate_operator_update_task_request(
+                            session, existing
+                        )
+                    except ValueError as error:
+                        raise OperatorTaskRequestCorrupt(str(error)) from error
+                    expected_payload = build_request_event_payload(
+                        task_id=task_id,
+                        team_id=team_id,
+                        policy_version=existing.policy_version,
+                        operator_id=operator_id,
+                        request=request,
+                    )
+                    request_events = list(
+                        session.scalars(
+                            select(Event).where(
+                                Event.task_id == task_id,
+                                Event.type == REQUEST_EVENT_TYPE,
+                            )
+                        )
+                    )
+                    if (
+                        stored.operator_id != operator_id
+                        or stored.request_fingerprint
+                        != expected_payload["request_fingerprint"]
+                        or len(request_events) != 1
+                        or request_events[0].payload != expected_payload
+                    ):
+                        raise OperatorTaskRequestConflict(
+                            "idempotency_key_reused_with_different_operator_update"
+                        )
+                    replayed_request = True
+                else:
+                    replayed_request = False
 
         runtime = TaskRuntime(self._session_factory, self._snapshot_store)
         with self._session_factory() as session:
@@ -867,11 +896,14 @@ class OperatorApplicationAdapter:
             )
         else:
             with self._session_factory.begin() as session:
-                task = session.scalar(
-                    select(Task).where(Task.id == task_id).with_for_update()
-                )
-                if task is None:
-                    raise OperatorTaskRequestCorrupt("operator_update_task_disappeared")
+                try:
+                    task = CanonicalLockCoordinator(session).lock_task(task_id)
+                except LockAcquisitionError as error:
+                    if str(error) == "task_not_found":
+                        raise OperatorTaskRequestCorrupt(
+                            "operator_update_task_disappeared"
+                        ) from error
+                    raise
                 recovered_observation = (
                     committed_operator_update_observation(session, task)
                 )

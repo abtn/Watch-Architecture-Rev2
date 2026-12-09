@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import CanonicalLockCoordinator, LockAcquisitionError
 from core.generation import (
     GenerationProvider,
     GenerationResult,
@@ -30,7 +31,7 @@ from core.generation_cost import (
     TaskGenerationCostError,
     TaskGenerationCostService,
 )
-from core.models import Event, Task, TaskGenerationCharge
+from core.models import Event, TaskGenerationCharge
 from core.snapshot_store import SnapshotStore
 from core.task_runtime import (
     FailureObservation,
@@ -329,13 +330,14 @@ class UpdateThreadWorker:
                 ) from error
             try:
                 with self._session_factory.begin() as session:
-                    task = session.scalar(
-                        select(Task)
-                        .where(Task.id == task_id)
-                        .with_for_update()
-                    )
-                    if task is None:
-                        raise UpdateThreadWorkerError("update_thread_task_missing")
+                    try:
+                        task = CanonicalLockCoordinator(session).lock_task(task_id)
+                    except LockAcquisitionError as error:
+                        if str(error) == "task_not_found":
+                            raise UpdateThreadWorkerError(
+                                "update_thread_task_missing"
+                            ) from error
+                        raise
                     try:
                         # Recheck after acquiring the Task lock: lock contention
                         # must not allow the shared commit to begin after expiry.
@@ -414,14 +416,15 @@ class UpdateThreadWorker:
         generated: GenerationResult,
     ) -> _ReceiptResult:
         with self._session_factory.begin() as session:
-            task = session.scalar(
-                select(Task).where(Task.id == task_id).with_for_update()
-            )
-            if (
-                task is None
-                or task.status != "running"
-                or task.attempt_count != attempt
-            ):
+            try:
+                task = CanonicalLockCoordinator(session).lock_task(task_id)
+            except LockAcquisitionError as error:
+                if str(error) == "task_not_found":
+                    raise UpdateThreadWorkerError(
+                        "update_thread_attempt_not_current"
+                    ) from error
+                raise
+            if task.status != "running" or task.attempt_count != attempt:
                 raise UpdateThreadWorkerError("update_thread_attempt_not_current")
             verified = self._context_assembler.verify_context_in_session(
                 session, task, context
@@ -541,14 +544,15 @@ class UpdateThreadWorker:
         deadline: float,
     ) -> UUID:
         with self._session_factory.begin() as session:
-            task = session.scalar(
-                select(Task).where(Task.id == task_id).with_for_update()
-            )
-            if (
-                task is None
-                or task.status != "running"
-                or task.attempt_count != attempt
-            ):
+            try:
+                task = CanonicalLockCoordinator(session).lock_task(task_id)
+            except LockAcquisitionError as error:
+                if str(error) == "task_not_found":
+                    raise UpdateThreadWorkerError(
+                        "update_thread_attempt_not_current"
+                    ) from error
+                raise
+            if task.status != "running" or task.attempt_count != attempt:
                 raise UpdateThreadWorkerError("update_thread_attempt_not_current")
             self._check_deadline(deadline)
             verified = self._context_assembler.verify_context_in_session(
@@ -648,6 +652,7 @@ class UpdateThreadWorker:
                 select(TaskGenerationCharge)
                 .where(TaskGenerationCharge.id == reservation.charge_id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
             if (
                 charge is None

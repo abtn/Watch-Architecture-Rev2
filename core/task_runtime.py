@@ -19,7 +19,13 @@ from core.control_room import (
     create_assess_knowledge_revalidation_task,
     create_evaluate_outcome_task,
 )
-from core.database_locking import scalar_for_update
+from core.database_locking import (
+    CanonicalLockCoordinator,
+    LockAcquisitionError,
+    RowLockMode,
+    scalar_for_update,
+    scalar_with_lock,
+)
 from core.learning_history import (
     KnowledgeHistoryError,
     decode_state_snapshot,
@@ -413,8 +419,9 @@ class TaskRuntime:
             if task.attempt_count >= task.max_attempts:
                 raise TaskNotEligible("task_attempts_exhausted")
 
+            operator_team: Team | None = None
             if task.task_type == _OPERATOR_TASK_TYPE:
-                self._validate_operator_admission(
+                operator_team = self._validate_operator_admission(
                     session,
                     task,
                     snapshot_store=self._snapshot_store,
@@ -534,14 +541,18 @@ class TaskRuntime:
 
             # Serialize admissions for this Team. A shared/read lock would
             # allow concurrent admissions to count the same remaining quota.
-            team = scalar_for_update(
+            team = operator_team or scalar_with_lock(
                 session,
                 select(Team).where(Team.id == task.team_id),
                 model=Team,
+                lock_mode=RowLockMode.NO_KEY_UPDATE,
                 test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
+                    "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
                 ),
-                params={"team_id": task.team_id},
+                params={
+                    "id": task.team_id,
+                    "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
+                },
             )
             if team is None:
                 raise TaskNotEligible("team_not_found")
@@ -671,8 +682,13 @@ class TaskRuntime:
         snapshot_store: SnapshotStore | None = None,
         session_factory: sessionmaker[Session] | None = None,
         require_current: bool = True,
-    ) -> None:
-        """Fail closed unless this is an intact, no-deadline approval Task."""
+    ) -> Team:
+        """Validate an approval Task under the canonical parent/child lock order.
+
+        Task must already be locked by its caller. Team is then acquired with
+        NO KEY UPDATE before any LearningChange or KnowledgeItem row locks.
+        scalar_with_lock refreshes identity-map state on both execution paths.
+        """
         if (
             task.task_type != _OPERATOR_TASK_TYPE
             or isinstance(task.attempt_count, bool)
@@ -689,6 +705,22 @@ class TaskRuntime:
             or set(task.budget) != {"max_tool_calls", "max_cost_usd"}
         ):
             raise TaskNotEligible("operator_task_shape_invalid")
+
+        team = scalar_with_lock(
+            session,
+            select(Team).where(Team.id == task.team_id),
+            model=Team,
+            lock_mode=RowLockMode.NO_KEY_UPDATE,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team_mode(:id, :lock_mode)"
+            ),
+            params={
+                "id": task.team_id,
+                "lock_mode": RowLockMode.NO_KEY_UPDATE.value,
+            },
+        )
+        if team is None:
+            raise TaskNotEligible("team_not_found")
 
         max_tool_calls = task.budget.get("max_tool_calls")
         max_cost_usd = task.budget.get("max_cost_usd")
@@ -733,14 +765,22 @@ class TaskRuntime:
         quality_assessment_hash = request_payload.quality_assessment_hash
         learning_change_id = request_payload.learning_change_id
 
-        learning_change = session.scalar(
-            select(LearningChange)
-            .where(LearningChange.id == learning_change_id)
-            .with_for_update()
-        )
+        learning_changes: dict[UUID, LearningChange] = {}
+        for change_id in sorted({learning_change_id}):
+            locked_change = scalar_with_lock(
+                session,
+                select(LearningChange).where(
+                    LearningChange.id == change_id,
+                    LearningChange.team_id == task.team_id,
+                ),
+                model=LearningChange,
+                lock_mode=RowLockMode.UPDATE,
+            )
+            if locked_change is not None:
+                learning_changes[change_id] = locked_change
+        learning_change = learning_changes.get(learning_change_id)
         if (
             learning_change is None
-            or learning_change.team_id != task.team_id
             or not is_supported_learning_change(
                 target_kind=learning_change.target_kind,
                 operation=learning_change.operation,
@@ -748,6 +788,48 @@ class TaskRuntime:
             )
         ):
             raise TaskNotEligible("operator_task_request_target_invalid")
+
+        if (
+            decision == "accept"
+            and learning_change.operation in {"retire", "supersede"}
+            and (snapshot_store is None or session_factory is None)
+        ):
+            raise TaskNotEligible(
+                "operator_lifecycle_snapshot_context_missing"
+            )
+
+        proposal_state = learning_change.proposed_state
+        if not isinstance(proposal_state, dict):
+            raise TaskNotEligible("operator_task_request_target_invalid")
+        knowledge_item_ids: set[UUID] = set()
+        if learning_change.target_id is not None:
+            knowledge_item_ids.add(learning_change.target_id)
+        for field in ("supersedes_item_id", "successor_knowledge_item_id"):
+            raw_id = proposal_state.get(field)
+            if raw_id is None:
+                continue
+            try:
+                item_id = UUID(raw_id)
+            except (TypeError, ValueError, AttributeError) as error:
+                raise TaskNotEligible(
+                    "operator_task_request_target_invalid"
+                ) from error
+            if not isinstance(raw_id, str) or str(item_id) != raw_id:
+                raise TaskNotEligible("operator_task_request_target_invalid")
+            knowledge_item_ids.add(item_id)
+
+        for item_id in sorted(knowledge_item_ids):
+            item = scalar_with_lock(
+                session,
+                select(KnowledgeItem).where(
+                    KnowledgeItem.id == item_id,
+                    KnowledgeItem.team_id == task.team_id,
+                ),
+                model=KnowledgeItem,
+                lock_mode=RowLockMode.UPDATE,
+            )
+            if item is None:
+                raise TaskNotEligible("operator_task_request_target_invalid")
         if (
             decision == "accept"
             and learning_change.operation not in {"revalidate", "retire", "supersede"}
@@ -783,6 +865,7 @@ class TaskRuntime:
                 raise TaskNotEligible(
                     "operator_lifecycle_snapshot_context_missing"
                 )
+
             try:
                 lifecycle_assessment = require_lifecycle_assessment(
                     session,
@@ -832,6 +915,8 @@ class TaskRuntime:
                 raise TaskNotEligible(str(error)) from error
             if expected_binding != request_payload.approval_binding:
                 raise TaskNotEligible("operator_approval_binding_invalid")
+
+        return team
 
     def finalize(self, observation: TerminalObservation) -> FinalizationResult:
         """Commit one terminal `task_execution` Outcome for a running Task.
@@ -1552,9 +1637,14 @@ class TaskRuntime:
         """
         recovered_observation: TerminalObservation | None = None
         with self._session_factory.begin() as session:
-            task = ObjectiveService._lock_task(session, candidate.task_id)
-            if task is None:
-                return "skipped"
+            try:
+                task = CanonicalLockCoordinator(session).lock_task(
+                    candidate.task_id
+                )
+            except LockAcquisitionError as error:
+                if str(error) == "task_not_found":
+                    return "skipped"
+                raise
 
             # Recheck under the lock: another caller may have completed,
             # re-admitted, or already recovered this Task since discovery.
@@ -5838,30 +5928,84 @@ class TaskRuntime:
         if not isinstance(prerequisites, list):
             raise TaskNotEligible("invalid_plan_action_prerequisites")
 
-        for action_id in prerequisites:
+        action_ids: list[UUID] = []
+        for raw_action_id in prerequisites:
             try:
-                action_id = UUID(action_id)
-            except (TypeError, ValueError) as error:
+                action_id = UUID(raw_action_id)
+            except (TypeError, ValueError, AttributeError) as error:
                 raise TaskNotEligible(
                     "invalid_plan_action_prerequisites"
                 ) from error
+            if not isinstance(raw_action_id, str) or str(action_id) != raw_action_id:
+                raise TaskNotEligible("invalid_plan_action_prerequisites")
+            action_ids.append(action_id)
 
-            prerequisite = session.get(PlanAction, (task.plan_id, action_id))
+        if len(set(action_ids)) != len(action_ids):
+            raise TaskNotEligible("invalid_plan_action_prerequisites")
+        if not action_ids:
+            return
 
-            predecessor = session.scalar(
-                select(Task)
-                .where(
+        actions = list(
+            session.scalars(
+                select(PlanAction).where(
+                    PlanAction.plan_id == task.plan_id,
+                    PlanAction.action_id.in_(action_ids),
+                )
+            )
+        )
+        actions_by_id = {item.action_id: item for item in actions}
+        if len(actions_by_id) != len(action_ids) or any(
+            action_id not in actions_by_id
+            or not isinstance(actions_by_id[action_id].action, dict)
+            or actions_by_id[action_id].action.get("id") != str(action_id)
+            for action_id in action_ids
+        ):
+            raise TaskNotEligible("plan_prerequisite_not_done")
+
+        predecessors = list(
+            session.scalars(
+                select(Task).where(
+                    Task.plan_id == task.plan_id,
+                    Task.plan_action_id.in_(action_ids),
+                )
+            )
+        )
+        predecessors_by_action: dict[UUID, Task] = {}
+        for predecessor in predecessors:
+            predecessor_action_id = predecessor.plan_action_id
+            if (
+                predecessor_action_id is None
+                or predecessor_action_id in predecessors_by_action
+            ):
+                raise TaskNotEligible("plan_prerequisite_not_done")
+            predecessors_by_action[predecessor_action_id] = predecessor
+        if len(predecessors_by_action) != len(action_ids):
+            raise TaskNotEligible("plan_prerequisite_not_done")
+
+        ordered = sorted(
+            (
+                (predecessors_by_action[action_id].id, action_id)
+                for action_id in action_ids
+            ),
+            key=lambda item: item[0],
+        )
+        for predecessor_id, action_id in ordered:
+            locked_predecessor = scalar_with_lock(
+                session,
+                select(Task).where(
+                    Task.id == predecessor_id,
                     Task.plan_id == task.plan_id,
                     Task.plan_action_id == action_id,
-                )
-                .with_for_update(read=True)
+                ),
+                model=Task,
+                lock_mode=RowLockMode.SHARE,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_task(:id)"
+                ),
+                params={"id": predecessor_id},
             )
-
             if (
-                prerequisite is None
-                or not isinstance(prerequisite.action, dict)
-                or prerequisite.action.get("id") != str(action_id)
-                or predecessor is None
-                or predecessor.status != "done"
+                locked_predecessor is None
+                or locked_predecessor.status != "done"
             ):
                 raise TaskNotEligible("plan_prerequisite_not_done")

@@ -5534,3 +5534,429 @@ def test_recovery_refuses_terminalization_for_duplicate_or_future_terminal_marke
                 Outcome.outcome_type == "task_execution",
             )
         ))) == 0
+
+
+def test_model_same_batch_create_and_supersede_includes_successor_id(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from core.world_memory import (
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    old_hypothesis_id = uuid4()
+    new_hypothesis_id = uuid4()
+    now = datetime.now(timezone.utc)
+    with session_factory.begin() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        req_ev = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_requested",
+            )
+        )
+        assert req_ev is not None
+        thread_id = UUID(req_ev.payload["thread_id"])
+        session.add(
+            Hypothesis(
+                id=old_hypothesis_id,
+                team_id=task.team_id,
+                thread_id=thread_id,
+                statement="Original hypothesis to supersede in same batch.",
+                status="active",
+                confidence="low",
+                created_at=now,
+                last_touched_at=now,
+            )
+        )
+
+    provider = _FakeUpdateThreadProvider(
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "kind": "hypothesis_create",
+                        "key": "create-successor",
+                        "hypothesis_id": str(new_hypothesis_id),
+                        "statement": "Successor created in same batch.",
+                        "confidence": "low",
+                    },
+                    {
+                        "kind": "hypothesis_transition",
+                        "key": "supersede-old",
+                        "hypothesis_id": str(old_hypothesis_id),
+                        "action": "supersede",
+                        "reason": "Replaced by same-batch successor.",
+                        "successor_hypothesis_id": str(new_hypothesis_id),
+                    },
+                ]
+            },
+            separators=(",", ":"),
+        )
+    )
+    UpdateThreadWorker(session_factory, snapshot_store, provider).run(
+        created.task_id
+    )
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None and task.status == "done"
+        superseded_event = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "hypothesis_superseded",
+            )
+        )
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert superseded_event is not None
+        assert (
+            superseded_event.payload.get("successor_hypothesis_id")
+            == str(new_hypothesis_id)
+        )
+        assert marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, task.attempt_count, snapshot_store
+        )
+        verified = validate_model_update_thread_marker(
+            session, task, envelope, marker, snapshot_store
+        )
+        assert verified.status == "committed"
+
+
+def test_model_marker_validation_survives_later_hypothesis_confidence_change(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from core.world_memory import (
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    hypothesis_id = uuid4()
+    provider = _FakeUpdateThreadProvider(
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "kind": "hypothesis_create",
+                        "key": "create-initial",
+                        "hypothesis_id": str(hypothesis_id),
+                        "statement": "Created low then later changed to moderate.",
+                        "confidence": "low",
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        )
+    )
+    UpdateThreadWorker(session_factory, snapshot_store, provider).run(
+        created.task_id
+    )
+
+    with session_factory.begin() as session:
+        hypothesis = session.get(Hypothesis, hypothesis_id)
+        assert hypothesis is not None and hypothesis.confidence == "low"
+        hypothesis.confidence = "moderate"
+
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert task is not None and task.status == "done" and marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, task.attempt_count, snapshot_store
+        )
+        verified = validate_model_update_thread_marker(
+            session, task, envelope, marker, snapshot_store
+        )
+        assert verified.status == "committed"
+
+
+def test_p2_12_context_assembler_holds_zero_db_locks_during_snapshot_put(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from queue import Queue
+    from threading import Event as ThreadEvent
+    from threading import Thread as PyThread
+
+    from sqlalchemy import text
+
+    from core.database_locking import CanonicalLockCoordinator
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    _seed_hypothesis_and_link(
+        session_factory, rw3_fixture, created_at=datetime.now(timezone.utc)
+    )
+
+    entered_put = ThreadEvent()
+    release_put = ThreadEvent()
+
+    class BlockingPutSnapshotStore(SnapshotStore):
+        def put(self, content: bytes) -> tuple[str, str]:
+            entered_put.set()
+            assert release_put.wait(timeout=8)
+            return super().put(content)
+
+    blocking_store = BlockingPutSnapshotStore(snapshot_store._root)
+    assembler = UpdateThreadContextAssembler(session_factory, blocking_store)
+    result_q: Queue[object] = Queue()
+
+    def run_assemble() -> None:
+        try:
+            result_q.put(assembler.assemble(created.task_id, 1))
+        except BaseException as error:
+            result_q.put(error)
+
+    worker = PyThread(target=run_assemble)
+    worker.start()
+    try:
+        assert entered_put.wait(timeout=8), "SnapshotStore.put was not reached"
+        with session_factory() as monitor:
+            held_locks = monitor.execute(
+                text(
+                    "SELECT c.relname, l.mode "
+                    "FROM pg_locks AS l "
+                    "JOIN pg_class AS c ON c.oid = l.relation "
+                    "JOIN pg_stat_activity AS a ON a.pid = l.pid "
+                    "WHERE c.relname IN ("
+                    "'tasks', 'teams', 'threads', 'hypotheses', 'evidence_links'"
+                    ") "
+                    "AND l.granted "
+                    "AND l.mode IN ('RowExclusiveLock', 'ShareUpdateExclusiveLock', "
+                    "'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', "
+                    "'AccessExclusiveLock') "
+                    "AND a.pid <> pg_backend_pid()"
+                )
+            ).all()
+            assert held_locks == []
+
+        # Concurrent writer can acquire Team & Thread locks while put() blocks.
+        with session_factory.begin() as writer:
+            coordinator = CanonicalLockCoordinator(writer)
+            coordinator.lock_team(rw3_fixture.team_id)
+            coordinator.lock_threads([rw3_fixture.thread_id])
+
+        release_put.set()
+        worker.join(timeout=8)
+        assert not worker.is_alive()
+        outcome = result_q.get(timeout=2)
+        assert not isinstance(outcome, BaseException), outcome
+        assert outcome.snapshot_ref.startswith("snap://sha256/")
+    finally:
+        release_put.set()
+        if worker.is_alive():
+            worker.join(timeout=5)
+
+
+def test_p2_02_03_04_05_context_assembler_retries_on_concurrent_commit_during_put(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from queue import Queue
+    from threading import Event as ThreadEvent
+    from threading import Thread as PyThread
+
+    from core.models import Signal
+    from core.operator_application import (
+        OperatorApplicationAdapter,
+        OperatorGrant,
+        TrustedOperatorPrincipal,
+    )
+    from core.world_memory import (
+        EvidenceLinkProposal,
+        HypothesisCreateProposal,
+        HypothesisTransitionProposal,
+        OperatorUpdateRequest,
+    )
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    now = datetime.now(timezone.utc)
+    old_hypothesis_id, _ = _seed_hypothesis_and_link(
+        session_factory, rw3_fixture, created_at=now
+    )
+    with session_factory() as session:
+        team = session.get(Team, rw3_fixture.team_id)
+        assert team is not None
+        signal = session.scalar(
+            select(Signal).where(
+                Signal.snapshot_ref == rw3_fixture.snapshot_ref,
+                Signal.domain == team.domain,
+            )
+        )
+        assert signal is not None
+        signal_id = signal.id
+
+    entered_first_put = ThreadEvent()
+    release_first_put = ThreadEvent()
+    put_calls = 0
+
+    class InterceptFirstPutStore(SnapshotStore):
+        def put(self, content: bytes) -> tuple[str, str]:
+            nonlocal put_calls
+            put_calls += 1
+            if put_calls == 1:
+                entered_first_put.set()
+                assert release_first_put.wait(timeout=8)
+            return super().put(content)
+
+    store = InterceptFirstPutStore(snapshot_store._root)
+    assembler = UpdateThreadContextAssembler(session_factory, store)
+    result_q: Queue[object] = Queue()
+
+    def run_assemble() -> None:
+        try:
+            result_q.put(assembler.assemble(created.task_id, 1))
+        except BaseException as error:
+            result_q.put(error)
+
+    worker = PyThread(target=run_assemble)
+    worker.start()
+    try:
+        assert entered_first_put.wait(timeout=8)
+
+        new_hypothesis_id = uuid4()
+        principal = TrustedOperatorPrincipal(
+            issuer="https://host.example/identity",
+            subject="operator-rw5-p2-02",
+            grants=frozenset(
+                {OperatorGrant(rw3_fixture.team_id, "operator_update")}
+            ),
+        )
+        update_result = OperatorApplicationAdapter(
+            session_factory, snapshot_store
+        ).operator_update(
+            principal,
+            OperatorUpdateRequest(
+                thread_id=rw3_fixture.thread_id,
+                idempotency_key=uuid4(),
+                proposals=[
+                    HypothesisCreateProposal(
+                        kind="hypothesis_create",
+                        key="concurrent-create",
+                        hypothesis_id=new_hypothesis_id,
+                        statement="Committed while Context SnapshotStore.put blocked.",
+                        confidence="low",
+                    ),
+                    EvidenceLinkProposal(
+                        kind="evidence_link_add",
+                        key="concurrent-ev",
+                        hypothesis_id=new_hypothesis_id,
+                        source_kind="signal",
+                        signal_id=signal_id,
+                        stance="supports",
+                    ),
+                    HypothesisTransitionProposal(
+                        kind="hypothesis_transition",
+                        key="concurrent-reject-old",
+                        hypothesis_id=old_hypothesis_id,
+                        action="reject",
+                        reason="Retired concurrently before TX 2 re-verification.",
+                    ),
+                ],
+            ),
+        )
+        assert update_result.task_status == "done"
+        assert update_result.committed_count == 3
+        assert update_result.rejected_count == 0
+
+        release_first_put.set()
+        worker.join(timeout=8)
+        assert not worker.is_alive()
+        assembled = result_q.get(timeout=2)
+        assert not isinstance(assembled, BaseException), assembled
+        assert put_calls == 2
+        assert [item["id"] for item in assembled.document["hypotheses"]] == [
+            str(new_hypothesis_id)
+        ]
+        assert len(assembled.document["evidence_links"]) == 1
+        assert (
+            assembled.document["evidence_links"][0]["hypothesis_id"]
+            == str(new_hypothesis_id)
+        )
+    finally:
+        release_first_put.set()
+        if worker.is_alive():
+            worker.join(timeout=5)
+
+
+def test_p2_13_14_snapshot_or_event_failure_leaves_no_context_event(
+    monkeypatch: pytest.MonkeyPatch,
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from sqlalchemy import event as sqlalchemy_event
+
+    # P2-13: failed SnapshotStore.put() writes no Event.
+    _, created_put_fail = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created_put_fail.task_id)
+
+    class FailingPutStore(SnapshotStore):
+        def put(self, content: bytes) -> tuple[str, str]:
+            raise OSError("simulated_snapshot_fsync_failure")
+
+    with pytest.raises(OSError, match="simulated_snapshot_fsync_failure"):
+        UpdateThreadContextAssembler(
+            session_factory, FailingPutStore(snapshot_store._root)
+        ).assemble(created_put_fail.task_id, 1)
+
+    with session_factory() as session:
+        assert (
+            session.scalar(
+                select(Event.id).where(
+                    Event.task_id == created_put_fail.task_id,
+                    Event.type == CONTEXT_EVENT_TYPE,
+                )
+            )
+            is None
+        )
+
+    # P2-14: failed Event persistence in TX 2 rolls back cleanly.
+    _, created_event_fail = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created_event_fail.task_id)
+
+    def fail_context_event_flush(session, flush_context, instances) -> None:
+        for obj in session.new:
+            if isinstance(obj, Event) and obj.type == CONTEXT_EVENT_TYPE:
+                raise RuntimeError("simulated_event_commit_failure")
+
+    sqlalchemy_event.listen(Session, "before_flush", fail_context_event_flush)
+    try:
+        with pytest.raises(RuntimeError, match="simulated_event_commit_failure"):
+            UpdateThreadContextAssembler(
+                session_factory, snapshot_store
+            ).assemble(created_event_fail.task_id, 1)
+    finally:
+        sqlalchemy_event.remove(
+            Session, "before_flush", fail_context_event_flush
+        )
+
+    with session_factory() as session:
+        assert (
+            session.scalar(
+                select(Event.id).where(
+                    Event.task_id == created_event_fail.task_id,
+                    Event.type == CONTEXT_EVENT_TYPE,
+                )
+            )
+            is None
+        )

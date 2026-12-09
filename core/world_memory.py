@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.database_locking import scalar_for_update
+from core.database_locking import CanonicalLockCoordinator, LockAcquisitionError
 from core.models import (
     ConfidenceChange,
     Event,
@@ -1425,8 +1425,12 @@ def validate_model_update_thread_marker(
                 hypothesis is None
                 or hypothesis.team_id != task.team_id
                 or hypothesis.thread_id != envelope.thread_id
-                or hypothesis.confidence != "low"
                 or hypothesis.statement != proposal.statement.strip()
+                or domain_event.payload.get("hypothesis_id")
+                != str(proposal.hypothesis_id)
+                or domain_event.payload.get("thread_id")
+                != str(envelope.thread_id)
+                or domain_event.payload.get("confidence") != "low"
             ):
                 raise WorldMemoryError("update_thread_created_hypothesis_invalid")
         elif isinstance(proposal, EvidenceLinkProposal):
@@ -1821,11 +1825,12 @@ class WorldMemoryCommitService:
 
     def commit_model(self, task_id: UUID, attempt: int) -> WorldMemoryCommitResult:
         with self._session_factory.begin() as session:
-            task = session.scalar(
-                select(Task).where(Task.id == task_id).with_for_update()
-            )
-            if task is None:
-                raise WorldMemoryError("update_thread_task_missing")
+            try:
+                task = CanonicalLockCoordinator(session).lock_task(task_id)
+            except LockAcquisitionError as error:
+                if str(error) == "task_not_found":
+                    raise WorldMemoryError("update_thread_task_missing") from error
+                raise
             envelope = load_model_update_thread_envelope(
                 session, task, attempt, self._snapshot_store
             )
@@ -1877,21 +1882,28 @@ class WorldMemoryCommitService:
             session = active_session
             if session is None:
                 raise WorldMemoryError("world_memory_session_required")
-            task = locked_task or session.scalar(
-                select(Task).where(Task.id == task_id).with_for_update()
-            )
-            if (
-                task is None
-                or task.status != "running"
-                or task.attempt_count != attempt
-            ):
+            coordinator = CanonicalLockCoordinator(session)
+            if locked_task is None:
+                try:
+                    task = coordinator.lock_task(task_id)
+                except LockAcquisitionError as error:
+                    if str(error) == "task_not_found":
+                        raise WorldMemoryError(
+                            "operator_update_task_not_running"
+                            if operator_id is not None
+                            else "update_thread_task_not_running"
+                        ) from error
+                    raise
+            else:
+                if locked_task.id != task_id:
+                    raise WorldMemoryError("world_memory_task_identity_mismatch")
+                task = coordinator.require_locked_task(task_id)
+            if task.status != "running" or task.attempt_count != attempt:
                 raise WorldMemoryError(
                     "operator_update_task_not_running"
                     if operator_id is not None
                     else "update_thread_task_not_running"
                 )
-            if task.id != task_id:
-                raise WorldMemoryError("world_memory_task_identity_mismatch")
 
             operator_envelope: OperatorUpdateEnvelope | None = None
             if operator_id is not None:
@@ -1930,30 +1942,13 @@ class WorldMemoryCommitService:
 
             envelope = commit_context
             proposals = commit_context.proposals
-            team = scalar_for_update(
-                session,
-                select(Team).where(Team.id == task.team_id),
-                model=Team,
-                test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_team(:team_id, true)"
-                ),
-                params={"team_id": task.team_id},
-            )
-            thread = scalar_for_update(
-                session,
-                select(Thread).where(
-                    Thread.id == commit_context.thread_id,
-                    Thread.team_id == task.team_id,
-                ),
-                model=Thread,
-                test_lock_sql=(
-                    "SELECT * FROM watch_test_locks.lock_thread(:id, :team_id)"
-                ),
-                params={
-                    "id": commit_context.thread_id,
-                    "team_id": task.team_id,
-                },
-            )
+            try:
+                team = coordinator.lock_team(task.team_id)
+            except LockAcquisitionError as error:
+                if str(error) == "team_not_found":
+                    team = None
+                else:
+                    raise
             if team is None or team.status != "active":
                 return _record_rejected_for_actor(
                     session,
@@ -1971,6 +1966,13 @@ class WorldMemoryCommitService:
                     },
                     operator_envelope=operator_envelope,
                 )
+            try:
+                (thread,) = coordinator.lock_threads([commit_context.thread_id])
+            except LockAcquisitionError as error:
+                if str(error) == "thread_not_found_or_team_mismatch":
+                    thread = None
+                else:
+                    raise
             if thread is None or thread.status == "resolved":
                 return _record_rejected_for_actor(
                     session,
@@ -1996,14 +1998,21 @@ class WorldMemoryCommitService:
                     continue
                 if proposal.confidence != "low":
                     rejected[proposal.key] = "initial_hypothesis_confidence_must_be_low"
-                elif session.get(Hypothesis, proposal.hypothesis_id) is not None:
+                elif (
+                    session.scalar(
+                        select(Hypothesis.id).where(
+                            Hypothesis.id == proposal.hypothesis_id
+                        )
+                    )
+                    is not None
+                ):
                     rejected[proposal.key] = "hypothesis_id_already_exists"
                 elif proposal.hypothesis_id in valid_creates:
                     rejected[proposal.key] = "duplicate_hypothesis_id"
                 else:
                     valid_creates[proposal.hypothesis_id] = proposal
 
-            existing_hypothesis_ids = {
+            candidate_hypothesis_ids = {
                 hypothesis_id
                 for proposal in proposals
                 for hypothesis_id in (
@@ -2012,18 +2021,82 @@ class WorldMemoryCommitService:
                 )
                 if hypothesis_id is not None
             }
+            with session.no_autoflush:
+                lockable_hypothesis_ids = list(
+                    session.scalars(
+                        select(Hypothesis.id).where(
+                            Hypothesis.id.in_(
+                                candidate_hypothesis_ids or {UUID(int=0)}
+                            ),
+                            Hypothesis.team_id == task.team_id,
+                            Hypothesis.thread_id == commit_context.thread_id,
+                        )
+                    )
+                )
+                same_team_other_thread_ids = set(
+                    session.scalars(
+                        select(Hypothesis.id).where(
+                            Hypothesis.id.in_(
+                                candidate_hypothesis_ids or {UUID(int=0)}
+                            ),
+                            Hypothesis.team_id == task.team_id,
+                            Hypothesis.thread_id != commit_context.thread_id,
+                        )
+                    )
+                )
             locked_hypotheses = {
                 item.id: item
-                for item in session.scalars(
-                    select(Hypothesis)
-                    .where(
-                        Hypothesis.id.in_(existing_hypothesis_ids or {UUID(int=0)}),
-                        Hypothesis.team_id == task.team_id,
-                    )
-                    .order_by(Hypothesis.id)
-                    .with_for_update()
-                )
+                for item in coordinator.lock_hypotheses(lockable_hypothesis_ids)
             }
+
+            valid_transitions: list[
+                tuple[HypothesisTransitionProposal, Hypothesis, Hypothesis | None]
+            ] = []
+            transitioned: set[UUID] = set()
+            for proposal in proposals:
+                if not isinstance(proposal, HypothesisTransitionProposal):
+                    continue
+                hypothesis = locked_hypotheses.get(proposal.hypothesis_id)
+                if (
+                    hypothesis is None
+                    or hypothesis.thread_id != envelope.request.thread_id
+                    or hypothesis.status != "active"
+                    or hypothesis.id in transitioned
+                ):
+                    rejected[proposal.key] = "hypothesis_transition_precondition_failed"
+                    continue
+                successor = None
+                if proposal.action == "supersede":
+                    successor_id = proposal.successor_hypothesis_id
+                    if successor_id is None:
+                        rejected[proposal.key] = "hypothesis_successor_required"
+                        continue
+                    successor = locked_hypotheses.get(successor_id)
+                    if successor is None:
+                        if successor_id in same_team_other_thread_ids:
+                            rejected[proposal.key] = (
+                                "hypothesis_successor_not_in_task_thread"
+                            )
+                            continue
+                        successor_create = valid_creates.get(successor_id)
+                        if successor_create is None:
+                            rejected[proposal.key] = (
+                                "hypothesis_successor_not_owned_by_team"
+                            )
+                            continue
+                    elif successor.thread_id != envelope.request.thread_id:
+                        rejected[proposal.key] = (
+                            "hypothesis_successor_not_in_task_thread"
+                        )
+                        continue
+                    elif successor.status != "active":
+                        rejected[proposal.key] = "hypothesis_successor_not_active"
+                        continue
+                    if successor_id == proposal.hypothesis_id:
+                        rejected[proposal.key] = "hypothesis_cannot_supersede_itself"
+                        continue
+                valid_transitions.append((proposal, hypothesis, successor))
+                transitioned.add(hypothesis.id)
 
             valid_evidence: dict[str, tuple[EvidenceLink, str]] = {}
             evidence_reference_keys: set[tuple[UUID, str]] = set()
@@ -2032,15 +2105,25 @@ class WorldMemoryCommitService:
                     continue
                 hypothesis = locked_hypotheses.get(proposal.hypothesis_id)
                 if hypothesis is None and proposal.hypothesis_id not in valid_creates:
-                    rejected[proposal.key] = (
-                        "evidence_hypothesis_not_owned_by_task_thread"
-                    )
+                    if proposal.hypothesis_id in same_team_other_thread_ids:
+                        rejected[proposal.key] = (
+                            "evidence_hypothesis_not_in_task_thread"
+                        )
+                    else:
+                        rejected[proposal.key] = (
+                            "evidence_hypothesis_not_owned_by_task_thread"
+                        )
                     continue
                 if (
                     hypothesis is not None
                     and hypothesis.thread_id != envelope.request.thread_id
                 ):
                     rejected[proposal.key] = "evidence_hypothesis_not_in_task_thread"
+                    continue
+                if hypothesis is not None and (
+                    hypothesis.status != "active" or hypothesis.id in transitioned
+                ):
+                    rejected[proposal.key] = "hypothesis_not_active"
                     continue
                 try:
                     snapshot_ref, snapshot_hash, signal_id, outcome_id = (
@@ -2122,7 +2205,7 @@ class WorldMemoryCommitService:
                         "confidence_hypothesis_not_owned_by_task_thread"
                     )
                     continue
-                if hypothesis.status != "active":
+                if hypothesis.status != "active" or hypothesis.id in transitioned:
                     rejected[proposal.key] = "hypothesis_not_active"
                     continue
                 evidence = session.scalar(
@@ -2150,50 +2233,6 @@ class WorldMemoryCommitService:
                     continue
                 valid_confidence.append((proposal, hypothesis, evidence, from_band))
                 current_bands[hypothesis.id] = proposal.to_confidence
-
-            valid_transitions: list[
-                tuple[HypothesisTransitionProposal, Hypothesis, Hypothesis | None]
-            ] = []
-            transitioned: set[UUID] = set()
-            for proposal in proposals:
-                if not isinstance(proposal, HypothesisTransitionProposal):
-                    continue
-                hypothesis = locked_hypotheses.get(proposal.hypothesis_id)
-                if (
-                    hypothesis is None
-                    or hypothesis.thread_id != envelope.request.thread_id
-                    or hypothesis.status != "active"
-                    or hypothesis.id in transitioned
-                ):
-                    rejected[proposal.key] = "hypothesis_transition_precondition_failed"
-                    continue
-                successor = None
-                if proposal.action == "supersede":
-                    successor_id = proposal.successor_hypothesis_id
-                    if successor_id is None:
-                        rejected[proposal.key] = "hypothesis_successor_required"
-                        continue
-                    successor = locked_hypotheses.get(successor_id)
-                    if successor is None:
-                        successor_create = valid_creates.get(successor_id)
-                        if successor_create is None:
-                            rejected[proposal.key] = (
-                                "hypothesis_successor_not_owned_by_team"
-                            )
-                            continue
-                    elif successor.thread_id != envelope.request.thread_id:
-                        rejected[proposal.key] = (
-                            "hypothesis_successor_not_in_task_thread"
-                        )
-                        continue
-                    elif successor.status != "active":
-                        rejected[proposal.key] = "hypothesis_successor_not_active"
-                        continue
-                    if successor_id == proposal.hypothesis_id:
-                        rejected[proposal.key] = "hypothesis_cannot_supersede_itself"
-                        continue
-                valid_transitions.append((proposal, hypothesis, successor))
-                transitioned.add(hypothesis.id)
 
             valid_proposal_keys: set[str] = set()
             valid_proposal_keys.update(
@@ -2407,7 +2446,7 @@ class WorldMemoryCommitService:
                     "hypothesis_id": str(hypothesis.id),
                     "reason": proposal.reason.strip(),
                 }
-                if successor is not None:
+                if proposal.action == "supersede":
                     payload["successor_hypothesis_id"] = str(
                         proposal.successor_hypothesis_id
                     )
