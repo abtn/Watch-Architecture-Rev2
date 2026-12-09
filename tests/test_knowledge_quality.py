@@ -16,6 +16,7 @@ from core.knowledge_quality import (
     KnowledgeQualityAssessmentError,
     KnowledgeQualityDimension,
     build_case_lineage_report,
+    canonical_json,
     sha256_json,
     validate_dimension_draft,
 )
@@ -410,3 +411,10 @@ def test_quality_draft_rejects_novelty_claim_without_validated_knowledge_item():
         match="knowledge_quality_novelty_requires_validated_knowledge_item",
     ):
         validate_dimension_draft(updated, frozenset({novelty_reference}))
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_canonical_json_rejects_non_finite_numbers(value: float) -> None:
+    with pytest.raises(ValueError):
+        canonical_json({"value": value})
+

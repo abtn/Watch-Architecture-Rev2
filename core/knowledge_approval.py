@@ -438,8 +438,11 @@ def build_approval_binding(
             require_recorded_assessment as require_lifecycle_assessment,
         )
 
-        if not require_assessment and learning_change.operation == "retire":
-            from core.knowledge_lifecycle import build_lifecycle_task_request
+        if not require_assessment:
+            from core.knowledge_lifecycle import (
+                SUCCESSOR_REQUEST_FIELDS,
+                build_lifecycle_task_request,
+            )
 
             try:
                 _, lifecycle_request = build_lifecycle_task_request(
@@ -474,6 +477,11 @@ def build_approval_binding(
                     },
                 }
             )
+            if learning_change.operation == "supersede":
+                binding["successor_binding"] = {
+                    key: lifecycle_request[key]
+                    for key in SUCCESSOR_REQUEST_FIELDS
+                }
             return binding
 
         try:

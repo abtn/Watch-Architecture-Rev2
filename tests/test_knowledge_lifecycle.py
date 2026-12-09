@@ -11,6 +11,9 @@ import pytest
 
 from core.knowledge_lifecycle import (
     ALLOWED_WRITES,
+    TASK_BUDGET,
+    TASK_MAX_ATTEMPTS,
+    TASK_TYPE,
     ASSESSMENT_HASH_DOMAIN,
     PROPOSED_STATE_HASH_DOMAIN,
     KnowledgeLifecycleAssessmentError,
@@ -19,6 +22,7 @@ from core.knowledge_lifecycle import (
     _normalize_json,
     _validate_proposed_state,
     derive_lifecycle_findings,
+    validate_lifecycle_task_request,
     validate_operator_rationale,
 )
 
@@ -594,3 +598,85 @@ def test_successor_binding_rejects_cross_team_and_wrong_predecessor():
         match="knowledge_lifecycle_predecessor_successor_relationship_invalid",
     ):
         _successor_binding(session, proposal, require_current=False)
+
+
+def test_validate_lifecycle_task_request_reuses_proposal_context_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import knowledge_lifecycle as lifecycle
+
+    task_id = uuid4()
+    team_id = uuid4()
+    change = SimpleNamespace(
+        id=uuid4(),
+        team_id=team_id,
+        target_kind="knowledge_item",
+        target_id=uuid4(),
+        operation="retire",
+        status="proposed",
+    )
+    proposal = SimpleNamespace(learning_change=change)
+    request_payload = {"policy_version": 3}
+    request_hash = "sha256:" + "a" * 64
+    request_event = SimpleNamespace(
+        payload={**request_payload, "request_hash": request_hash}
+    )
+
+    class FakeSession:
+        def scalars(self, _statement):
+            return [request_event]
+
+        def scalar(self, _statement):
+            return change
+
+    task = SimpleNamespace(
+        id=task_id,
+        team_id=team_id,
+        task_type=TASK_TYPE,
+        objective_id=None,
+        plan_id=None,
+        plan_action_id=None,
+        allowed_writes=list(ALLOWED_WRITES),
+        budget=dict(TASK_BUDGET),
+        max_attempts=TASK_MAX_ATTEMPTS,
+        attempt_count=0,
+        status="pending",
+        completed_at=None,
+        policy_version=3,
+    )
+    calls = 0
+
+    def proposal_context(
+        session,
+        session_factory,
+        snapshot_store,
+        learning_change,
+        *,
+        require_current,
+    ):
+        nonlocal calls
+        calls += 1
+        assert learning_change is change
+        assert require_current is True
+        return proposal
+
+    monkeypatch.setattr(lifecycle, "_proposal_context", proposal_context)
+    monkeypatch.setattr(lifecycle, "_task_id", lambda _team, _change: task_id)
+    monkeypatch.setattr(
+        lifecycle,
+        "_common_request_payload",
+        lambda _task_id, _proposal: dict(request_payload),
+    )
+    monkeypatch.setattr(lifecycle, "_sha256_json", lambda _payload: request_hash)
+
+    result = validate_lifecycle_task_request(
+        FakeSession(),
+        task,
+        object(),
+        object(),
+    )
+
+    assert calls == 1
+    assert result.proposal is proposal
+    assert result.request_payload == request_event.payload
+

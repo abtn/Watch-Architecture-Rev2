@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
+from types import SimpleNamespace
 from typing import Iterator
 from uuid import UUID, uuid4
 
@@ -1393,3 +1394,56 @@ def test_p2_10_operator_admission_serializes_after_team_first_writer_without_dea
         blocker.rollback()
         blocker.close()
         worker.join(timeout=8)
+
+
+def test_admission_race_reconciles_a_task_that_became_failed(
+    monkeypatch: pytest.MonkeyPatch,
+    session_factory: sessionmaker[Session],
+    snapshot_store,
+    approval_context: ApprovalContext,
+) -> None:
+    principal = _principal(approval_context.team_id)
+    request = _request(approval_context.learning_change_id)
+    adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+    created = adapter.request_learning_change_decision(principal, request)
+    assert created.status == "pending"
+
+    observation = SimpleNamespace(
+        result_category="terminal_failure",
+        failure_reason="learning_change_already_decided",
+    )
+    finalized = []
+
+    def admit_lost_race(runtime, task_id):
+        with session_factory.begin() as session:
+            task = session.get(Task, task_id)
+            assert task is not None and task.status == "pending"
+            task.status = "failed"
+            task.attempt_count = 1
+        raise TaskNotEligible("task_not_pending")
+
+    monkeypatch.setattr(
+        task_runtime_module.TaskRuntime, "admit", admit_lost_race
+    )
+    monkeypatch.setattr(
+        task_runtime_module.TaskRuntime,
+        "_committed_operator_decision_observation",
+        lambda _runtime, _session, _task: observation,
+    )
+    monkeypatch.setattr(
+        task_runtime_module.TaskRuntime,
+        "finalize",
+        lambda _runtime, value: (
+            finalized.append(value),
+            SimpleNamespace(status="failed"),
+        )[1],
+    )
+
+    with pytest.raises(
+        OperatorTaskRequestConflict,
+        match="learning_change_already_decided",
+    ):
+        adapter.decide_learning_change(principal, request)
+
+    assert finalized == [observation]
+
