@@ -1301,7 +1301,7 @@ def test_source_fetch_clamps_socket_timeouts_to_remaining_deadline(
                 return response
             return b""
 
-        def __enter__(self) -> FakeSocket:
+        def __enter__(self) -> "FakeSocket":
             return self
 
         def __exit__(self, *_args: object) -> None:
