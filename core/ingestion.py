@@ -152,6 +152,7 @@ class IngestionService:
 
             prior_signal = session.scalar(
                 select(Signal).where(
+                    Signal.domain == team.domain,
                     Signal.origin_url == proposal.origin_url,
                     Signal.content_hash == computed_hash,
                 )
@@ -199,6 +200,8 @@ class IngestionService:
                 )
                 if winning_signal is None:
                     raise RuntimeError("signal_unique_conflict_without_winner")
+                if winning_signal.domain != team.domain:
+                    raise IngestionValidationError("signal_domain_conflict")
                 self._verify_signal_snapshot(winning_signal, proposal.content)
                 event = self._add_event(
                     session,

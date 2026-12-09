@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.ingestion import (
@@ -45,6 +45,7 @@ from core.source_fetch import (
     SourceFetchError,
     SourceFetchRequest,
     SourceFetchResult,
+    validate_source_url,
 )
 from core.task_runtime import (
     FailureObservation,
@@ -122,22 +123,79 @@ class TaskDispatcher:
         return self._runtime.recover_interrupted()
 
     def find_eligible_task(self) -> UUID | None:
-        """Return the oldest `pending` supported Task, or `None`.
+        """Return the oldest pending Task with usable source and prerequisites.
 
-        Read-only; it does not claim the Task. `dispatch()` re-checks
-        eligibility through `TaskRuntime.admit()` under the Task-row lock, so a
-        Task another dispatcher claimed first is rejected, not double-started.
+        This is read-only. Each candidate is checked before it can become the
+        selected Task, so an older blocked or malformed Task cannot starve
+        younger dispatchable work. `dispatch()` still rechecks admission.
         """
         with self._session_factory() as session:
-            return session.scalar(
+            candidate_ids = list(
+                session.scalars(
+                    select(Task.id)
+                    .where(
+                        Task.status == "pending",
+                        Task.task_type == _SUPPORTED_TASK_TYPE,
+                    )
+                    .order_by(Task.created_at, Task.id)
+                )
+            )
+
+        for task_id in candidate_ids:
+            with self._session_factory() as session:
+                task = session.get(Task, task_id)
+                if (
+                    task is None
+                    or task.status != "pending"
+                    or not self._has_satisfied_prerequisites(session, task)
+                ):
+                    continue
+
+            try:
+                configuration = self._load_source_configuration(task_id)
+                validate_source_url(configuration.origin_url)
+            except (TaskNotDispatchable, SourceFetchError):
+                continue
+            return task_id
+        return None
+
+    def _has_satisfied_prerequisites(
+        self, session: Session, task: Task
+    ) -> bool:
+        """Require each durable PlanAction prerequisite to have a done Task."""
+        plan_id = task.plan_id
+        plan_action_id = task.plan_action_id
+        if plan_id is None or plan_action_id is None:
+            return False
+        action = session.get(PlanAction, (plan_id, plan_action_id))
+        if action is None or not isinstance(action.action, dict):
+            return False
+        prerequisites = action.action.get("prerequisites", [])
+        if not isinstance(prerequisites, list):
+            return False
+
+        for prerequisite in prerequisites:
+            if not isinstance(prerequisite, str):
+                return False
+            try:
+                prerequisite_id = UUID(prerequisite)
+            except ValueError:
+                return False
+            completed = session.scalar(
                 select(Task.id)
                 .where(
-                    Task.status == "pending",
-                    Task.task_type == _SUPPORTED_TASK_TYPE,
+                    Task.plan_id == plan_id,
+                    Task.status == "done",
+                    or_(
+                        Task.id == prerequisite_id,
+                        Task.plan_action_id == prerequisite_id,
+                    ),
                 )
-                .order_by(Task.created_at, Task.id)
                 .limit(1)
             )
+            if completed is None:
+                return False
+        return True
 
     def dispatch(self, task_id: UUID) -> DispatchResult:
         """Admit, execute, and report exactly one attempt of one Task."""

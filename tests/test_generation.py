@@ -876,3 +876,19 @@ def test_generation_raw_returns_malformed_completion_with_validated_usage(
     assert result.usage.input_tokens == 100
     assert result.usage.output_tokens == 20
     assert result.request_id == "chatcmpl-test"
+
+
+def test_generation_raw_expired_entry_deadline_is_retryable_provider_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(generation.time, "monotonic", lambda: 100.0)
+
+    with pytest.raises(GenerationProviderError) as caught:
+        _provider().generate_raw(
+            system_prompt="Return JSON.",
+            user_prompt="Do not open a request after its deadline.",
+            deadline_monotonic=99.0,
+        )
+
+    assert caught.value.reason == "generation_deadline_exceeded"
+    assert caught.value.retryable is True

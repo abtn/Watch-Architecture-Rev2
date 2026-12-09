@@ -2,6 +2,7 @@
 
 import gzip
 import socket
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
@@ -11,6 +12,7 @@ import pytest
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+import core.source_fetch as source_fetch
 from core.dispatcher import TaskDispatcher, TaskNotDispatchable
 from core.models import (
     Evaluation,
@@ -28,6 +30,7 @@ from core.models import (
 from core.snapshot_store import SnapshotStore
 from core.source_fetch import (
     MAX_RESPONSE_BYTES,
+    TOTAL_TIMEOUT_SECONDS,
     RestrictedFetcher,
     SourceFetchError,
     SourceFetchRequest,
@@ -1098,3 +1101,282 @@ def test_dispatcher_uses_the_configured_source_not_a_caller_supplied_url(
         dispatch_fixture.origin_url
     ]
     assert fetcher.requests[0].origin_url.startswith("https://")
+
+
+def test_find_eligible_task_skips_older_invalid_and_blocked_tasks(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    dispatch_fixture: DispatchFixture,
+) -> None:
+    dispatcher = _dispatcher(session_factory, snapshot_store, FakeFetcher())
+    blocked_task_id = uuid4()
+    eligible_task_id = uuid4()
+    blocked_action_id = uuid4()
+    eligible_action_id = uuid4()
+    missing_prerequisite_id = uuid4()
+
+    with session_factory.begin() as session:
+        oldest = session.get(Task, dispatch_fixture.task_id)
+        assert oldest is not None and oldest.created_at is not None
+        created_at = oldest.created_at
+        oldest.plan_id = None
+        oldest.plan_action_id = None
+
+        for action_id, prerequisites in (
+            (blocked_action_id, [str(missing_prerequisite_id)]),
+            (eligible_action_id, []),
+        ):
+            session.add(
+                PlanAction(
+                    plan_id=dispatch_fixture.plan_id,
+                    action_id=action_id,
+                    action={
+                        "id": str(action_id),
+                        "purpose": "poll one configured source",
+                        "prerequisites": prerequisites,
+                        "task_type": "ingest_source",
+                        "origin_url": dispatch_fixture.origin_url,
+                        "source_type": dispatch_fixture.source_type,
+                        "tools": [],
+                    },
+                )
+            )
+        session.flush()
+
+        for index, (task_id, action_id) in enumerate(
+            (
+                (blocked_task_id, blocked_action_id),
+                (eligible_task_id, eligible_action_id),
+            ),
+            start=1,
+        ):
+            session.add(
+                Task(
+                    id=task_id,
+                    team_id=dispatch_fixture.team_id,
+                    objective_id=dispatch_fixture.objective_id,
+                    plan_id=dispatch_fixture.plan_id,
+                    plan_action_id=action_id,
+                    task_type="ingest_source",
+                    status="pending",
+                    policy_version=1,
+                    allowed_writes=["Signal"],
+                    budget=dict(_BUDGET),
+                    max_attempts=3,
+                    created_at=created_at + timedelta(seconds=index),
+                )
+            )
+
+    assert dispatcher.find_eligible_task() == eligible_task_id
+
+
+def test_source_url_validation_preserves_query_string() -> None:
+    assert validate_source_url(
+        "https://news.example.test/feed?category=science&page=2"
+    ) == (
+        "news.example.test",
+        443,
+        "/feed?category=science&page=2",
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"-1\r\n",
+        b"5\r\nhelloXX",
+    ],
+)
+def test_chunked_decoder_rejects_negative_sizes_and_missing_data_delimiter(
+    body: bytes,
+) -> None:
+    with pytest.raises(SourceFetchError, match="source_response_malformed"):
+        _fetcher()._parse(
+            _response(
+                headers={
+                    "Content-Type": "text/plain",
+                    "Transfer-Encoding": "chunked",
+                },
+                body=body,
+            ),
+            _request(),
+        )
+
+
+def test_ipv4_mapped_private_address_is_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, **kwargs: [
+            (
+                socket.AF_INET6,
+                socket.SOCK_STREAM,
+                6,
+                "",
+                ("::ffff:10.0.0.7", port, 0, 0),
+            )
+        ],
+    )
+    with pytest.raises(SourceFetchError, match="source_address_not_allowed"):
+        resolve_and_screen("news.example.test", 443)
+
+
+def test_ipv4_mapped_global_address_is_unwrapped(monkeypatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, **kwargs: [
+            (
+                socket.AF_INET6,
+                socket.SOCK_STREAM,
+                6,
+                "",
+                ("::ffff:93.184.216.34", port, 0, 0),
+            )
+        ],
+    )
+    assert resolve_and_screen("news.example.test", 443) == "93.184.216.34"
+
+
+def test_source_fetch_total_deadline_is_checked_after_dns(monkeypatch) -> None:
+    current_time = [100.0]
+
+    def slow_getaddrinfo(*_args, **_kwargs):
+        current_time[0] += TOTAL_TIMEOUT_SECONDS
+        return [
+            (
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                ("93.184.216.34", 443),
+            )
+        ]
+
+    monkeypatch.setattr(
+        source_fetch.time, "monotonic", lambda: current_time[0]
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", slow_getaddrinfo)
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda *_args, **_kwargs: pytest.fail(
+            "expired total deadline must not open a socket"
+        ),
+    )
+
+    with pytest.raises(SourceFetchError) as caught:
+        _fetcher().fetch(_request())
+
+    assert caught.value.reason == "source_total_timeout"
+    assert caught.value.retryable is True
+
+
+def test_source_fetch_clamps_socket_timeouts_to_remaining_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    current_time = [100.0]
+    connect_timeouts: list[float] = []
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/plain\r\n"
+        b"\r\nok"
+    )
+
+    class FakeSocket:
+        def __init__(self) -> None:
+            self.timeouts: list[float] = []
+            self.receive_count = 0
+
+        def settimeout(self, timeout: float) -> None:
+            self.timeouts.append(timeout)
+
+        def sendall(self, _data: bytes) -> None:
+            current_time[0] += 8.0
+
+        def recv(self, _size: int) -> bytes:
+            self.receive_count += 1
+            if self.receive_count == 1:
+                current_time[0] = 114.0
+                return response
+            return b""
+
+        def __enter__(self) -> FakeSocket:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    raw = FakeSocket()
+
+    class FakeSSLContext:
+        def wrap_socket(
+            self,
+            sock: FakeSocket,
+            *,
+            server_hostname: str,
+        ) -> FakeSocket:
+            assert server_hostname == "news.example.test"
+            return sock
+
+    monkeypatch.setattr(
+        source_fetch.time, "monotonic", lambda: current_time[0]
+    )
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                ("93.184.216.34", 443),
+            )
+        ],
+    )
+
+    def create_connection(
+        address: tuple[str, int], *, timeout: float
+    ) -> FakeSocket:
+        assert address == ("93.184.216.34", 443)
+        connect_timeouts.append(timeout)
+        return raw
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    monkeypatch.setattr(
+        source_fetch.ssl, "create_default_context", FakeSSLContext
+    )
+
+    result = _fetcher().fetch(_request())
+
+    assert result.content == b"ok"
+    assert connect_timeouts == [3.0]
+    assert raw.timeouts == [3.0, 10.0, 7.0, 1.0]
+
+
+def test_oversized_deflate_body_exceeds_the_ceiling() -> None:
+    body = zlib.compress(b"a" * (MAX_RESPONSE_BYTES + 1))
+    with pytest.raises(SourceFetchError, match="source_response_too_large"):
+        _fetcher()._parse(
+            _response(
+                headers={
+                    "Content-Type": "text/plain",
+                    "Content-Encoding": "deflate",
+                },
+                body=body,
+            ),
+            _request(),
+        )
+
+
+def test_non_global_shared_address_space_is_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, **kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("100.64.0.1", port))
+        ],
+    )
+    with pytest.raises(SourceFetchError, match="source_address_not_allowed"):
+        resolve_and_screen("news.example.test", 443)

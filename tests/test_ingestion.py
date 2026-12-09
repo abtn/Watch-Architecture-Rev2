@@ -422,3 +422,35 @@ def test_unconfigured_source_is_rejected_without_signal(
     event = _events_for_task(session_factory, prerequisites.task_id)[0]
     assert event.type == "proposal_rejected"
     assert event.payload["reason"] == "source_not_configured"
+
+
+def test_same_origin_content_from_another_domain_is_rejected(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    prerequisites: IngestionPrerequisites,
+    unrelated_task: UUID,
+) -> None:
+    service = _service(session_factory, snapshot_store)
+    first = service.ingest(make_proposal(prerequisites))
+
+    with session_factory.begin() as session:
+        signal = session.get(Signal, first.signal_id)
+        assert signal is not None
+        signal.domain = "another_domain"
+
+    with pytest.raises(ProposalRejected) as caught:
+        service.ingest(
+            make_proposal(prerequisites, task_id=unrelated_task)
+        )
+
+    assert caught.value.reason == "signal_domain_conflict"
+    with session_factory() as session:
+        assert session.scalar(select(func.count()).select_from(Signal)) == 1
+        winning_signal = session.get(Signal, first.signal_id)
+        assert winning_signal is not None
+        assert winning_signal.domain == "another_domain"
+
+    events = _events_for_task(session_factory, unrelated_task)
+    assert len(events) == 1
+    assert events[0].type == "proposal_rejected"
+    assert events[0].payload["reason"] == "signal_domain_conflict"
