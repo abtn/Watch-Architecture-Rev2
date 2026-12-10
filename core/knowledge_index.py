@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session, load_only, sessionmaker
 from core.embeddings import EmbeddingBatch, EmbeddingProvider, EmbeddingSpace
 from core.learning_history import (
     KNOWLEDGE_CONTENT_HASH_SCHEME,
-    KnowledgeHistoryError,
     KnowledgeHistoryCache,
+    KnowledgeHistoryError,
     reconstruct_knowledge_item_history,
 )
 from core.models import (
