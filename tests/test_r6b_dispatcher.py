@@ -1114,7 +1114,6 @@ def test_find_eligible_task_skips_older_invalid_and_blocked_tasks(
     blocked_action_id = uuid4()
     eligible_action_id = uuid4()
     missing_prerequisite_id = uuid4()
-    extra_task_ids = [blocked_task_id, eligible_task_id]
     extra_action_ids = [blocked_action_id, eligible_action_id]
 
     try:
