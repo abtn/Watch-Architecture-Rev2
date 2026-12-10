@@ -1270,3 +1270,106 @@ def test_interrupted_plan_creation_recovers_committed_materialization(
                 Outcome.recorded_by_task_id == plan_request["task_id"]
             )
         ) == outcome.id
+
+
+
+def test_lifecycle_event_query_is_scoped_and_cross_team_spoofs_still_fail(
+    session_factory: sessionmaker[Session],
+    plan_request: dict[str, Any],
+) -> None:
+    result = PlanService(session_factory).create(**plan_request)
+    other_team_id, other_objective_id, other_task_id, other_event_id = (
+        uuid4() for _ in range(4)
+    )
+    other_plan_id = uuid4()
+    with session_factory.begin() as session:
+        session.add(
+            Team(
+                id=other_team_id,
+                domain="unrelated_plan_test",
+                status="active",
+            )
+        )
+        session.add(
+            TeamPolicy(
+                id=uuid4(),
+                team_id=other_team_id,
+                version=1,
+                rules={"sources": []},
+            )
+        )
+        session.add(
+            Objective(
+                id=other_objective_id,
+                team_id=other_team_id,
+                statement="Unrelated plan objective",
+                status="active",
+            )
+        )
+        session.flush()
+        session.add(
+            Task(
+                id=other_task_id,
+                team_id=other_team_id,
+                objective_id=other_objective_id,
+                task_type="unrelated_plan_event",
+                status="pending",
+                policy_version=1,
+                allowed_writes=[],
+                budget={
+                    "max_tool_calls": 0,
+                    "max_cost_usd": 0.0,
+                    "deadline_seconds": 60,
+                },
+                max_attempts=3,
+            )
+        )
+        session.flush()
+        session.add(
+            Event(
+                id=other_event_id,
+                task_id=other_task_id,
+                type="plan_stopped",
+                payload={"plan_id": str(other_plan_id)},
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+
+    engine = session_factory.kw["bind"]
+    assert engine is not None
+    scoped_queries: list[tuple[str, str]] = []
+
+    def capture_plan_event_query(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        normalized = statement.casefold()
+        if "from events join tasks" in normalized and "payload" in normalized:
+            scoped_queries.append((normalized, repr(parameters)))
+
+    sa_event.listen(engine, "before_cursor_execute", capture_plan_event_query)
+    try:
+        assert PlanService(session_factory).reconstruct(result.plan_id) == result
+        assert len(scoped_queries) >= 2
+        assert all("tasks.team_id" in sql for sql, _ in scoped_queries)
+        assert all("plan_id" in params for _, params in scoped_queries)
+        assert all(str(result.plan_id) in params for _, params in scoped_queries)
+
+        with session_factory.begin() as session:
+            foreign_event = session.get(Event, other_event_id)
+            assert foreign_event is not None
+            foreign_event.payload = {"plan_id": str(result.plan_id)}
+
+        with pytest.raises(ValueError, match="recorded_plan_lifecycle_corrupt"):
+            PlanService(session_factory).reconstruct(result.plan_id)
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", capture_plan_event_query)
+        with session_factory.begin() as session:
+            session.execute(delete(Event).where(Event.task_id == other_task_id))
+            session.execute(delete(Task).where(Task.id == other_task_id))
+            session.execute(
+                delete(Objective).where(Objective.id == other_objective_id)
+            )
+            session.execute(
+                delete(TeamPolicy).where(TeamPolicy.team_id == other_team_id)
+            )
+            session.execute(delete(Team).where(Team.id == other_team_id))

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Sequence
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, event as sa_event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
@@ -18,9 +19,15 @@ from core.knowledge_index import (
     KnowledgeIndexError,
     SignalIndexer,
     chunk_source_text,
+    knowledge_item_text,
     normalize_source_text,
 )
-from core.models import KnowledgeChunk, Signal, Team, TeamPolicy
+from core.learning_history import (
+    KnowledgeHistoryCache,
+    KnowledgeHistoryResult,
+    reconstruct_knowledge_item_history,
+)
+from core.models import Event, KnowledgeChunk, Signal, Task, Team, TeamPolicy
 from core.snapshot_store import SnapshotStore
 
 
@@ -454,3 +461,204 @@ def test_supersession_publication_rejects_cross_team_predecessor() -> None:
     assert not _supersession_publication_is_visible(
         CrossTeamSession(), candidate, {}
     )
+
+
+
+def test_knowledge_item_text_joins_sections_with_newlines() -> None:
+    item = SimpleNamespace(
+        title="Example",
+        kind="fact",
+        statement="A concise statement.",
+        body="Supporting detail.",
+        applicability={"scope": "general"},
+        preconditions=[],
+        assumptions=[],
+        limitations=[],
+        non_applicability=[],
+        failure_modes=[],
+        known_counterexamples=[],
+        missing_information=[],
+        uncertainty={"level": "low"},
+    )
+
+    result = knowledge_item_text(item)
+
+    assert result.splitlines()[:4] == [
+        "Knowledge item: Example",
+        "Kind: fact",
+        "Statement: A concise statement.",
+        "Body: Supporting detail.",
+    ]
+    assert "\\n" not in result
+
+
+def test_retrieval_reuses_history_and_review_events_only_within_one_call(
+    knowledge_env: KnowledgeTestEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    team_id = knowledge_env.add_team("science", [])
+    task_id = uuid4()
+    first_event_id = uuid4()
+    reviewed_at = datetime.now(timezone.utc)
+    budget = {
+        "max_tool_calls": 0,
+        "max_cost_usd": 0.0,
+        "deadline_seconds": 60,
+    }
+    with knowledge_env.session_factory.begin() as session:
+        session.add(
+            Task(
+                id=task_id,
+                team_id=team_id,
+                objective_id=None,
+                task_type="review_knowledge",
+                status="done",
+                policy_version=1,
+                allowed_writes=["KnowledgeItem"],
+                budget=budget,
+                attempt_count=1,
+                max_attempts=3,
+                completed_at=reviewed_at,
+            )
+        )
+        session.flush()
+        session.add(
+            Event(
+                id=first_event_id,
+                task_id=task_id,
+                type="knowledge_items_reviewed",
+                payload={"items": []},
+                created_at=reviewed_at,
+            )
+        )
+
+    item_one = SimpleNamespace(
+        id=uuid4(),
+        team_id=team_id,
+        origin_learning_change_id=None,
+        current_learning_change_id=None,
+    )
+    item_two = SimpleNamespace(
+        id=uuid4(),
+        team_id=team_id,
+        origin_learning_change_id=None,
+        current_learning_change_id=None,
+    )
+    validated_event_ids: list[UUID] = []
+    reconstructed_item_ids: list[UUID] = []
+    review_event_queries: list[str] = []
+
+    def validate_review_provenance(session, event, task):
+        validated_event_ids.append(event.id)
+        return event.payload, event.created_at
+
+    def fake_reconstruct_history(
+        changes,
+        *,
+        item_id,
+        team_id,
+        origin_learning_change_id,
+        current_learning_change_id,
+        review_markers,
+    ):
+        reconstructed_item_ids.append(item_id)
+        return KnowledgeHistoryResult(
+            state={"item_id": str(item_id)},
+            learning_change_ids=(),
+            reconstructed_legacy_fields=frozenset(),
+            applied_review_event_ids=tuple(
+                marker.event_id for marker in review_markers
+            ),
+            states=(),
+        )
+
+    monkeypatch.setattr(
+        "core.learning_history._validate_review_event_provenance",
+        validate_review_provenance,
+    )
+    monkeypatch.setattr(
+        "core.learning_history.reconstruct_history",
+        fake_reconstruct_history,
+    )
+    monkeypatch.setattr(
+        "core.learning_history.knowledge_item_state",
+        lambda item: {"item_id": str(item.id)},
+    )
+    monkeypatch.setattr(
+        "core.learning_history._validate_live_supersession_links",
+        lambda session, item: None,
+    )
+
+    def exercise_request_cache(
+        self,
+        session,
+        ranked,
+        query_space,
+        now,
+        history_cache: KnowledgeHistoryCache | None = None,
+    ):
+        assert history_cache is not None
+        for item in (item_one, item_one, item_two):
+            reconstruct_knowledge_item_history(
+                session, item, cache=history_cache
+            )
+        return []
+
+    monkeypatch.setattr(
+        HybridKnowledgeRetriever,
+        "_verify_experience_candidates",
+        exercise_request_cache,
+    )
+    provider = FakeEmbeddingProvider()
+    retriever = HybridKnowledgeRetriever(
+        knowledge_env.session_factory, knowledge_env.snapshot_store, provider
+    )
+
+    engine = knowledge_env.session_factory.kw["bind"]
+    assert engine is not None
+
+    def capture_review_event_query(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        normalized = statement.casefold()
+        if (
+            "from events join tasks" in normalized
+            and "events.type" in normalized
+            and "tasks.team_id" in normalized
+        ):
+            review_event_queries.append(statement)
+
+    sa_event.listen(engine, "before_cursor_execute", capture_review_event_query)
+    try:
+        assert retriever.retrieve(team_id, "history cache") == ()
+        assert len(review_event_queries) == 1
+        assert validated_event_ids == [first_event_id]
+        assert reconstructed_item_ids == [item_one.id, item_two.id]
+
+        second_event_id = uuid4()
+        with knowledge_env.session_factory.begin() as session:
+            session.add(
+                Event(
+                    id=second_event_id,
+                    task_id=task_id,
+                    type="knowledge_items_reviewed",
+                    payload={"items": []},
+                    created_at=reviewed_at + timedelta(seconds=1),
+                )
+            )
+
+        assert retriever.retrieve(team_id, "history cache") == ()
+        assert len(review_event_queries) == 2
+        assert validated_event_ids.count(first_event_id) == 2
+        assert validated_event_ids.count(second_event_id) == 1
+        assert reconstructed_item_ids == [
+            item_one.id,
+            item_two.id,
+            item_one.id,
+            item_two.id,
+        ]
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", capture_review_event_query)
+        with knowledge_env.session_factory.begin() as session:
+            session.execute(delete(Event).where(Event.task_id == task_id))
+            session.execute(delete(Task).where(Task.id == task_id))

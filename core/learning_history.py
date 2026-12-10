@@ -130,6 +130,22 @@ class KnowledgeHistoryResult:
     states: tuple[dict[str, Any], ...]
 
 
+@dataclasses.dataclass
+class KnowledgeHistoryCache:
+    """Mutable cache scoped to one retrieval request and one SQLAlchemy Session."""
+
+    session: Session | None = dataclasses.field(default=None, repr=False)
+    histories: dict[
+        tuple[uuid.UUID, uuid.UUID], KnowledgeHistoryResult
+    ] = dataclasses.field(default_factory=dict)
+    review_events_by_team: dict[
+        uuid.UUID, tuple[tuple[Event, Task], ...]
+    ] = dataclasses.field(default_factory=dict)
+    validated_review_provenance: dict[
+        uuid.UUID, tuple[dict[str, Any], dt.datetime]
+    ] = dataclasses.field(default_factory=dict)
+
+
 def knowledge_item_state(item: KnowledgeItem) -> dict[str, Any]:
     """Return the full KnowledgeItem state in B0.3 canonical value form."""
     return _normalize_snapshot_state(
@@ -572,9 +588,25 @@ def reconstruct_history(
 
 
 def reconstruct_knowledge_item_history(
-    session: Session, item: KnowledgeItem
+    session: Session,
+    item: KnowledgeItem,
+    cache: KnowledgeHistoryCache | None = None,
 ) -> KnowledgeHistoryResult:
-    """Load durable rows, validate approval/D7 provenance, and match the live row."""
+    """Load durable rows, validate provenance, and match the live row.
+
+    When supplied, cache belongs to this call/request and Session. Reusing it
+    with another Session clears all entries before any cached result is returned.
+    """
+    cache_key = (item.team_id, item.id)
+    if cache is not None:
+        if cache.session is not session:
+            cache.histories.clear()
+            cache.review_events_by_team.clear()
+            cache.validated_review_provenance.clear()
+            cache.session = session
+        if cache_key in cache.histories:
+            return cache.histories[cache_key]
+
     changes = list(
         session.scalars(
             select(LearningChange).where(
@@ -593,7 +625,7 @@ def reconstruct_knowledge_item_history(
     for change in changes:
         approval_tasks[change.id] = _validate_learning_change_approval(session, change)
 
-    rows = session.execute(
+    review_event_statement = (
         select(Event, Task)
         .join(Task, Task.id == Event.task_id)
         .options(
@@ -615,10 +647,30 @@ def reconstruct_knowledge_item_history(
             Event.type == "knowledge_items_reviewed",
             Task.team_id == item.team_id,
         )
-    ).all()
+    )
+    if cache is None:
+        review_events = session.execute(review_event_statement).all()
+    else:
+        if item.team_id not in cache.review_events_by_team:
+            rows = session.execute(review_event_statement).all()
+            cache.review_events_by_team[item.team_id] = tuple(
+                (event, task) for event, task in rows
+            )
+        review_events = cache.review_events_by_team[item.team_id]
+
     markers: list[ReviewMarker] = []
-    for event, task in rows:
-        markers.extend(_validated_review_markers(session, event, task, item.id))
+    for event, task in review_events:
+        if cache is None:
+            markers.extend(_validated_review_markers(session, event, task, item.id))
+            continue
+        provenance = cache.validated_review_provenance.get(event.id)
+        if provenance is None:
+            provenance = _validate_review_event_provenance(session, event, task)
+            cache.validated_review_provenance[event.id] = provenance
+        payload, reviewed_at = provenance
+        markers.extend(
+            _review_markers_for_item(event, payload, item.id, reviewed_at)
+        )
 
     result = reconstruct_history(
         changes,
@@ -681,6 +733,8 @@ def reconstruct_knowledge_item_history(
                 raise KnowledgeHistoryError("history_revalidation_timestamp_mismatch")
 
     _validate_live_supersession_links(session, item)
+    if cache is not None:
+        cache.histories[cache_key] = result
     return result
 
 
@@ -825,12 +879,10 @@ def _validate_learning_change_approval(
     return task
 
 
-def _validated_review_markers(
-    session: Session,
-    event: Event,
-    task: Task,
-    item_id: uuid.UUID,
-) -> list[ReviewMarker]:
+def _validate_review_event_provenance(
+    session: Session, event: Event, task: Task
+) -> tuple[dict[str, Any], dt.datetime]:
+    """Validate Event/Task provenance shared by every reviewed item."""
     payload = event.payload
     if not isinstance(payload, dict) or set(payload) != _REVIEW_TOP_LEVEL_FIELDS:
         raise KnowledgeHistoryError("review_event_payload_shape_invalid")
@@ -930,7 +982,16 @@ def _validated_review_markers(
         or completion_payload.get("observation_hash") != outcome.observation_hash
     ):
         raise KnowledgeHistoryError("review_event_outcome_provenance_invalid")
+    return payload, reviewed_at
 
+
+def _review_markers_for_item(
+    event: Event,
+    payload: dict[str, Any],
+    item_id: uuid.UUID,
+    reviewed_at: dt.datetime,
+) -> list[ReviewMarker]:
+    """Validate this item's records without repeating shared provenance queries."""
     matched: list[ReviewMarker] = []
     seen_item_ids: set[str] = set()
     for record in payload["items"]:
@@ -977,6 +1038,17 @@ def _validated_review_markers(
             )
         )
     return matched
+
+
+def _validated_review_markers(
+    session: Session,
+    event: Event,
+    task: Task,
+    item_id: uuid.UUID,
+) -> list[ReviewMarker]:
+    """Preserve the uncached single-item validation order and error semantics."""
+    payload, reviewed_at = _validate_review_event_provenance(session, event, task)
+    return _review_markers_for_item(event, payload, item_id, reviewed_at)
 
 
 def _validate_live_supersession_links(session: Session, item: KnowledgeItem) -> None:
