@@ -159,23 +159,37 @@ class ExecutionAssessmentBuilder:
                     for outcome in outcomes:
                         outcomes_by_task[outcome.recorded_by_task_id].append(outcome)
 
+                plan_event_types = (
+                    "plan_created",
+                    "plan_completed",
+                    "plan_stopped",
+                )
+                foreign_plan_event_id = session.scalar(
+                    select(Event.id)
+                    .join(Task, Task.id == Event.task_id)
+                    .where(
+                        Event.type.in_(plan_event_types),
+                        Task.team_id != plan.team_id,
+                        Event.payload["plan_id"].as_string() == str(plan_id),
+                    )
+                    .order_by(Event.created_at, Event.id)
+                    .limit(1)
+                )
+                if foreign_plan_event_id is not None:
+                    raise ExecutionAssessmentError("plan_event_team_mismatch")
+
                 plan_events = list(
                     session.scalars(
                         select(Event)
+                        .join(Task, Task.id == Event.task_id)
                         .where(
-                            Event.type.in_(
-                                ("plan_created", "plan_completed", "plan_stopped")
-                            )
+                            Event.type.in_(plan_event_types),
+                            Task.team_id == plan.team_id,
+                            Event.payload["plan_id"].as_string() == str(plan_id),
                         )
                         .order_by(Event.created_at, Event.id)
                     )
                 )
-                plan_events = [
-                    event
-                    for event in plan_events
-                    if isinstance(event.payload, dict)
-                    and event.payload.get("plan_id") == str(plan_id)
-                ]
 
                 action_payloads: list[dict[str, Any]] = []
                 for action in actions:

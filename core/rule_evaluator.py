@@ -56,146 +56,153 @@ class IngestSourceRuleEvaluator:
         self._snapshot_store = snapshot_store
 
     def evaluate(self, evaluator_task_id: UUID) -> EvaluationDraft:
+        """Open a read session and evaluate one Task."""
         with self._session_factory() as session:
-            task = session.get(Task, evaluator_task_id)
-            if task is None:
-                raise RuleEvaluationError("evaluation_task_not_found")
-            try:
-                request = TaskRuntime._validate_evaluation_task_request(
-                    session, task
-                )
-            except TaskNotFinalizable as error:
-                raise RuleEvaluationError(str(error)) from error
+            return self.evaluate_in_session(session, evaluator_task_id)
 
-            if task.status not in {"running", "done"}:
-                raise RuleEvaluationError("evaluation_task_not_terminal_or_running")
-
-            source_task = session.get(Task, UUID(request["source_task_id"]))
-            outcome = session.get(Outcome, UUID(request["outcome_id"]))
-            team = session.get(Team, task.team_id)
-            if source_task is None or outcome is None or team is None:
-                raise RuleEvaluationError("evaluation_source_records_missing")
-
-            try:
-                action = TaskRuntime._source_action_for_evaluation(
-                    session, source_task
-                )
-            except TaskNotFinalizable as error:
-                raise RuleEvaluationError(str(error)) from error
-
-            observation = self._read_observation(outcome)
-            self._validate_terminal_events(
-                session, source_task, outcome, observation
+    def evaluate_in_session(
+        self, session: Session, evaluator_task_id: UUID
+    ) -> EvaluationDraft:
+        """Evaluate using the caller-owned session and transaction."""
+        task = session.get(Task, evaluator_task_id)
+        if task is None:
+            raise RuleEvaluationError("evaluation_task_not_found")
+        try:
+            request = TaskRuntime._validate_evaluation_task_request(
+                session, task
             )
-            origin_url = action.action["origin_url"]
-            source_type = action.action["source_type"]
-            result_category = request["source_result_category"]
+        except TaskNotFinalizable as error:
+            raise RuleEvaluationError(str(error)) from error
 
-            business_events = list(
-                session.scalars(
-                    select(Event)
-                    .where(
-                        Event.task_id == source_task.id,
-                        Event.type.in_(_BUSINESS_EVENT_TYPES),
-                    )
-                    .order_by(Event.created_at, Event.id)
-                )
+        if task.status not in {"running", "done"}:
+            raise RuleEvaluationError("evaluation_task_not_terminal_or_running")
+
+        source_task = session.get(Task, UUID(request["source_task_id"]))
+        outcome = session.get(Outcome, UUID(request["outcome_id"]))
+        team = session.get(Team, task.team_id)
+        if source_task is None or outcome is None or team is None:
+            raise RuleEvaluationError("evaluation_source_records_missing")
+
+        try:
+            action = TaskRuntime._source_action_for_evaluation(
+                session, source_task
             )
+        except TaskNotFinalizable as error:
+            raise RuleEvaluationError(str(error)) from error
 
-            signal: Signal | None = None
-            conclusion: Conclusion = "inconclusive"
-            if result_category == "success_signal_created":
-                signal = self._validate_created_signal(
-                    session,
-                    business_events,
-                    observation,
-                    team,
-                    origin_url,
-                    source_type,
-                )
-                conclusion = "worked"
-                observed_result = (
-                    "The configured-source Task committed one new Signal."
-                )
-                method = (
-                    "The terminal Outcome, task completion Event, "
-                    "signal_ingested Event, Signal identity, and immutable "
-                    "Snapshot agree."
-                )
-            elif result_category == "success_no_change":
-                signal = self._validate_no_change(
-                    session,
-                    business_events,
-                    observation,
-                    team,
-                    origin_url,
-                    source_type,
-                )
-                conclusion = "worked"
-                observed_result = (
-                    "The configured-source Task detected existing identical "
-                    "content and created no duplicate Signal."
-                )
-                method = (
-                    "The terminal Outcome, task completion Event, "
-                    "fetch_no_change Event, existing Signal identity, and "
-                    "immutable Snapshot agree."
-                )
-            elif result_category == "terminal_failure":
-                self._validate_terminal_failure(
-                    business_events, observation
-                )
-                conclusion = "failed"
-                reason = observation["failure_reason"]
-                observed_result = (
-                    "The configured-source Task ended in terminal execution "
-                    f"failure ({reason})."
-                )
-                method = (
-                    "The terminal failure Events and immutable Outcome agree; "
-                    "no successful ingestion business Event exists for this Task."
-                )
-            else:
-                raise RuleEvaluationError("evaluation_result_unsupported")
+        observation = self._read_observation(outcome)
+        self._validate_terminal_events(
+            session, source_task, outcome, observation
+        )
+        origin_url = action.action["origin_url"]
+        source_type = action.action["source_type"]
+        result_category = request["source_result_category"]
 
-            evidence = [
+        business_events = list(
+            session.scalars(
+                select(Event)
+                .where(
+                    Event.task_id == source_task.id,
+                    Event.type.in_(_BUSINESS_EVENT_TYPES),
+                )
+                .order_by(Event.created_at, Event.id)
+            )
+        )
+
+        signal: Signal | None = None
+        conclusion: Conclusion = "inconclusive"
+        if result_category == "success_signal_created":
+            signal = self._validate_created_signal(
+                session,
+                business_events,
+                observation,
+                team,
+                origin_url,
+                source_type,
+            )
+            conclusion = "worked"
+            observed_result = (
+                "The configured-source Task committed one new Signal."
+            )
+            method = (
+                "The terminal Outcome, task completion Event, "
+                "signal_ingested Event, Signal identity, and immutable "
+                "Snapshot agree."
+            )
+        elif result_category == "success_no_change":
+            signal = self._validate_no_change(
+                session,
+                business_events,
+                observation,
+                team,
+                origin_url,
+                source_type,
+            )
+            conclusion = "worked"
+            observed_result = (
+                "The configured-source Task detected existing identical "
+                "content and created no duplicate Signal."
+            )
+            method = (
+                "The terminal Outcome, task completion Event, "
+                "fetch_no_change Event, existing Signal identity, and "
+                "immutable Snapshot agree."
+            )
+        elif result_category == "terminal_failure":
+            self._validate_terminal_failure(
+                business_events, observation
+            )
+            conclusion = "failed"
+            reason = observation["failure_reason"]
+            observed_result = (
+                "The configured-source Task ended in terminal execution "
+                f"failure ({reason})."
+            )
+            method = (
+                "The terminal failure Events and immutable Outcome agree; "
+                "no successful ingestion business Event exists for this Task."
+            )
+        else:
+            raise RuleEvaluationError("evaluation_result_unsupported")
+
+        evidence = [
+            EvaluationEvidence(
+                source_kind="outcome",
+                outcome_id=outcome.id,
+                stance="supports",
+            )
+        ]
+        if signal is not None:
+            evidence.append(
                 EvaluationEvidence(
-                    source_kind="outcome",
-                    outcome_id=outcome.id,
+                    source_kind="signal",
+                    signal_id=signal.id,
                     stance="supports",
                 )
-            ]
-            if signal is not None:
-                evidence.append(
-                    EvaluationEvidence(
-                        source_kind="signal",
-                        signal_id=signal.id,
-                        stance="supports",
-                    )
-                )
-
-            return EvaluationDraft(
-                outcome_id=outcome.id,
-                conclusion=conclusion,
-                findings=EvaluationFindings(
-                    observed_result=observed_result,
-                    method_or_process=method,
-                    context=[
-                        "Task type: ingest_source.",
-                        f"Configured source type: {source_type}.",
-                    ],
-                    alternative_explanations=[
-                        "Execution consistency does not prove that the source "
-                        "content is correct or useful."
-                    ],
-                    attribution="not established",
-                    uncertainty=list(_COMMON_UNCERTAINTY),
-                ),
-                evidence=evidence,
-                idempotency_key=TaskRuntime._r6g_evaluation_idempotency_key(
-                    request["request_fingerprint"]
-                ),
             )
+
+        return EvaluationDraft(
+            outcome_id=outcome.id,
+            conclusion=conclusion,
+            findings=EvaluationFindings(
+                observed_result=observed_result,
+                method_or_process=method,
+                context=[
+                    "Task type: ingest_source.",
+                    f"Configured source type: {source_type}.",
+                ],
+                alternative_explanations=[
+                    "Execution consistency does not prove that the source "
+                    "content is correct or useful."
+                ],
+                attribution="not established",
+                uncertainty=list(_COMMON_UNCERTAINTY),
+            ),
+            evidence=evidence,
+            idempotency_key=TaskRuntime._r6g_evaluation_idempotency_key(
+                request["request_fingerprint"]
+            ),
+        )
 
     def _read_observation(self, outcome: Outcome) -> dict[str, object]:
         if (

@@ -747,14 +747,32 @@ class PlanService:
     @staticmethod
     def _validate_lifecycle(session: Session, plan: Plan) -> None:
         """Validate persisted lifecycle state against its required Event."""
-        events = [
-            event
-            for event in session.scalars(
-                select(Event).where(Event.type.in_(_LIFECYCLE_EVENTS))
+        plan_id_text = str(plan.id)
+        events = list(
+            session.scalars(
+                select(Event)
+                .join(Task, Task.id == Event.task_id)
+                .where(
+                    Event.type.in_(_LIFECYCLE_EVENTS),
+                    Task.team_id == plan.team_id,
+                    Event.payload["plan_id"].as_string() == plan_id_text,
+                )
+                .order_by(Event.created_at, Event.id)
             )
-            if isinstance(event.payload, dict)
-            and event.payload.get("plan_id") == str(plan.id)
-        ]
+        )
+        cross_team_event_id = session.scalar(
+            select(Event.id)
+            .join(Task, Task.id == Event.task_id)
+            .where(
+                Event.type.in_(_LIFECYCLE_EVENTS),
+                Task.team_id != plan.team_id,
+                Event.payload["plan_id"].as_string() == plan_id_text,
+            )
+            .order_by(Event.created_at, Event.id)
+            .limit(1)
+        )
+        if cross_team_event_id is not None:
+            raise ValueError("recorded_plan_lifecycle_corrupt")
         if plan.status == "active":
             if events:
                 raise ValueError("recorded_plan_lifecycle_corrupt")

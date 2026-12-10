@@ -1082,9 +1082,20 @@ def validate_lifecycle_task_request(
         raise KnowledgeLifecycleAssessmentError(
             "knowledge_lifecycle_learning_change_status_invalid"
         )
-    task_id, expected = build_lifecycle_task_request(
-        session, session_factory, snapshot_store, change
+    proposal = _proposal_context(
+        session,
+        session_factory,
+        snapshot_store,
+        change,
+        require_current=True,
     )
+    task_id = _task_id(change.team_id, change.id)
+    expected = _common_request_payload(task_id, proposal)
+    if change.operation == "supersede":
+        expected.update(
+            _successor_binding(session, proposal, require_current=True)
+        )
+    expected["request_hash"] = _sha256_json(expected)
     if (
         task.id != task_id
         or task.team_id != change.team_id
@@ -1096,13 +1107,7 @@ def validate_lifecycle_task_request(
         )
     return LifecycleTaskContext(
         task=task,
-        proposal=_proposal_context(
-            session,
-            session_factory,
-            snapshot_store,
-            change,
-            require_current=True,
-        ),
+        proposal=proposal,
         request_event=events[0],
         request_payload=payload,
         successor_binding=(

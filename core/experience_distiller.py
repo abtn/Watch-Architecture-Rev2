@@ -2331,7 +2331,7 @@ class ExperienceDistiller:
         try:
             deterministic_draft = IngestSourceRuleEvaluator(
                 self._session_factory, self._snapshot_store
-            ).evaluate(evaluator_task.id)
+            ).evaluate_in_session(session, evaluator_task.id)
         except RuleEvaluationError as error:
             raise ExperienceDistillerError(str(error)) from error
 

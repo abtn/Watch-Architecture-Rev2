@@ -989,6 +989,7 @@ class OperatorApplicationAdapter:
             try:
                 admission = task_runtime.admit(request_result.task_id)
                 attempt = admission.attempt_count
+                task_status = "running"
             except TaskNotEligible as error:
                 # A concurrent caller may have won admission. Continue only
                 # when the authoritative row now proves an active/final Task.
@@ -996,13 +997,15 @@ class OperatorApplicationAdapter:
                     raise
                 with self._session_factory() as session:
                     task = session.get(Task, request_result.task_id)
-                    if task is None or task.status not in {"running", "done"}:
+                    if task is None or task.status not in {
+                        "running", "done", "failed"
+                    }:
                         raise OperatorApplicationError(
                             "approval_task_admission_race_lost"
                         ) from error
                     task_status = task.status
                     attempt = task.attempt_count
-        elif task_status == "failed":
+        if task_status == "failed":
             # A stale target or an already-decided LearningChange may have
             # terminalized this Task. Reconstruct and replay that same durable
             # failure rather than treating it as a non-executable Task.

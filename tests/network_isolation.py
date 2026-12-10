@@ -53,7 +53,7 @@ def install_loopback_only_network_guard(monkeypatch) -> None:
         return original_gethostbyaddr(host)
 
     def assert_socket_destination(sock, address):
-        if sock.family == socket.AF_UNIX:
+        if sock.family == getattr(socket, "AF_UNIX", None):
             return
         if not isinstance(address, tuple) or not address:
             raise OSError(

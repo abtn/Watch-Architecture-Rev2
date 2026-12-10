@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, load_only, sessionmaker
 from core.embeddings import EmbeddingBatch, EmbeddingProvider, EmbeddingSpace
 from core.learning_history import (
     KNOWLEDGE_CONTENT_HASH_SCHEME,
+    KnowledgeHistoryCache,
     KnowledgeHistoryError,
     reconstruct_knowledge_item_history,
 )
@@ -410,7 +411,7 @@ def knowledge_item_text(item: KnowledgeItem) -> str:
         f"Missing information: {_canonical_json(item.missing_information)}",
         f"Uncertainty: {_canonical_json(item.uncertainty)}",
     ]
-    return "\\n".join(sections)
+    return "\n".join(sections)
 
 
 def _review_date_is_eligible(item: KnowledgeItem, now: datetime) -> bool:
@@ -425,7 +426,10 @@ def _review_date_is_eligible(item: KnowledgeItem, now: datetime) -> bool:
 
 
 def _accepted_learning_change_is_canonical(
-    session: Session, item: KnowledgeItem, learning_change: LearningChange
+    session: Session,
+    item: KnowledgeItem,
+    learning_change: LearningChange,
+    history_cache: KnowledgeHistoryCache | None = None,
 ) -> bool:
     """Validate the current accepted transition and reconstruct its full history."""
     if (
@@ -452,7 +456,9 @@ def _accepted_learning_change_is_canonical(
         return False
 
     try:
-        history = reconstruct_knowledge_item_history(session, item)
+        history = reconstruct_knowledge_item_history(
+            session, item, cache=history_cache
+        )
     except KnowledgeHistoryError:
         return False
     if (
@@ -1095,6 +1101,7 @@ class HybridKnowledgeRetriever:
         now_utc = datetime.now(timezone.utc)
         domain_ranked: list[tuple[float, dict[str, Any]]] = []
         experience_verified: list[tuple[float, dict[str, Any]]] = []
+        history_cache = KnowledgeHistoryCache()
 
         with self._session_factory() as session:
             with session.begin():
@@ -1258,7 +1265,11 @@ class HybridKnowledgeRetriever:
                     experience_lexical, experience_vector, "team_experience"
                 )
                 experience_verified = self._verify_experience_candidates(
-                    session, experience_ranked, query_batch.space, now_utc
+                    session,
+                    experience_ranked,
+                    query_batch.space,
+                    now_utc,
+                    history_cache,
                 )
 
         domain_verified = self._verify_candidates(domain_ranked, query_batch.space)
@@ -1266,137 +1277,6 @@ class HybridKnowledgeRetriever:
         combined.sort(key=_ranked_candidate_sort_key)
         return _bound_passages(combined)
 
-
-        if not isinstance(query, str) or not query.strip():
-            return ()
-
-        # Embedding calls happen outside database transactions. The returned space
-        # travels with the vectors, so a model revision can never be silently mixed.
-        query_batch = self._embedding_provider.embed([query.strip()])
-        if len(query_batch.vectors) != 1:
-            raise KnowledgeIndexError("query_embedding_count_mismatch")
-        try:
-            query_vector = validate_vector(
-                query_batch.vectors[0], query_batch.space.dimensions
-            )
-        except ValueError as error:
-            raise KnowledgeIndexError(error.args[0]) from error
-
-        with self._session_factory() as session:
-            with session.begin():
-                session.connection(
-                    execution_options={"isolation_level": "REPEATABLE READ"}
-                )
-                team = session.get(Team, team_id)
-                if team is None or team.status != "active" or not team.domain.strip():
-                    return ()
-                policy = session.scalar(
-                    select(TeamPolicy)
-                    .where(TeamPolicy.team_id == team_id)
-                    .order_by(TeamPolicy.version.desc())
-                    .limit(1)
-                )
-                if policy is None:
-                    return ()
-                allowed_sources = self._allowed_sources(policy.rules)
-                if not allowed_sources:
-                    return ()
-
-                scope_clause, scope_params = _source_predicate(allowed_sources)
-                parameters: dict[str, Any] = {
-                    **scope_params,
-                    "domain": team.domain,
-                    "embedding_space_key": query_batch.space.key,
-                    "embedding_provider": query_batch.space.provider,
-                    "embedding_model": query_batch.space.model,
-                    "embedding_revision": query_batch.space.revision,
-                    "embedding_configuration": query_batch.space.configuration,
-                    "embedding_dimensions": query_batch.space.dimensions,
-                    "chunking_version": CHUNKING_VERSION,
-                    "candidate_limit": LEXICAL_CANDIDATE_LIMIT,
-                    "query": query.strip(),
-                    "query_vector": serialize_vector(query_vector),
-                }
-
-                base_where = (
-                    "c.embedding_space_key = :embedding_space_key "
-                    "AND c.embedding_provider = :embedding_provider "
-                    "AND c.embedding_model = :embedding_model "
-                    "AND c.embedding_revision = :embedding_revision "
-                    "AND c.embedding_configuration = :embedding_configuration "
-                    "AND c.embedding_dimensions = :embedding_dimensions "
-                    "AND c.chunking_version = :chunking_version "
-                    "AND s.domain = :domain "
-                    "AND c.source_snapshot_ref = s.snapshot_ref "
-                    "AND c.source_content_hash = s.content_hash "
-                    f"AND {scope_clause}"
-                )
-                projection = _candidate_select()
-                lexical_statement = text(
-                    f"{projection} WHERE {base_where} "
-                    "AND to_tsvector('simple', c.chunk_text) "
-                    "@@ plainto_tsquery('simple', :query) "
-                    "ORDER BY ts_rank_cd(to_tsvector('simple', c.chunk_text), "
-                    "plainto_tsquery('simple', :query)) DESC, "
-                    "c.signal_id, c.chunk_index, c.id "
-                    "LIMIT :candidate_limit"
-                )
-                lexical_rows = session.execute(
-                    lexical_statement, parameters
-                ).mappings().all()
-
-                parameters["candidate_limit"] = VECTOR_CANDIDATE_LIMIT
-                vector_statement = text(
-                    f"{projection} WHERE {base_where} "
-                    "ORDER BY c.embedding <=> CAST(:query_vector AS vector), "
-                    "c.signal_id, c.chunk_index, c.id "
-                    "LIMIT :candidate_limit"
-                )
-                vector_rows = session.execute(
-                    vector_statement, parameters
-                ).mappings().all()
-
-                candidates: dict[UUID, dict[str, Any]] = {}
-                for rank, row in enumerate(lexical_rows, start=1):
-                    record = dict(row)
-                    candidates[record["chunk_id"]] = {
-                        "row": record,
-                        "lexical_rank": rank,
-                        "vector_rank": None,
-                    }
-                for rank, row in enumerate(vector_rows, start=1):
-                    record = dict(row)
-                    existing = candidates.get(record["chunk_id"])
-                    if existing is None:
-                        candidates[record["chunk_id"]] = {
-                            "row": record,
-                            "lexical_rank": None,
-                            "vector_rank": rank,
-                        }
-                    else:
-                        existing["vector_rank"] = rank
-
-        ranked: list[tuple[float, dict[str, Any]]] = []
-        for candidate in candidates.values():
-            lexical_rank = candidate["lexical_rank"]
-            vector_rank = candidate["vector_rank"]
-            score = 0.0
-            if lexical_rank is not None:
-                score += 1.0 / (RECIPROCAL_RANK_FUSION_K + lexical_rank)
-            if vector_rank is not None:
-                score += 1.0 / (RECIPROCAL_RANK_FUSION_K + vector_rank)
-            ranked.append((score, candidate))
-        ranked.sort(
-            key=lambda item: (
-                -item[0],
-                str(item[1]["row"]["signal_id"]),
-                item[1]["row"]["chunk_index"],
-                str(item[1]["row"]["chunk_id"]),
-            )
-        )
-
-        verified = self._verify_candidates(ranked, query_batch.space)
-        return _bound_passages(verified)
 
     @staticmethod
     def _allowed_sources(rules: Any) -> set[tuple[str, str]]:
@@ -1426,10 +1306,12 @@ class HybridKnowledgeRetriever:
         ranked: list[tuple[float, dict[str, Any]]],
         query_space: EmbeddingSpace,
         now: datetime,
+        history_cache: KnowledgeHistoryCache | None = None,
     ) -> list[tuple[float, dict[str, Any]]]:
         verified: list[tuple[float, dict[str, Any]]] = []
         text_cache: dict[UUID, tuple[str, ...] | None] = {}
         supersession_visibility_cache: dict[UUID, bool] = {}
+        history_validity_cache: dict[tuple[UUID, UUID, UUID], bool] = {}
         for score, candidate in ranked:
             row = candidate["row"]
             if (
@@ -1484,10 +1366,20 @@ class HybridKnowledgeRetriever:
                 or index_state.embedding_space_key != query_space.key
                 or index_state.chunk_count <= row["chunk_index"]
                 or learning_change is None
-                or not _accepted_learning_change_is_canonical(
-                    session, item, learning_change
+            ):
+                continue
+
+            history_key = (item.team_id, item.id, learning_change.id)
+            if history_key not in history_validity_cache:
+                history_validity_cache[history_key] = (
+                    _accepted_learning_change_is_canonical(
+                        session, item, learning_change, history_cache
+                    )
                 )
-                or not _supersession_publication_is_visible(
+            if not history_validity_cache[history_key]:
+                continue
+            if (
+                not _supersession_publication_is_visible(
                     session, item, supersession_visibility_cache
                 )
                 or knowledge_item_content_hash(item) != row["item_content_hash"]

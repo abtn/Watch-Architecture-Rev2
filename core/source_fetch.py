@@ -24,6 +24,7 @@ Safety properties, all enforced here rather than by the worker:
 import ipaddress
 import socket
 import ssl
+import time
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -90,12 +91,26 @@ class Fetcher(Protocol):
         ...
 
 
-def resolve_and_screen(host: str, port: int) -> str:
-    """Return one validated IP for `host`, or raise `SourceFetchError`.
+def _remaining_timeout(deadline: float) -> float:
+    """Return the remaining total-fetch budget or a retryable timeout."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise SourceFetchError("source_total_timeout", retryable=True)
+    return remaining
+
+
+def resolve_and_screen(
+    host: str,
+    port: int,
+    *,
+    deadline: float | None = None,
+) -> str:
+    """Return one validated public IP for `host`, or raise `SourceFetchError`.
 
     Every address the resolver returns is screened, not only the first, so a
-    hostname that resolves to a mix of public and private addresses is
-    rejected outright.
+    hostname that resolves to a mix of public and non-public addresses is
+    rejected outright. When supplied, `deadline` is the caller's total-fetch
+    deadline; synchronous DNS is checked immediately after the resolver returns.
     """
     if host.lower() in _METADATA_HOSTNAMES:
         raise SourceFetchError(
@@ -106,23 +121,31 @@ def resolve_and_screen(host: str, port: int) -> str:
             host, port, proto=socket.IPPROTO_TCP
         )
     except OSError as error:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise SourceFetchError(
+                "source_total_timeout", retryable=True
+            ) from error
         raise SourceFetchError(
             "source_dns_resolution_failed", retryable=True
         ) from error
 
-    addresses: set[str] = {str(info[4][0]) for info in infos}
-    if not addresses:
-        raise SourceFetchError("source_dns_resolution_failed", retryable=True)
+    if deadline is not None:
+        _remaining_timeout(deadline)
 
-    for address in addresses:
+    addresses: set[str] = set()
+    for info in infos:
         try:
-            parsed = ipaddress.ip_address(address)
+            parsed = ipaddress.ip_address(info[4][0])
         except ValueError as error:
             raise SourceFetchError(
                 "source_address_not_allowed", retryable=False
             ) from error
+        mapped = getattr(parsed, "ipv4_mapped", None)
+        if mapped is not None:
+            parsed = mapped
         if (
-            parsed.is_private
+            not parsed.is_global
+            or parsed.is_private
             or parsed.is_loopback
             or parsed.is_link_local
             or parsed.is_multicast
@@ -130,6 +153,10 @@ def resolve_and_screen(host: str, port: int) -> str:
             or parsed.is_unspecified
         ):
             raise SourceFetchError("source_address_not_allowed", retryable=False)
+        addresses.add(str(parsed))
+
+    if not addresses:
+        raise SourceFetchError("source_dns_resolution_failed", retryable=True)
 
     return sorted(addresses)[0]
 
@@ -182,6 +209,8 @@ def validate_source_url(url: str) -> tuple[str, int, str]:
         raise SourceFetchError("source_url_invalid_port", retryable=False)
 
     path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
     return host, port, path
 
 
@@ -200,14 +229,34 @@ def _decode_chunked(body: bytes) -> bytes:
             raise SourceFetchError(
                 "source_response_malformed", retryable=False
             ) from error
+        if size < 0:
+            raise SourceFetchError("source_response_malformed", retryable=False)
         if size == 0:
             return bytes(decoded)
         start = newline + 2
-        chunk = body[start : start + size]
-        if len(chunk) != size:
+        end = start + size
+        chunk = body[start:end]
+        if len(chunk) != size or body[end : end + 2] != b"\r\n":
             raise SourceFetchError("source_response_malformed", retryable=False)
         decoded.extend(chunk)
-        cursor = start + size + 2
+        cursor = end + 2
+
+
+def _decompress_bounded(raw: bytes, window_bits: int) -> bytes:
+    """Decompress one stream without allowing output beyond the byte ceiling."""
+    try:
+        decompressor = zlib.decompressobj(window_bits)
+        content = decompressor.decompress(raw, MAX_RESPONSE_BYTES + 1)
+    except zlib.error as error:
+        raise SourceFetchError(
+            "source_response_malformed", retryable=False
+        ) from error
+
+    if len(content) > MAX_RESPONSE_BYTES or decompressor.unconsumed_tail:
+        raise SourceFetchError("source_response_too_large", retryable=False)
+    if not decompressor.eof:
+        raise SourceFetchError("source_response_malformed", retryable=False)
+    return content
 
 
 def _decode_body(raw: bytes, headers: dict[str, str]) -> bytes:
@@ -217,21 +266,16 @@ def _decode_body(raw: bytes, headers: dict[str, str]) -> bytes:
         raw = _decode_chunked(raw)
 
     encoding = headers.get("content-encoding", "").strip().lower()
-    try:
-        if encoding in ("", "identity"):
-            content = raw
-        elif encoding == "gzip":
-            content = zlib.decompress(raw, zlib.MAX_WBITS | 16)
-        elif encoding == "deflate":
-            content = zlib.decompress(raw)
-        else:
-            raise SourceFetchError(
-                "source_content_encoding_not_allowed", retryable=False
-            )
-    except zlib.error as error:
+    if encoding in ("", "identity"):
+        content = raw
+    elif encoding == "gzip":
+        content = _decompress_bounded(raw, zlib.MAX_WBITS | 16)
+    elif encoding == "deflate":
+        content = _decompress_bounded(raw, zlib.MAX_WBITS)
+    else:
         raise SourceFetchError(
-            "source_response_malformed", retryable=False
-        ) from error
+            "source_content_encoding_not_allowed", retryable=False
+        )
 
     if len(content) > MAX_RESPONSE_BYTES:
         raise SourceFetchError("source_response_too_large", retryable=False)
@@ -242,65 +286,111 @@ class RestrictedFetcher:
     """The approved HTTPS-only configured-source fetcher."""
 
     def fetch(self, request: SourceFetchRequest) -> SourceFetchResult:
+        deadline = time.monotonic() + TOTAL_TIMEOUT_SECONDS
         host, port, path = validate_source_url(request.origin_url)
-        address = resolve_and_screen(host, port)
+        address = resolve_and_screen(host, port, deadline=deadline)
 
         context = ssl.create_default_context()
-        # The socket is bound to the validated address, but the TLS layer still
-        # validates the certificate against the configured hostname.
         try:
+            remaining = _remaining_timeout(deadline)
             raw = socket.create_connection(
-                (address, port), timeout=CONNECT_TIMEOUT_SECONDS
+                (address, port),
+                timeout=min(CONNECT_TIMEOUT_SECONDS, remaining),
             )
         except (OSError, TimeoutError) as error:
-            raise SourceFetchError(
-                "source_connection_failed", retryable=True
-            ) from error
+            reason = (
+                "source_total_timeout"
+                if time.monotonic() >= deadline
+                else "source_connection_failed"
+            )
+            raise SourceFetchError(reason, retryable=True) from error
 
         try:
-            raw.settimeout(READ_TIMEOUT_SECONDS)
+            remaining = _remaining_timeout(deadline)
+            raw.settimeout(min(CONNECT_TIMEOUT_SECONDS, remaining))
             with context.wrap_socket(raw, server_hostname=host) as tls:
-                return self._exchange(tls, host, path, request)
+                _remaining_timeout(deadline)
+                return self._exchange(tls, host, path, request, deadline)
+        except SourceFetchError:
+            raise
         except ssl.SSLError as error:
-            raise SourceFetchError("source_tls_failed", retryable=False) from error
+            if time.monotonic() >= deadline:
+                reason = "source_total_timeout"
+                retryable = True
+            else:
+                reason = "source_tls_failed"
+                retryable = False
+            raise SourceFetchError(reason, retryable=retryable) from error
         except TimeoutError as error:
-            raise SourceFetchError("source_read_timeout", retryable=True) from error
+            reason = (
+                "source_total_timeout"
+                if time.monotonic() >= deadline
+                else "source_read_timeout"
+            )
+            raise SourceFetchError(reason, retryable=True) from error
         except OSError as error:
-            raise SourceFetchError(
-                "source_connection_failed", retryable=True
-            ) from error
+            reason = (
+                "source_total_timeout"
+                if time.monotonic() >= deadline
+                else "source_connection_failed"
+            )
+            raise SourceFetchError(reason, retryable=True) from error
 
     def _exchange(
-        self, tls: ssl.SSLSocket, host: str, path: str, request: SourceFetchRequest
+        self,
+        tls: ssl.SSLSocket,
+        host: str,
+        path: str,
+        request: SourceFetchRequest,
+        deadline: float,
     ) -> SourceFetchResult:
-        tls.sendall(
-            (
-                f"GET {path} HTTP/1.1\r\n"
-                f"Host: {host}\r\n"
-                "Accept: text/html, text/plain, application/rss+xml, "
-                "application/atom+xml\r\n"
-                "Accept-Encoding: gzip, deflate\r\n"
-                "Connection: close\r\n"
-                "User-Agent: watch-r6-source-fetch/1\r\n"
-                "\r\n"
-            ).encode("ascii")
-        )
+        remaining = _remaining_timeout(deadline)
+        tls.settimeout(min(READ_TIMEOUT_SECONDS, remaining))
+        try:
+            tls.sendall(
+                (
+                    f"GET {path} HTTP/1.1\r\n"
+                    f"Host: {host}\r\n"
+                    "Accept: text/html, text/plain, application/rss+xml, "
+                    "application/atom+xml\r\n"
+                    "Accept-Encoding: gzip, deflate\r\n"
+                    "Connection: close\r\n"
+                    "User-Agent: watch-r6-source-fetch/1\r\n"
+                    "\r\n"
+                ).encode("ascii")
+            )
+        except TimeoutError as error:
+            reason = (
+                "source_total_timeout"
+                if time.monotonic() >= deadline
+                else "source_read_timeout"
+            )
+            raise SourceFetchError(reason, retryable=True) from error
+        _remaining_timeout(deadline)
 
         payload = bytearray()
         while True:
+            remaining = _remaining_timeout(deadline)
+            tls.settimeout(min(READ_TIMEOUT_SECONDS, remaining))
             try:
                 chunk = tls.recv(65536)
             except TimeoutError as error:
-                raise SourceFetchError("source_read_timeout", retryable=True) from error
+                reason = (
+                    "source_total_timeout"
+                    if time.monotonic() >= deadline
+                    else "source_read_timeout"
+                )
+                raise SourceFetchError(reason, retryable=True) from error
+            _remaining_timeout(deadline)
             if not chunk:
                 break
             payload.extend(chunk)
-            # Ceiling applies to the wire bytes too, bounding compression bombs
-            # before decompression is attempted.
             if len(payload) > MAX_RESPONSE_BYTES:
                 raise SourceFetchError("source_response_too_large", retryable=False)
 
-        return self._parse(bytes(payload), request)
+        result = self._parse(bytes(payload), request)
+        _remaining_timeout(deadline)
+        return result
 
     def _parse(
         self, payload: bytes, request: SourceFetchRequest

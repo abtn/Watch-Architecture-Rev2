@@ -602,3 +602,89 @@ def test_cross_team_assessment_binding_fails_closed(
             session_factory=object(),
         )
 
+
+def test_unassessed_supersede_rejection_binding_uses_successor_request_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    change = _learning_change("supersede")
+    task = SimpleNamespace(policy_version=6)
+    provenance = SimpleNamespace(
+        issuer="https://host.example/identity",
+        subject="proposal-author",
+    )
+    successor_fields = {
+        "successor_knowledge_item_id": str(uuid4()),
+        "successor_team_id": str(change.team_id),
+        "successor_current_learning_change_id": str(uuid4()),
+        "successor_content_version": 2,
+        "successor_content_hash": "sha256:" + "c" * 64,
+        "successor_content_hash_scheme": "watch.r7b.knowledge-content.v2",
+        "successor_status": "active",
+        "successor_review_after": "2027-01-02T03:04:05.123456Z",
+        "successor_state_hash": "sha256:" + "d" * 64,
+    }
+    lifecycle_request = {
+        "current_learning_change_id": str(uuid4()),
+        "target_content_version": 5,
+        "target_content_hash": "sha256:" + "e" * 64,
+        "target_content_hash_scheme": "watch.r7b.knowledge-content.v2",
+        "target_state_hash": "sha256:" + "f" * 64,
+        "proposal_hash": change.proposed_state["proposal_hash"],
+        "proposed_state_hash": "sha256:" + "1" * 64,
+        "evidence_basis_hash": change.evidence_basis_hash,
+        "operator_issuer": provenance.issuer,
+        "operator_subject": provenance.subject,
+        **successor_fields,
+    }
+    monkeypatch.setattr(
+        knowledge_approval,
+        "_assessment_counts",
+        lambda _session, _change: (0, 0, 0),
+    )
+
+    def build_request(
+        session,
+        session_factory,
+        snapshot_store,
+        learning_change,
+        *,
+        require_current,
+    ):
+        assert learning_change is change
+        assert require_current is False
+        return uuid4(), lifecycle_request
+
+    monkeypatch.setattr(
+        "core.knowledge_lifecycle.build_lifecycle_task_request",
+        build_request,
+    )
+    operator_id = canonical_operator_identity(
+        "https://host.example/identity", "reviewer-supersede-reject"
+    )
+    binding = build_approval_binding(
+        _session(task, provenance),
+        change,
+        operator_id=operator_id,
+        approval_policy_version=9,
+        require_assessment=False,
+        snapshot_store=object(),
+        session_factory=object(),
+    )
+
+    assert binding["operation"] == "supersede"
+    assert binding["assessment_type"] is None
+    assert binding["assessment_id"] is None
+    assert binding["assessment_payload_hash"] is None
+    assert binding["current_learning_change_id"] == lifecycle_request[
+        "current_learning_change_id"
+    ]
+    assert binding["target_content_version"] == 5
+    assert binding["target_content_hash"] == lifecycle_request["target_content_hash"]
+    assert binding["target_status"] == "active"
+    assert binding["operator_provenance"] == {
+        "issuer": provenance.issuer,
+        "subject": provenance.subject,
+    }
+    assert binding["successor_binding"] == successor_fields
+    assert binding["operator_id"] == operator_id
+

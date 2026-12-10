@@ -266,3 +266,25 @@ def test_contradictory_success_business_event_fails_closed(
         IngestSourceRuleEvaluator(
             session_factory, snapshot_store
         ).evaluate(evaluator_task_id)
+
+
+def test_in_session_evaluation_uses_the_callers_transaction_session(
+    monkeypatch: pytest.MonkeyPatch,
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    dispatch_fixture: DispatchFixture,
+) -> None:
+    evaluator_task_id = _dispatch(
+        session_factory, snapshot_store, dispatch_fixture, FakeFetcher()
+    )
+    evaluator = IngestSourceRuleEvaluator(session_factory, snapshot_store)
+
+    def nested_session_is_forbidden():
+        pytest.fail("in-session evaluation opened a nested Session")
+
+    monkeypatch.setattr(evaluator, "_session_factory", nested_session_is_forbidden)
+    with session_factory.begin() as session:
+        draft = evaluator.evaluate_in_session(session, evaluator_task_id)
+
+    assert draft.conclusion == "worked"
+    assert len(draft.evidence) == 2

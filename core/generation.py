@@ -515,7 +515,9 @@ class CloudflareWorkersAIGenerationProvider:
                 now + request_timeout,
             )
         if now >= request_deadline:
-            raise TimeoutError("generation_deadline_exceeded")
+            raise GenerationProviderError(
+                "generation_deadline_exceeded", retryable=True
+            )
 
         self.maximum_request_cost(
             system_prompt=system_prompt, user_prompt=user_prompt

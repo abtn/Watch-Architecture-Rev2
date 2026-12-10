@@ -6,11 +6,21 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, func, select
+from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.execution_assessment import ExecutionAssessmentBuilder
 from core.ingestion import IngestionProposal, IngestionService
-from core.models import Event, Outcome, PlanAction, Signal, Task
+from core.models import (
+    Event,
+    Objective,
+    Outcome,
+    PlanAction,
+    Signal,
+    Task,
+    Team,
+    TeamPolicy,
+)
 from core.plans import PlanResult, PlanService
 from core.snapshot_store import SnapshotStore
 from core.task_runtime import (
@@ -379,3 +389,95 @@ def test_unreadable_terminal_snapshot_is_reported_not_assumed_successful(
     action = assessed.payload["actions"][0]
     assert assessed.conclusion == "inconsistent"
     assert "terminal_outcome_snapshot_unreadable" in action["findings"]
+
+
+def test_assessment_plan_events_are_filtered_by_plan_and_task_team(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    materialized_plan: dict,
+) -> None:
+    team_id, objective_id, task_id, event_id = (uuid4() for _ in range(4))
+    other_plan_id = uuid4()
+    with session_factory.begin() as session:
+        session.add(Team(id=team_id, domain="assessment_other_team", status="active"))
+        session.flush()
+        session.add(
+            TeamPolicy(
+                id=uuid4(),
+                team_id=team_id,
+                version=1,
+                rules={"sources": []},
+            )
+        )
+        session.add(
+            Objective(
+                id=objective_id,
+                team_id=team_id,
+                statement="Unrelated assessment objective",
+                status="active",
+            )
+        )
+        session.flush()
+        session.add(
+            Task(
+                id=task_id,
+                team_id=team_id,
+                objective_id=objective_id,
+                task_type="unrelated_plan_event",
+                status="pending",
+                policy_version=1,
+                allowed_writes=[],
+                budget={
+                    "max_tool_calls": 0,
+                    "max_cost_usd": 0.0,
+                    "deadline_seconds": 60,
+                },
+                max_attempts=3,
+            )
+        )
+        session.flush()
+        session.add(
+            Event(
+                id=event_id,
+                task_id=task_id,
+                type="plan_created",
+                payload={"plan_id": str(other_plan_id)},
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+
+    engine = session_factory.kw["bind"]
+    assert engine is not None
+    scoped_queries: list[tuple[str, str]] = []
+
+    def capture_plan_event_query(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        normalized = statement.casefold()
+        if "from events join tasks" in normalized and "payload" in normalized:
+            scoped_queries.append((normalized, repr(parameters)))
+
+    sa_event.listen(engine, "before_cursor_execute", capture_plan_event_query)
+    try:
+        assessment = _builder(session_factory, snapshot_store).build(
+            materialized_plan["plan_id"]
+        )
+        assert assessment.payload["plan"]["created_event_ids"] == [
+            str(materialized_plan["result"].event_id)
+        ]
+        assert str(event_id) not in repr(assessment.payload["plan"])
+        assert scoped_queries
+        assert all("tasks.team_id" in sql for sql, _ in scoped_queries)
+        assert all("plan_id" in params for _, params in scoped_queries)
+        assert all(
+            str(materialized_plan["plan_id"]) in params
+            for _, params in scoped_queries
+        )
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", capture_plan_event_query)
+        with session_factory.begin() as session:
+            session.execute(delete(Event).where(Event.task_id == task_id))
+            session.execute(delete(Task).where(Task.id == task_id))
+            session.execute(delete(Objective).where(Objective.id == objective_id))
+            session.execute(delete(TeamPolicy).where(TeamPolicy.team_id == team_id))
+            session.execute(delete(Team).where(Team.id == team_id))
