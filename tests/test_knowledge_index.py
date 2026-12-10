@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.knowledge_index import (
+    CHUNKING_VERSION,
     CHUNK_MAX_CHARACTERS,
     CHUNK_OVERLAP_CHARACTERS,
     CHUNK_STEP_CHARACTERS,
@@ -21,13 +22,25 @@ from core.knowledge_index import (
     chunk_source_text,
     knowledge_item_text,
     normalize_source_text,
+    text_hash,
 )
 from core.learning_history import (
+    KNOWLEDGE_CONTENT_HASH_SCHEME,
     KnowledgeHistoryCache,
     KnowledgeHistoryResult,
     reconstruct_knowledge_item_history,
 )
-from core.models import Event, KnowledgeChunk, Signal, Task, Team, TeamPolicy
+from core.models import (
+    Event,
+    KnowledgeChunk,
+    KnowledgeItem,
+    LearningChange,
+    Signal,
+    Task,
+    Team,
+    TeamExperienceIndexState,
+    TeamPolicy,
+)
 from core.snapshot_store import SnapshotStore
 
 
@@ -532,20 +545,84 @@ def test_retrieval_reuses_history_and_review_events_only_within_one_call(
             )
         )
 
-    item_one = SimpleNamespace(
-        id=uuid4(),
-        team_id=team_id,
-        origin_learning_change_id=None,
-        current_learning_change_id=None,
-    )
-    item_two = SimpleNamespace(
-        id=uuid4(),
-        team_id=team_id,
-        origin_learning_change_id=None,
-        current_learning_change_id=None,
-    )
+    provider = FakeEmbeddingProvider()
+    query_space = provider.current_space()
+    item_chunks = {
+        uuid4(): ("alpha chunk one", "alpha chunk two"),
+        uuid4(): ("beta chunk one",),
+    }
+    items = {
+        item_id: SimpleNamespace(
+            id=item_id,
+            team_id=team_id,
+            version=1,
+            origin_learning_change_id=uuid4(),
+            current_learning_change_id=uuid4(),
+            status="active",
+            review_after=reviewed_at + timedelta(days=10),
+        )
+        for item_id in item_chunks
+    }
+    changes = {
+        item.current_learning_change_id: SimpleNamespace(
+            id=item.current_learning_change_id,
+            team_id=team_id,
+        )
+        for item in items.values()
+    }
+    item_hashes = {item_id: f"sha256:{item_id.hex}" for item_id in item_chunks}
+    index_states = {
+        item_id: SimpleNamespace(
+            status="published",
+            item_version=1,
+            item_content_hash=item_hashes[item_id],
+            origin_learning_change_id=items[item_id].origin_learning_change_id,
+            current_learning_change_id=items[item_id].current_learning_change_id,
+            content_hash_scheme=KNOWLEDGE_CONTENT_HASH_SCHEME,
+            embedding_space_key=query_space.key,
+            chunk_count=len(item_chunks[item_id]),
+        )
+        for item_id in item_chunks
+    }
+    ranked_candidates: list[tuple[float, dict]] = []
+    for item_id, chunks in item_chunks.items():
+        for chunk_index, chunk_text in enumerate(chunks):
+            ranked_candidates.append(
+                (
+                    1.0,
+                    {
+                        "row": {
+                            "chunk_id": uuid4(),
+                            "knowledge_item_id": item_id,
+                            "team_id": team_id,
+                            "item_version": 1,
+                            "item_content_hash": item_hashes[item_id],
+                            "origin_learning_change_id": (
+                                items[item_id].origin_learning_change_id
+                            ),
+                            "current_learning_change_id": (
+                                items[item_id].current_learning_change_id
+                            ),
+                            "content_hash_scheme": KNOWLEDGE_CONTENT_HASH_SCHEME,
+                            "chunk_index": chunk_index,
+                            "chunk_text": chunk_text,
+                            "chunk_hash": text_hash(chunk_text),
+                            "chunking_version": CHUNKING_VERSION,
+                            "embedding_provider": query_space.provider,
+                            "embedding_model": query_space.model,
+                            "embedding_revision": query_space.revision,
+                            "embedding_configuration": query_space.configuration,
+                            "embedding_dimensions": query_space.dimensions,
+                            "embedding_space_key": query_space.key,
+                            "logical_core": "team_experience",
+                        }
+                    },
+                )
+            )
+
     validated_event_ids: list[UUID] = []
     reconstructed_item_ids: list[UUID] = []
+    canonical_item_ids: list[UUID] = []
     review_event_queries: list[str] = []
 
     def validate_review_provenance(session, event, task):
@@ -572,6 +649,48 @@ def test_retrieval_reuses_history_and_review_events_only_within_one_call(
             states=(),
         )
 
+    def canonical_history_check(
+        session,
+        item,
+        learning_change,
+        history_cache: KnowledgeHistoryCache | None = None,
+    ) -> bool:
+        assert history_cache is not None
+        canonical_item_ids.append(item.id)
+        reconstruct_knowledge_item_history(
+            session, item, cache=history_cache
+        )
+        return True
+
+    original_get = Session.get
+    original_scalar = Session.scalar
+    original_verifier = HybridKnowledgeRetriever._verify_experience_candidates
+
+    def get_with_experience_rows(self, entity, ident, *args, **kwargs):
+        if entity is KnowledgeItem:
+            return items.get(ident)
+        if entity is LearningChange:
+            return changes.get(ident)
+        return original_get(self, entity, ident, *args, **kwargs)
+
+    def scalar_with_index_states(self, statement, *args, **kwargs):
+        descriptions = getattr(statement, "column_descriptions", ())
+        if descriptions and descriptions[0].get("entity") is TeamExperienceIndexState:
+            parameters = statement.compile().params
+            item_id = next(
+                (
+                    value
+                    for value in parameters.values()
+                    if isinstance(value, UUID) and value in index_states
+                ),
+                None,
+            )
+            assert item_id is not None
+            return index_states[item_id]
+        return original_scalar(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "get", get_with_experience_rows)
+    monkeypatch.setattr(Session, "scalar", scalar_with_index_states)
     monkeypatch.setattr(
         "core.learning_history._validate_review_event_provenance",
         validate_review_provenance,
@@ -588,8 +707,28 @@ def test_retrieval_reuses_history_and_review_events_only_within_one_call(
         "core.learning_history._validate_live_supersession_links",
         lambda session, item: None,
     )
+    monkeypatch.setattr(
+        "core.knowledge_index._accepted_learning_change_is_canonical",
+        canonical_history_check,
+    )
+    monkeypatch.setattr(
+        "core.knowledge_index._supersession_publication_is_visible",
+        lambda session, item, cache: True,
+    )
+    monkeypatch.setattr(
+        "core.knowledge_index.knowledge_item_content_hash",
+        lambda item: item_hashes[item.id],
+    )
+    monkeypatch.setattr(
+        "core.knowledge_index.knowledge_item_text",
+        lambda item: "|".join(item_chunks[item.id]),
+    )
+    monkeypatch.setattr(
+        "core.knowledge_index.chunk_source_text",
+        lambda value: tuple(value.decode("utf-8").split("|")),
+    )
 
-    def exercise_request_cache(
+    def verify_multiple_chunks(
         self,
         session,
         ranked,
@@ -598,22 +737,25 @@ def test_retrieval_reuses_history_and_review_events_only_within_one_call(
         history_cache: KnowledgeHistoryCache | None = None,
     ):
         assert history_cache is not None
-        for item in (item_one, item_one, item_two):
-            reconstruct_knowledge_item_history(
-                session, item, cache=history_cache
-            )
+        verified = original_verifier(
+            self,
+            session,
+            ranked_candidates,
+            query_space,
+            now,
+            history_cache,
+        )
+        assert len(verified) == len(ranked_candidates)
         return []
 
     monkeypatch.setattr(
         HybridKnowledgeRetriever,
         "_verify_experience_candidates",
-        exercise_request_cache,
+        verify_multiple_chunks,
     )
-    provider = FakeEmbeddingProvider()
     retriever = HybridKnowledgeRetriever(
         knowledge_env.session_factory, knowledge_env.snapshot_store, provider
     )
-
     engine = knowledge_env.session_factory.kw["bind"]
     assert engine is not None
 
@@ -633,7 +775,8 @@ def test_retrieval_reuses_history_and_review_events_only_within_one_call(
         assert retriever.retrieve(team_id, "history cache") == ()
         assert len(review_event_queries) == 1
         assert validated_event_ids == [first_event_id]
-        assert reconstructed_item_ids == [item_one.id, item_two.id]
+        assert canonical_item_ids == list(item_chunks)
+        assert reconstructed_item_ids == list(item_chunks)
 
         second_event_id = uuid4()
         with knowledge_env.session_factory.begin() as session:
@@ -651,12 +794,8 @@ def test_retrieval_reuses_history_and_review_events_only_within_one_call(
         assert len(review_event_queries) == 2
         assert validated_event_ids.count(first_event_id) == 2
         assert validated_event_ids.count(second_event_id) == 1
-        assert reconstructed_item_ids == [
-            item_one.id,
-            item_two.id,
-            item_one.id,
-            item_two.id,
-        ]
+        assert canonical_item_ids == list(item_chunks) * 2
+        assert reconstructed_item_ids == list(item_chunks) * 2
     finally:
         sa_event.remove(engine, "before_cursor_execute", capture_review_event_query)
         with knowledge_env.session_factory.begin() as session:
