@@ -1272,7 +1272,6 @@ def test_interrupted_plan_creation_recovers_committed_materialization(
         ) == outcome.id
 
 
-
 def test_lifecycle_event_query_is_scoped_and_cross_team_spoofs_still_fail(
     session_factory: sessionmaker[Session],
     plan_request: dict[str, Any],
@@ -1290,6 +1289,7 @@ def test_lifecycle_event_query_is_scoped_and_cross_team_spoofs_still_fail(
                 status="active",
             )
         )
+        session.flush()
         session.add(
             TeamPolicy(
                 id=uuid4(),

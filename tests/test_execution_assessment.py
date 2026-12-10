@@ -391,7 +391,6 @@ def test_unreadable_terminal_snapshot_is_reported_not_assumed_successful(
     assert "terminal_outcome_snapshot_unreadable" in action["findings"]
 
 
-
 def test_assessment_plan_events_are_filtered_by_plan_and_task_team(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
@@ -401,6 +400,7 @@ def test_assessment_plan_events_are_filtered_by_plan_and_task_team(
     other_plan_id = uuid4()
     with session_factory.begin() as session:
         session.add(Team(id=team_id, domain="assessment_other_team", status="active"))
+        session.flush()
         session.add(
             TeamPolicy(
                 id=uuid4(),
