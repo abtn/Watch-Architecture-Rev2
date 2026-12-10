@@ -648,15 +648,19 @@ def reconstruct_knowledge_item_history(
             Task.team_id == item.team_id,
         )
     )
+    review_events: list[tuple[Event, Task]]
     if cache is None:
-        review_events = session.execute(review_event_statement).all()
+        review_events = [
+            (event, task)
+            for event, task in session.execute(review_event_statement).all()
+        ]
     else:
         if item.team_id not in cache.review_events_by_team:
             rows = session.execute(review_event_statement).all()
             cache.review_events_by_team[item.team_id] = tuple(
                 (event, task) for event, task in rows
             )
-        review_events = cache.review_events_by_team[item.team_id]
+        review_events = list(cache.review_events_by_team[item.team_id])
 
     markers: list[ReviewMarker] = []
     for event, task in review_events:
