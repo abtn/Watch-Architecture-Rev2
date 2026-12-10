@@ -7,7 +7,8 @@ from typing import Sequence
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, event as sa_event, func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
