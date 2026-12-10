@@ -1114,61 +1114,93 @@ def test_find_eligible_task_skips_older_invalid_and_blocked_tasks(
     blocked_action_id = uuid4()
     eligible_action_id = uuid4()
     missing_prerequisite_id = uuid4()
+    extra_task_ids = [blocked_task_id, eligible_task_id]
+    extra_action_ids = [blocked_action_id, eligible_action_id]
 
-    with session_factory.begin() as session:
-        oldest = session.get(Task, dispatch_fixture.task_id)
-        assert oldest is not None and oldest.created_at is not None
-        created_at = oldest.created_at
-        oldest.plan_id = None
-        oldest.plan_action_id = None
+    try:
+        with session_factory.begin() as session:
+            oldest = session.get(Task, dispatch_fixture.task_id)
+            assert oldest is not None and oldest.created_at is not None
+            created_at = oldest.created_at
+            oldest.plan_id = None
+            oldest.plan_action_id = None
 
-        for action_id, prerequisites in (
-            (blocked_action_id, [str(missing_prerequisite_id)]),
-            (eligible_action_id, []),
-        ):
-            session.add(
-                PlanAction(
-                    plan_id=dispatch_fixture.plan_id,
-                    action_id=action_id,
-                    action={
-                        "id": str(action_id),
-                        "purpose": "poll one configured source",
-                        "prerequisites": prerequisites,
-                        "task_type": "ingest_source",
-                        "origin_url": dispatch_fixture.origin_url,
-                        "source_type": dispatch_fixture.source_type,
-                        "tools": [],
-                    },
+            for action_id, prerequisites in (
+                (blocked_action_id, [str(missing_prerequisite_id)]),
+                (eligible_action_id, []),
+            ):
+                session.add(
+                    PlanAction(
+                        plan_id=dispatch_fixture.plan_id,
+                        action_id=action_id,
+                        action={
+                            "id": str(action_id),
+                            "purpose": "poll one configured source",
+                            "prerequisites": prerequisites,
+                            "task_type": "ingest_source",
+                            "origin_url": dispatch_fixture.origin_url,
+                            "source_type": dispatch_fixture.source_type,
+                            "tools": [],
+                        },
+                    )
+                )
+            session.flush()
+
+            for index, (task_id, action_id) in enumerate(
+                (
+                    (blocked_task_id, blocked_action_id),
+                    (eligible_task_id, eligible_action_id),
+                ),
+                start=1,
+            ):
+                session.add(
+                    Task(
+                        id=task_id,
+                        team_id=dispatch_fixture.team_id,
+                        objective_id=dispatch_fixture.objective_id,
+                        plan_id=dispatch_fixture.plan_id,
+                        plan_action_id=action_id,
+                        task_type="ingest_source",
+                        status="pending",
+                        policy_version=1,
+                        allowed_writes=["Signal"],
+                        budget=dict(_BUDGET),
+                        max_attempts=3,
+                        created_at=created_at + timedelta(seconds=index),
+                    )
+                )
+
+        assert dispatcher.find_eligible_task() == eligible_task_id
+    finally:
+        with session_factory.begin() as session:
+            created_task_ids = list(
+                session.scalars(
+                    select(Task.id).where(
+                        Task.plan_id == dispatch_fixture.plan_id,
+                        Task.id.notin_(
+                            [dispatch_fixture.task_id, dispatch_fixture.owner_id]
+                        ),
+                    )
                 )
             )
-        session.flush()
-
-        for index, (task_id, action_id) in enumerate(
-            (
-                (blocked_task_id, blocked_action_id),
-                (eligible_task_id, eligible_action_id),
-            ),
-            start=1,
-        ):
-            session.add(
-                Task(
-                    id=task_id,
-                    team_id=dispatch_fixture.team_id,
-                    objective_id=dispatch_fixture.objective_id,
-                    plan_id=dispatch_fixture.plan_id,
-                    plan_action_id=action_id,
-                    task_type="ingest_source",
-                    status="pending",
-                    policy_version=1,
-                    allowed_writes=["Signal"],
-                    budget=dict(_BUDGET),
-                    max_attempts=3,
-                    created_at=created_at + timedelta(seconds=index),
+            if created_task_ids:
+                session.execute(
+                    delete(Outcome).where(
+                        Outcome.recorded_by_task_id.in_(created_task_ids)
+                    )
+                )
+                session.execute(
+                    delete(Event).where(Event.task_id.in_(created_task_ids))
+                )
+                session.execute(
+                    delete(Task).where(Task.id.in_(created_task_ids))
+                )
+            session.execute(
+                delete(PlanAction).where(
+                    PlanAction.plan_id == dispatch_fixture.plan_id,
+                    PlanAction.action_id.in_(extra_action_ids),
                 )
             )
-
-    assert dispatcher.find_eligible_task() == eligible_task_id
-
 
 def test_source_url_validation_preserves_query_string() -> None:
     assert validate_source_url(
