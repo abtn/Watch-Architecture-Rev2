@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.knowledge_index import (
-    CHUNKING_VERSION,
     CHUNK_MAX_CHARACTERS,
     CHUNK_OVERLAP_CHARACTERS,
     CHUNK_STEP_CHARACTERS,
+    CHUNKING_VERSION,
     HybridKnowledgeRetriever,
     KnowledgeIndexError,
     SignalIndexer,
