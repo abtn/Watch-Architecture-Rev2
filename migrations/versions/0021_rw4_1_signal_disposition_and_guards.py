@@ -911,7 +911,7 @@ def _assert_cutover(
                   AND relation.relkind IN ('r', 'p', 'f')
                   AND pg_catalog.has_table_privilege(
                       'watch_runtime',
-                      pg_catalog.format('public.%I', relation.relname),
+                      relation.oid,
                       'TRUNCATE'
                   )
                 ORDER BY relation.relname
@@ -982,7 +982,7 @@ def _assert_cutover(
                   AND relation.relkind IN ('r', 'p', 'f')
                   AND pg_catalog.has_table_privilege(
                       'watch_test_app',
-                      pg_catalog.format('public.%I', relation.relname),
+                      relation.oid,
                       'TRUNCATE'
                   )
                 ORDER BY relation.relname
