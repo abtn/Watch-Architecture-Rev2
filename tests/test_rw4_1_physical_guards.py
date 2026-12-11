@@ -18,7 +18,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database_locking import CanonicalLockCoordinator
-from core.models import Event, Signal, Task, Team, TeamPolicy, Thread as WatchThread
+from core.models import Event, Signal, Task, Team, TeamPolicy
+from core.models import Thread as WatchThread
 
 pytestmark = pytest.mark.isolated_db
 
@@ -1015,6 +1016,7 @@ def test_signal_identity_fields_are_immutable_after_marked_intake(
 
 def test_signal_identity_delete_is_blocked_by_marked_intake_and_disposition(
     database_engine: Engine,
+    session_factory: sessionmaker[Session],
     rw41_graph: RW41Graph,
 ) -> None:
     with database_engine.begin() as connection:
