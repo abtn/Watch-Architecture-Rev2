@@ -1392,21 +1392,85 @@ def test_f4_locked_thread_refresh_observes_domain_committed_before_lock(
 
 
 @pytest.mark.parametrize(
-    "statement",
+    ("statement", "expected_sqlstate"),
     [
-        "TRUNCATE TABLE public.events",
-        "TRUNCATE TABLE public.signals",
-        "TRUNCATE TABLE public.signal_dispositions",
-        "TRUNCATE TABLE public.tasks",
-        "TRUNCATE TABLE public.teams",
-        "TRUNCATE TABLE public.threads CASCADE",
+        pytest.param("TRUNCATE TABLE public.events", "0A000", id="events-fk-restrict"),
+        pytest.param(
+            "TRUNCATE TABLE public.signals",
+            "0A000",
+            id="signals-fk-restrict",
+        ),
+        pytest.param("TRUNCATE TABLE public.tasks", "0A000", id="tasks-fk-restrict"),
+        pytest.param("TRUNCATE TABLE public.teams", "0A000", id="teams-fk-restrict"),
+        pytest.param(
+            "TRUNCATE TABLE public.signal_dispositions",
+            "55000",
+            id="signal-dispositions-trigger",
+        ),
+        pytest.param(
+            "TRUNCATE TABLE public.events CASCADE",
+            "55000",
+            id="events-cascade-trigger",
+        ),
+        pytest.param(
+            "TRUNCATE TABLE public.signals CASCADE",
+            "55000",
+            id="signals-cascade-trigger",
+        ),
+        pytest.param(
+            "TRUNCATE TABLE public.tasks CASCADE",
+            "55000",
+            id="tasks-cascade-trigger",
+        ),
+        pytest.param(
+            "TRUNCATE TABLE public.teams CASCADE",
+            "55000",
+            id="teams-cascade-trigger",
+        ),
+        pytest.param(
+            "TRUNCATE TABLE public.threads CASCADE",
+            "55000",
+            id="threads-cascade-trigger",
+        ),
     ],
 )
 def test_protected_truncate_and_thread_cascade_are_rejected(
     database_engine: Engine,
+    rw41_graph: RW41Graph,
     statement: str,
+    expected_sqlstate: str,
 ) -> None:
-    _assert_sqlstate(database_engine, statement, None, "55000")
+    with database_engine.begin() as connection:
+        _insert_event(connection, rw41_graph)
+        _insert_disposition(connection, rw41_graph)
+
+    protected_tables = (
+        "events",
+        "signals",
+        "signal_dispositions",
+        "tasks",
+        "teams",
+        "threads",
+    )
+    with database_engine.connect() as connection:
+        before_counts = {
+            table: connection.scalar(
+                text(f"SELECT count(*) FROM public.{table}")
+            )
+            for table in protected_tables
+        }
+    assert all(count is not None and count > 0 for count in before_counts.values())
+
+    _assert_sqlstate(database_engine, statement, None, expected_sqlstate)
+
+    with database_engine.connect() as connection:
+        after_counts = {
+            table: connection.scalar(
+                text(f"SELECT count(*) FROM public.{table}")
+            )
+            for table in protected_tables
+        }
+    assert after_counts == before_counts
 
 
 def test_protected_tables_have_expected_topology_and_effective_privileges(
