@@ -24,21 +24,14 @@ from core.knowledge_index import (
 from core.models import (
     Evaluation,
     Event,
-    EvidenceLink,
-    KnowledgeChunk,
     KnowledgeItem,
-    KnowledgeQualityAssessment,
     LearningChange,
     Objective,
-    Outcome,
     Plan,
     PlanAction,
     Signal,
     Task,
-    TaskGenerationCharge,
     Team,
-    TeamExperienceChunk,
-    TeamExperienceIndexState,
     TeamPolicy,
 )
 from core.operator_application import (

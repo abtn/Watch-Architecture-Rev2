@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import psycopg
-import pytest
 from alembic import command
 from alembic.config import Config
+import psycopg
 from psycopg import sql
+import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, URL, make_url
 from sqlalchemy.exc import DBAPIError

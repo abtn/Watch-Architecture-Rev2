@@ -18,7 +18,6 @@ from core.models import (
     Hypothesis,
     Objective,
     Outcome,
-    Plan,
     PlanAction,
     Signal,
     Task,

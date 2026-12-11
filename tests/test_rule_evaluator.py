@@ -25,9 +25,7 @@ from tests.test_r6b_dispatcher import (
 
 
 @pytest.fixture
-def dispatch_fixture(
-    base_dispatch_fixture: DispatchFixture,
-) -> DispatchFixture:  # noqa: F811
+def dispatch_fixture(base_dispatch_fixture: DispatchFixture) -> DispatchFixture:  # noqa: F811
     return base_dispatch_fixture
 
 
