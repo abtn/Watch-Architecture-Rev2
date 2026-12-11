@@ -12,7 +12,8 @@ from typing import Any, Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, event as sa_event, select
+from sqlalchemy import delete, select
+from sqlalchemy import event as sa_event
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
