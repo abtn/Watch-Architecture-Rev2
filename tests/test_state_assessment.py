@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from conftest import ObjectivePrerequisites
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
+
+from conftest import ObjectivePrerequisites
 
 from core.models import Event, Objective, Signal, Task, Team, TeamPolicy
 from core.objectives import ObjectiveService

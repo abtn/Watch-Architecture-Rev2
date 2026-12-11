@@ -8,10 +8,11 @@ from typing import Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from conftest import IngestionPrerequisites, make_proposal
 from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
+
+from conftest import IngestionPrerequisites, make_proposal
 
 from core.ingestion import (
     IngestionProposal,

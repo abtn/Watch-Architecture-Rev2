@@ -1,6 +1,6 @@
 """R6-G v2 distillation packs preserve failed-source cases as contrary evidence."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import hashlib
 from datetime import datetime, timezone
@@ -31,8 +31,6 @@ from core.source_fetch import SourceFetchError
 from tests.test_r6b_dispatcher import (
     DispatchFixture,
     FakeFetcher,
-)
-from tests.test_r6b_dispatcher import (
     dispatch_fixture as base_dispatch_fixture,  # noqa: F401
 )
 

@@ -15,9 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 import core.source_fetch as source_fetch
 from core.dispatcher import TaskDispatcher, TaskNotDispatchable
 from core.models import (
-    Evaluation,
     Event,
-    EvidenceLink,
     Objective,
     Outcome,
     Plan,

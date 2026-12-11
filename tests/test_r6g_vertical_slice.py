@@ -1,6 +1,6 @@
 """R6-G integrated vertical slice from Strategy through canonical Team Experience."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import hashlib
 import json
