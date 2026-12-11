@@ -15,7 +15,6 @@ from core.state_assessment import (
     StateAssessmentBuilder,
 )
 
-
 pytestmark = pytest.mark.isolated_db
 
 

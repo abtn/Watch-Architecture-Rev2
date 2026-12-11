@@ -23,7 +23,6 @@ from core.ingestion import (
 from core.models import Event, Signal, Task, Team, TeamPolicy
 from core.snapshot_store import SnapshotStore
 
-
 pytestmark = pytest.mark.isolated_db
 
 

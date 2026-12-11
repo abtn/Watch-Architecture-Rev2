@@ -23,7 +23,6 @@ from tests.test_r6b_dispatcher import (
     dispatch_fixture as base_dispatch_fixture,  # noqa: F401
 )
 
-
 pytestmark = pytest.mark.isolated_db
 
 

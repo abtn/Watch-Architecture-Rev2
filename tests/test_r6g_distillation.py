@@ -1,6 +1,6 @@
 """R6-G v2 distillation packs preserve failed-source cases as contrary evidence."""
 
-from __future__ import annotations  # noqa: I001
+from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timezone
@@ -35,7 +35,6 @@ from tests.test_r6b_dispatcher import (
 from tests.test_r6b_dispatcher import (
     dispatch_fixture as base_dispatch_fixture,  # noqa: F401
 )
-
 
 pytestmark = pytest.mark.isolated_db
 

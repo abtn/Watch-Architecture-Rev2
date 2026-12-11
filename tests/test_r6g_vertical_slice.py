@@ -1,6 +1,6 @@
 """R6-G integrated vertical slice from Strategy through canonical Team Experience."""
 
-from __future__ import annotations  # noqa: I001
+from __future__ import annotations
 
 import hashlib
 import json
@@ -54,7 +54,6 @@ from tests.test_experience_distiller import (
 from tests.test_r6b_dispatcher import FakeFetcher
 from tests.test_strategy_proposer import _FakeGenerationProvider
 from tests.test_team_experience import FakeEmbeddingProvider
-
 
 pytestmark = pytest.mark.isolated_db
 

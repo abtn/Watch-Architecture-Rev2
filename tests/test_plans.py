@@ -36,7 +36,6 @@ from core.strategy import StrategyService
 from core.strategy_proposal import FakeStrategyWorker, StrategyContext, StrategyProposal
 from core.task_runtime import TaskNotEligible, TaskRuntime, TerminalObservation
 
-
 pytestmark = pytest.mark.isolated_db
 
 
