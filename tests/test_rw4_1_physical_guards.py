@@ -320,6 +320,7 @@ def test_signal_disposition_valid_rows_stamp_database_time(
                 session, rw41_graph.signal.domain, "duplicate-target"
             ).id
     with database_engine.begin() as connection:
+        db_before = connection.scalar(text("SELECT clock_timestamp()"))
         _insert_disposition(
             connection,
             rw41_graph,
@@ -328,8 +329,6 @@ def test_signal_disposition_valid_rows_stamp_database_time(
             duplicate_of_signal_id=duplicate_id,
             reason_code=reason_code,
         )
-    with database_engine.connect() as connection:
-        db_before = connection.scalar(text("SELECT clock_timestamp()"))
         created_at = connection.scalar(
             text(
                 "SELECT created_at FROM public.signal_dispositions "
