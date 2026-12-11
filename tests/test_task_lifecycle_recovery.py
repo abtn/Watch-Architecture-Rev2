@@ -26,6 +26,8 @@ _STARTED_AT = datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc)
 # Strictly older than the 60-second interruption age.
 _STALE_NOW = _STARTED_AT + timedelta(seconds=61)
 
+pytestmark = pytest.mark.isolated_db
+
 
 @pytest.fixture
 def running_task(session_factory: sessionmaker[Session]) -> Iterator[dict[str, UUID]]:

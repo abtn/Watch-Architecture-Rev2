@@ -89,6 +89,8 @@ from core.world_memory import HypothesisCreateProposal, OperatorUpdateRequest
 _CONTENT = b"Market report: supply increased by 5 percent."
 _QUOTE = "supply increased by 5 percent"
 
+pytestmark = pytest.mark.isolated_db
+
 
 @dataclass(frozen=True)
 class Fixture:

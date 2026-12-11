@@ -574,6 +574,16 @@ def test_real_0016_migration_blocks_legacy_projection_until_application_rebuild(
         pre_0016_schema.team_id, "Projection migration fixture"
     ) == ()
 
+    # The 0016 migration is intentionally tested before the 0021 Event ORM
+    # column exists. Add that nullable application-mapping field only after
+    # asserting the legacy projection state, so current ORM reads can exercise
+    # the application rebuild without running the public-only 0021 cutover in
+    # this schema-scoped migration sandbox.
+    with pre_0016_schema.engine.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE events ADD COLUMN intake_witness_version SMALLINT")
+        )
+
     with session_factory() as session:
         item = session.get(KnowledgeItem, pre_0016_schema.item_id)
         assert item is not None and item.review_after is not None

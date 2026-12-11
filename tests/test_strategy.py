@@ -29,6 +29,8 @@ from core.strategy_proposal import (
     Workstream,
 )
 
+pytestmark = pytest.mark.isolated_db
+
 
 @pytest.fixture
 def strategy_task(session_factory: sessionmaker[Session]) -> Iterator[UUID]:

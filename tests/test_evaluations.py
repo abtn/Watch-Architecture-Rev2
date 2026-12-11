@@ -32,6 +32,8 @@ from core.models import (
 from core.snapshot_store import SnapshotStore
 from core.task_runtime import TaskNotFinalizable, TaskRuntime, TerminalObservation
 
+pytestmark = pytest.mark.isolated_db
+
 
 @pytest.fixture
 def evaluation_context(session_factory: sessionmaker[Session],
