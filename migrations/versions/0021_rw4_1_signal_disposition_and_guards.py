@@ -1089,6 +1089,14 @@ def upgrade() -> None:
     )
 
     _assert_watch_owner(connection)
+
+    # The explicitly required revision identifier exceeds Alembic's default
+    # VARCHAR(32) version_num column. Widen it before Alembic records this head.
+    connection.exec_driver_sql(
+        "ALTER TABLE public.alembic_version "
+        "ALTER COLUMN version_num TYPE VARCHAR(64)"
+    )
+
     _assert_existing_relations(connection)
     _assert_topology(connection)
 
