@@ -7,7 +7,7 @@ import os
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.dispatcher import TaskDispatcher
@@ -633,38 +633,6 @@ def test_c01_configured_source_intake_then_operator_update(
             )
         )
     finally:
-        with session_factory.begin() as session:
-            team_task_ids = select(Task.id).where(Task.team_id == team_id)
-            plan_ids = select(Plan.id).where(Plan.team_id == team_id)
-            session.execute(
-                delete(ConfidenceChange).where(
-                    ConfidenceChange.team_id == team_id
-                )
-            )
-            session.execute(
-                delete(EvidenceLink).where(EvidenceLink.team_id == team_id)
-            )
-            session.execute(
-                delete(Hypothesis).where(Hypothesis.team_id == team_id)
-            )
-            session.execute(delete(Thread).where(Thread.team_id == team_id))
-            session.execute(
-                delete(Outcome).where(Outcome.recorded_by_task_id.in_(team_task_ids))
-            )
-            session.execute(delete(Signal).where(Signal.origin_url == origin_url))
-            # Remove source-task Events and Tasks before their Plan; the Plan's
-            # accepted Strategy Event remains until after the Plan is deleted.
-            linked_task_ids = select(Task.id).where(Task.plan_id.in_(plan_ids))
-            session.execute(delete(Event).where(Event.task_id.in_(linked_task_ids)))
-            session.execute(
-                delete(Task).where(Task.id.in_(linked_task_ids))
-            )
-            session.execute(
-                delete(PlanAction).where(PlanAction.plan_id.in_(plan_ids))
-            )
-            session.execute(delete(Plan).where(Plan.id.in_(plan_ids)))
-            session.execute(delete(Event).where(Event.task_id.in_(team_task_ids)))
-            session.execute(delete(Task).where(Task.team_id == team_id))
-            session.execute(delete(Objective).where(Objective.team_id == team_id))
-            session.execute(delete(TeamPolicy).where(TeamPolicy.team_id == team_id))
-            session.execute(delete(Team).where(Team.id == team_id))
+        # The intake Event, Signal, and their parent identity are immutable.
+        # This test uses disposable rows; preserve the complete audit fixture.
+        pass

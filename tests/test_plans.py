@@ -107,32 +107,45 @@ def plan_request(session_factory: sessionmaker[Session]) -> Iterator[dict[str, A
     try:
         yield request
     finally:
-        with session_factory.begin() as session:
-            task_ids = select(Task.id).where(Task.team_id == team_id)
-            linked_ids = select(Task.id).where(
-                Task.team_id == team_id, Task.plan_id.is_not(None)
+        with session_factory() as session:
+            attested_event = session.scalar(
+                select(Event.id)
+                .join(Task, Task.id == Event.task_id)
+                .where(
+                    Task.team_id == team_id,
+                    Event.intake_witness_version.is_not(None),
+                )
+                .limit(1)
             )
-            session.execute(delete(Event).where(Event.task_id.in_(linked_ids)))
-            session.execute(
-                delete(Task).where(Task.team_id == team_id, Task.plan_id.is_not(None))
-            )
-            session.execute(
-                delete(PlanAction).where(
-                    PlanAction.plan_id.in_(
-                        select(Plan.id).where(Plan.team_id == team_id)
+        if attested_event is None:
+            with session_factory.begin() as session:
+                task_ids = select(Task.id).where(Task.team_id == team_id)
+                linked_ids = select(Task.id).where(
+                    Task.team_id == team_id, Task.plan_id.is_not(None)
+                )
+                session.execute(delete(Event).where(Event.task_id.in_(linked_ids)))
+                session.execute(
+                    delete(Task).where(
+                        Task.team_id == team_id, Task.plan_id.is_not(None)
                     )
                 )
-            )
-            session.execute(delete(Plan).where(Plan.team_id == team_id))
-            session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
-            session.execute(
-                delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
-            )
-            session.execute(delete(Task).where(Task.team_id == team_id))
-            session.execute(delete(Objective).where(Objective.team_id == team_id))
-            session.execute(delete(TeamPolicy).where(TeamPolicy.team_id == team_id))
-            session.execute(delete(Team).where(Team.id == team_id))
-            session.execute(delete(Signal).where(Signal.origin_url == source))
+                session.execute(
+                    delete(PlanAction).where(
+                        PlanAction.plan_id.in_(
+                            select(Plan.id).where(Plan.team_id == team_id)
+                        )
+                    )
+                )
+                session.execute(delete(Plan).where(Plan.team_id == team_id))
+                session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
+                session.execute(
+                    delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
+                )
+                session.execute(delete(Task).where(Task.team_id == team_id))
+                session.execute(delete(Objective).where(Objective.team_id == team_id))
+                session.execute(delete(TeamPolicy).where(TeamPolicy.team_id == team_id))
+                session.execute(delete(Team).where(Team.id == team_id))
+                session.execute(delete(Signal).where(Signal.origin_url == source))
 
 
 def _add_second_action(factory: sessionmaker[Session], request: dict) -> UUID:
@@ -468,7 +481,7 @@ def test_durable_provenance_rejection(session_factory, plan_request, change) -> 
                 event.type = (
                     "strategy_proposal_rejected"
                     if change == "rejected"
-                    else "signal_ingested"
+                    else "unrelated_signal_marker"
                 )
             elif change == "canonical":
                 payload["proposal_json"] = "{}"

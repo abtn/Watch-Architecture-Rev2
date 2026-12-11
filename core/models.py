@@ -9,10 +9,13 @@ import sqlalchemy as sa
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
+    FetchedValue,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Numeric,
+    PrimaryKeyConstraint,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -280,6 +283,9 @@ class Event(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
+    )
+    intake_witness_version: Mapped[int | None] = mapped_column(
+        SmallInteger, FetchedValue(), nullable=True
     )
 
 
@@ -1813,3 +1819,122 @@ class KnowledgeLifecycleAssessment(Base):
         DateTime(timezone=True), nullable=False
     )
     payload_hash: Mapped[str] = mapped_column(String(71), nullable=False)
+
+
+class SignalDisposition(Base):
+    """Immutable physical record of one Signal triage disposition."""
+
+    __tablename__ = "signal_dispositions"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_signal_dispositions"),
+        UniqueConstraint(
+            "team_id",
+            "signal_id",
+            name="uq_signal_dispositions_team_signal",
+        ),
+        CheckConstraint(
+            "disposition IN ('matched', 'duplicate', 'deferred')",
+            name="ck_signal_dispositions_disposition",
+        ),
+        CheckConstraint(
+            "("
+            "disposition = 'matched' AND thread_id IS NOT NULL "
+            "AND duplicate_of_signal_id IS NULL AND reason_code IS NULL"
+            ") OR ("
+            "disposition = 'duplicate' AND thread_id IS NULL "
+            "AND duplicate_of_signal_id IS NOT NULL AND reason_code IS NULL"
+            ") OR ("
+            "disposition = 'deferred' AND thread_id IS NULL "
+            "AND duplicate_of_signal_id IS NULL AND reason_code IS NOT NULL"
+            ")",
+            name="ck_signal_dispositions_reference_matrix",
+        ),
+        CheckConstraint(
+            "identity_version = 'triage_identity_v1'",
+            name="ck_signal_dispositions_identity_version",
+        ),
+        CheckConstraint(
+            "duplicate_of_signal_id IS NULL "
+            "OR duplicate_of_signal_id <> signal_id",
+            name="ck_signal_dispositions_not_self_duplicate",
+        ),
+        CheckConstraint(
+            "("
+            "disposition = 'deferred' AND reason_code IS NOT NULL "
+            "AND reason_code IN ("
+            "'no_eligible_thread', 'ambiguous_thread_match', "
+            "'insufficient_evidence', 'no_compatible_evidence', "
+            "'evidence_limit_exceeded', "
+            "'dormant_thread_requires_reactivation'"
+            ")"
+            ") OR ("
+            "disposition IN ('matched', 'duplicate') AND reason_code IS NULL"
+            ")",
+            name="ck_signal_dispositions_deferred_reason",
+        ),
+        ForeignKeyConstraint(
+            ["team_id"],
+            ["teams.id"],
+            name="fk_signal_dispositions_team",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
+        ForeignKeyConstraint(
+            ["signal_id"],
+            ["signals.id"],
+            name="fk_signal_dispositions_signal",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
+        ForeignKeyConstraint(
+            ["duplicate_of_signal_id"],
+            ["signals.id"],
+            name="fk_signal_dispositions_duplicate_signal",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
+        ForeignKeyConstraint(
+            ["thread_id", "team_id"],
+            ["threads.id", "threads.team_id"],
+            name="fk_signal_dispositions_thread_team",
+            match="SIMPLE",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
+        Index("ix_signal_dispositions_signal_id", "signal_id"),
+        Index(
+            "ix_signal_dispositions_duplicate_of_signal_id",
+            "duplicate_of_signal_id",
+            postgresql_where=sa.text("duplicate_of_signal_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_signal_dispositions_thread_id_team_id",
+            "thread_id",
+            "team_id",
+            postgresql_where=sa.text("thread_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_signal_dispositions_decided_by_task_identity",
+            "decided_by_task_id",
+            "team_id",
+            "signal_id",
+            "identity_version",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    team_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    signal_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    disposition: Mapped[str] = mapped_column(String, nullable=False)
+    thread_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    duplicate_of_signal_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    reason_code: Mapped[str | None] = mapped_column(String)
+    decided_by_task_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    identity_version: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=FetchedValue(), nullable=False
+    )

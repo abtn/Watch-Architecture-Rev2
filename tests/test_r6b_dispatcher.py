@@ -295,20 +295,33 @@ def dispatch_fixture(
             session.execute(
                 delete(Outcome).where(Outcome.recorded_by_task_id == task_id)
             )
-            # Events and the Task must be removed before its optional Signal FK.
-            session.execute(delete(Event).where(Event.task_id == task_id))
-            session.execute(delete(Task).where(Task.id == task_id))
-            if signal_id is not None:
-                session.execute(delete(Signal).where(Signal.id == signal_id))
-            session.execute(delete(Signal).where(Signal.origin_url == origin_url))
-            session.execute(delete(PlanAction).where(PlanAction.plan_id == plan_id))
-            # The Plan references its accepted Event, so the Plan goes first.
-            session.execute(delete(Plan).where(Plan.id == plan_id))
-            session.execute(delete(Event).where(Event.task_id == owner_id))
-            session.execute(delete(Task).where(Task.id == owner_id))
-            session.execute(delete(Objective).where(Objective.id == objective_id))
-            session.execute(delete(TeamPolicy).where(TeamPolicy.id == policy_id))
-            session.execute(delete(Team).where(Team.id == team_id))
+            attested_event = session.scalar(
+                select(Event.id)
+                .where(
+                    Event.task_id == task_id,
+                    Event.intake_witness_version.is_not(None),
+                )
+                .limit(1)
+            )
+            if attested_event is None:
+                # Remove only fixtures that never committed intake history.
+                session.execute(delete(Event).where(Event.task_id == task_id))
+                session.execute(delete(Task).where(Task.id == task_id))
+                if signal_id is not None:
+                    session.execute(delete(Signal).where(Signal.id == signal_id))
+                session.execute(
+                    delete(Signal).where(Signal.origin_url == origin_url)
+                )
+                session.execute(delete(PlanAction).where(PlanAction.plan_id == plan_id))
+                # The Plan references its accepted Event, so it goes first.
+                session.execute(delete(Plan).where(Plan.id == plan_id))
+                session.execute(delete(Event).where(Event.task_id == owner_id))
+                session.execute(delete(Task).where(Task.id == owner_id))
+                session.execute(
+                    delete(Objective).where(Objective.id == objective_id)
+                )
+                session.execute(delete(TeamPolicy).where(TeamPolicy.id == policy_id))
+                session.execute(delete(Team).where(Team.id == team_id))
 
 
 def _dispatcher(

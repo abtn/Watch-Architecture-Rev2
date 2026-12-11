@@ -7,7 +7,7 @@ import json
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.context_assembly import TaskContextAssembler
@@ -662,91 +662,6 @@ def test_r6g_integrated_strategy_ingestion_evaluation_and_team_experience(
         )
 
     finally:
-        with session_factory.begin() as session:
-            team_task_ids = list(
-                session.scalars(select(Task.id).where(Task.team_id == team_id))
-            )
-            task_id_set = set(team_task_ids)
-            plan_ids = list(
-                session.scalars(select(Plan.id).where(Plan.team_id == team_id))
-            )
-            signal_ids = list(
-                session.scalars(
-                    select(Signal.id).where(
-                        Signal.origin_url.in_(
-                            [baseline_url, *(url for url, _ in source_urls)]
-                        )
-                    )
-                )
-            )
-
-            session.execute(
-                delete(EvidenceLink).where(EvidenceLink.team_id == team_id)
-            )
-            session.execute(
-                delete(TeamExperienceChunk).where(
-                    TeamExperienceChunk.team_id == team_id
-                )
-            )
-            session.execute(
-                delete(TeamExperienceIndexState).where(
-                    TeamExperienceIndexState.team_id == team_id
-                )
-            )
-            session.execute(
-                delete(KnowledgeItem).where(KnowledgeItem.team_id == team_id)
-            )
-            session.execute(
-                delete(KnowledgeQualityAssessment).where(
-                    KnowledgeQualityAssessment.team_id == team_id
-                )
-            )
-            session.execute(
-                delete(LearningChange).where(LearningChange.team_id == team_id)
-            )
-            session.execute(
-                delete(Evaluation).where(Evaluation.team_id == team_id)
-            )
-            session.execute(
-                delete(TaskGenerationCharge).where(
-                    TaskGenerationCharge.task_id.in_(task_id_set)
-                )
-            )
-            session.execute(
-                delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_id_set))
-            )
-
-            if plan_ids:
-                plan_task_ids = list(
-                    session.scalars(
-                        select(Task.id).where(Task.plan_id.in_(plan_ids))
-                    )
-                )
-                if plan_task_ids:
-                    session.execute(
-                        delete(Event).where(Event.task_id.in_(plan_task_ids))
-                    )
-                    session.execute(
-                        delete(Task).where(Task.id.in_(plan_task_ids))
-                    )
-                session.execute(
-                    delete(PlanAction).where(PlanAction.plan_id.in_(plan_ids))
-                )
-                session.execute(delete(Plan).where(Plan.id.in_(plan_ids)))
-
-            session.execute(delete(Event).where(Event.task_id.in_(task_id_set)))
-            session.execute(delete(Task).where(Task.id.in_(task_id_set)))
-            session.execute(
-                delete(Objective).where(Objective.team_id == team_id)
-            )
-            if signal_ids:
-                session.execute(
-                    delete(KnowledgeChunk).where(
-                        KnowledgeChunk.signal_id.in_(signal_ids)
-                    )
-                )
-                session.execute(delete(Signal).where(Signal.id.in_(signal_ids)))
-            session.execute(
-                delete(TeamPolicy).where(TeamPolicy.team_id == team_id)
-            )
-            session.execute(delete(Team).where(Team.id == team_id))
+        # Intake Events and their Signal, Task, Team lineage are append-only
+        # after RW4-1 attestation; preserve this disposable integration context.
+        pass
