@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from conftest import IngestionPrerequisites, make_proposal
-from sqlalchemy import Engine, delete, func, select, text
+from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -22,6 +22,9 @@ from core.ingestion import (
 )
 from core.models import Event, Signal, Task, Team, TeamPolicy
 from core.snapshot_store import SnapshotStore
+
+
+pytestmark = pytest.mark.isolated_db
 
 
 @pytest.fixture
@@ -69,30 +72,7 @@ def prerequisites(
                 },
             )
         )
-    try:
-        yield prerequisite
-    finally:
-        with session_factory() as session:
-            attested_event = session.scalar(
-                select(Event.id)
-                .join(Task, Task.id == Event.task_id)
-                .where(
-                    Task.team_id == team_id,
-                    Event.intake_witness_version.is_not(None),
-                )
-                .limit(1)
-            )
-        if attested_event is None:
-            with session_factory.begin() as session:
-                session.execute(delete(Event).where(Event.task_id == task_id))
-                session.execute(
-                    delete(Signal).where(Signal.origin_url == origin_url)
-                )
-                session.execute(delete(Task).where(Task.id == task_id))
-                session.execute(
-                    delete(TeamPolicy).where(TeamPolicy.id == policy_id)
-                )
-                session.execute(delete(Team).where(Team.id == team_id))
+    yield prerequisite
 
 
 @pytest.fixture
@@ -117,20 +97,7 @@ def unrelated_task(
                 },
             )
         )
-    try:
-        yield task_id
-    finally:
-        with session_factory() as session:
-            attested_event = session.scalar(
-                select(Event.id).where(
-                    Event.task_id == task_id,
-                    Event.intake_witness_version.is_not(None),
-                )
-            )
-        if attested_event is None:
-            with session_factory.begin() as session:
-                session.execute(delete(Event).where(Event.task_id == task_id))
-                session.execute(delete(Task).where(Task.id == task_id))
+    yield task_id
 
 
 def _service(

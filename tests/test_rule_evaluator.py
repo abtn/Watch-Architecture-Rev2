@@ -24,6 +24,9 @@ from tests.test_r6b_dispatcher import (
 )
 
 
+pytestmark = pytest.mark.isolated_db
+
+
 @pytest.fixture
 def dispatch_fixture(base_dispatch_fixture: DispatchFixture) -> DispatchFixture:  # noqa: F811
     return base_dispatch_fixture

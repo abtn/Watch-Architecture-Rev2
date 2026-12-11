@@ -38,6 +38,9 @@ from core.strategy_proposal import FakeStrategyWorker, StrategyContext, Strategy
 from core.task_runtime import TaskNotEligible, TaskRuntime, TerminalObservation
 
 
+pytestmark = pytest.mark.isolated_db
+
+
 @pytest.fixture
 def plan_request(session_factory: sessionmaker[Session]) -> Iterator[dict[str, Any]]:
     team_id, objective_id, strategy_id, create_id = (uuid4() for _ in range(4))
@@ -104,48 +107,7 @@ def plan_request(session_factory: sessionmaker[Session]) -> Iterator[dict[str, A
             objective_id=objective_id,
             team_id=team_id,
         )
-    try:
-        yield request
-    finally:
-        with session_factory() as session:
-            attested_event = session.scalar(
-                select(Event.id)
-                .join(Task, Task.id == Event.task_id)
-                .where(
-                    Task.team_id == team_id,
-                    Event.intake_witness_version.is_not(None),
-                )
-                .limit(1)
-            )
-        if attested_event is None:
-            with session_factory.begin() as session:
-                task_ids = select(Task.id).where(Task.team_id == team_id)
-                linked_ids = select(Task.id).where(
-                    Task.team_id == team_id, Task.plan_id.is_not(None)
-                )
-                session.execute(delete(Event).where(Event.task_id.in_(linked_ids)))
-                session.execute(
-                    delete(Task).where(
-                        Task.team_id == team_id, Task.plan_id.is_not(None)
-                    )
-                )
-                session.execute(
-                    delete(PlanAction).where(
-                        PlanAction.plan_id.in_(
-                            select(Plan.id).where(Plan.team_id == team_id)
-                        )
-                    )
-                )
-                session.execute(delete(Plan).where(Plan.team_id == team_id))
-                session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
-                session.execute(
-                    delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
-                )
-                session.execute(delete(Task).where(Task.team_id == team_id))
-                session.execute(delete(Objective).where(Objective.team_id == team_id))
-                session.execute(delete(TeamPolicy).where(TeamPolicy.team_id == team_id))
-                session.execute(delete(Team).where(Team.id == team_id))
-                session.execute(delete(Signal).where(Signal.origin_url == source))
+    yield request
 
 
 def _add_second_action(factory: sessionmaker[Session], request: dict) -> UUID:

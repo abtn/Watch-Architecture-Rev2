@@ -12,11 +12,132 @@ import pytest
 from _database_config import resolve_test_database_url
 from network_isolation import install_loopback_only_network_guard
 from sqlalchemy import Engine, create_engine, delete, event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.ingestion import IngestionProposal
 from core.models import Event, Objective, Signal, Task, Team, TeamPolicy
 from core.snapshot_store import SnapshotStore
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        "isolated_db: run against a fresh PostgreSQL database cloned per test",
+    )
+
+
+def _uses_isolated_db(request: pytest.FixtureRequest) -> bool:
+    return request.node.get_closest_marker("isolated_db") is not None
+
+
+def _maintenance_database_engine(base_database_url: str) -> Engine:
+    admin_url_text = os.environ.get("DATABASE_ADMIN_URL", base_database_url)
+    try:
+        base_url = make_url(base_database_url)
+        admin_url = make_url(admin_url_text)
+    except Exception as exc:
+        raise pytest.UsageError(
+            "Invalid PostgreSQL database administration URL"
+        ) from exc
+    if (
+        admin_url.get_backend_name() != "postgresql"
+        or (admin_url.host, admin_url.port) != (base_url.host, base_url.port)
+    ):
+        raise pytest.UsageError(
+            "DATABASE_ADMIN_URL must target the same PostgreSQL server as "
+            "TEST_DATABASE_URL"
+        )
+    return create_engine(
+        admin_url.set(database="postgres"),
+        isolation_level="AUTOCOMMIT",
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_db_template() -> Iterator[str | None]:
+    """Snapshot the disposable test database before any test mutates it."""
+    try:
+        base_database_url = resolve_test_database_url(os.environ)
+    except ValueError:
+        yield None
+        return
+    base_database = make_url(base_database_url).database
+    if base_database is None:
+        raise pytest.UsageError("TEST_DATABASE_URL must name a disposable database")
+
+    template_name = f"watch_test_template_{uuid4().hex}"
+    admin_engine = _maintenance_database_engine(base_database_url)
+    preparer = admin_engine.dialect.identifier_preparer
+    quoted_template = preparer.quote_identifier(template_name)
+    quoted_base = preparer.quote_identifier(base_database)
+    try:
+        with admin_engine.connect() as connection:
+            connection.exec_driver_sql(
+                f"CREATE DATABASE {quoted_template} TEMPLATE {quoted_base}"
+            )
+        yield template_name
+    finally:
+        try:
+            with admin_engine.connect() as connection:
+                connection.exec_driver_sql(
+                    f"DROP DATABASE IF EXISTS {quoted_template} WITH (FORCE)"
+                )
+        finally:
+            admin_engine.dispose()
+
+
+@pytest.fixture
+def isolated_db(
+    request: pytest.FixtureRequest,
+    isolated_db_template: str | None,
+) -> Iterator[str | None]:
+    """Clone a fresh test database only for explicitly marked modules."""
+    if not _uses_isolated_db(request):
+        yield None
+        return
+    if isolated_db_template is None:
+        raise pytest.UsageError(
+            "TEST_DATABASE_URL is required for isolated_db tests"
+        )
+
+    try:
+        base_database_url = resolve_test_database_url(os.environ)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+    database_name = f"watch_test_iso_{uuid4().hex}"
+    admin_engine = _maintenance_database_engine(base_database_url)
+    preparer = admin_engine.dialect.identifier_preparer
+    quoted_database = preparer.quote_identifier(database_name)
+    quoted_template = preparer.quote_identifier(isolated_db_template)
+    try:
+        with admin_engine.connect() as connection:
+            connection.exec_driver_sql(
+                f"CREATE DATABASE {quoted_database} TEMPLATE {quoted_template}"
+            )
+            roles = connection.scalars(
+                text(
+                    "SELECT rolname FROM pg_roles "
+                    "WHERE rolname IN "
+                    "('watch_migrator', 'watch_runtime', 'watch_test_app') "
+                    "ORDER BY rolname"
+                )
+            ).all()
+            for role_name in roles:
+                quoted_role = preparer.quote_identifier(role_name)
+                connection.exec_driver_sql(
+                    f"GRANT CONNECT ON DATABASE {quoted_database} TO {quoted_role}"
+                )
+        yield database_name
+    finally:
+        try:
+            with admin_engine.connect() as connection:
+                connection.exec_driver_sql(
+                    f"DROP DATABASE IF EXISTS {quoted_database} WITH (FORCE)"
+                )
+        finally:
+            admin_engine.dispose()
 
 
 @dataclass(frozen=True)
@@ -40,14 +161,16 @@ class ObjectivePrerequisites:
 
 
 @pytest.fixture
-def database_engine() -> Iterator[Engine]:
+def database_engine(isolated_db: str | None) -> Iterator[Engine]:
     try:
         database_url = resolve_test_database_url(os.environ)
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
+    if isolated_db is not None:
+        database_url = make_url(database_url).set(database=isolated_db)
     engine = create_engine(database_url)
-    with engine.connect():
-        pass
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
     try:
         yield engine
     finally:
@@ -60,7 +183,7 @@ def session_factory(database_engine: Engine) -> sessionmaker[Session]:
 
 
 @pytest.fixture
-def application_database_engine() -> Iterator[Engine]:
+def application_database_engine(isolated_db: str | None) -> Iterator[Engine]:
     application_url = os.environ.get("WATCH_TEST_APP_DATABASE_URL")
     if not application_url:
         pytest.skip("WATCH_TEST_APP_DATABASE_URL is not configured")
@@ -70,6 +193,8 @@ def application_database_engine() -> Iterator[Engine]:
         )
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
+    if isolated_db is not None:
+        database_url = make_url(database_url).set(database=isolated_db)
     engine = create_engine(database_url)
     try:
         with engine.connect() as connection:
@@ -158,6 +283,7 @@ def snapshot_store(tmp_path: Path) -> SnapshotStore:
 
 @pytest.fixture
 def prerequisites(
+    request: pytest.FixtureRequest,
     session_factory: sessionmaker[Session],
 ) -> Iterator[IngestionPrerequisites]:
     team_id = uuid4()
@@ -211,16 +337,18 @@ def prerequisites(
     try:
         yield prerequisite
     finally:
-        with session_factory.begin() as session:
-            session.execute(delete(Event).where(Event.task_id == task_id))
-            session.execute(delete(Signal).where(Signal.origin_url == origin_url))
-            session.execute(delete(Task).where(Task.id == task_id))
-            session.execute(delete(TeamPolicy).where(TeamPolicy.id == policy_id))
-            session.execute(delete(Team).where(Team.id == team_id))
+        if not _uses_isolated_db(request):
+            with session_factory.begin() as session:
+                session.execute(delete(Event).where(Event.task_id == task_id))
+                session.execute(delete(Signal).where(Signal.origin_url == origin_url))
+                session.execute(delete(Task).where(Task.id == task_id))
+                session.execute(delete(TeamPolicy).where(TeamPolicy.id == policy_id))
+                session.execute(delete(Team).where(Team.id == team_id))
 
 
 @pytest.fixture
 def objective_prerequisites(
+    request: pytest.FixtureRequest,
     session_factory: sessionmaker[Session],
 ) -> Iterator[ObjectivePrerequisites]:
     (
@@ -283,17 +411,20 @@ def objective_prerequisites(
     try:
         yield prerequisites
     finally:
-        with session_factory.begin() as session:
-            task_ids = [create_task_id, transition_task_id, conflict_task_id]
-            session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
-            session.execute(delete(Task).where(Task.id.in_(task_ids)))
-            session.execute(delete(Objective).where(Objective.team_id == team_id))
-            session.execute(
-                delete(TeamPolicy).where(
-                    TeamPolicy.id.in_([policy_id, other_policy_id])
+        if not _uses_isolated_db(request):
+            with session_factory.begin() as session:
+                task_ids = [create_task_id, transition_task_id, conflict_task_id]
+                session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
+                session.execute(delete(Task).where(Task.id.in_(task_ids)))
+                session.execute(delete(Objective).where(Objective.team_id == team_id))
+                session.execute(
+                    delete(TeamPolicy).where(
+                        TeamPolicy.id.in_([policy_id, other_policy_id])
+                    )
                 )
-            )
-            session.execute(delete(Team).where(Team.id.in_([team_id, other_team_id])))
+                session.execute(
+                    delete(Team).where(Team.id.in_([team_id, other_team_id]))
+                )
 
 
 def make_proposal(
@@ -322,6 +453,7 @@ def make_proposal(
 
 @pytest.fixture
 def unrelated_task(
+    request: pytest.FixtureRequest,
     session_factory: sessionmaker[Session],
     prerequisites: IngestionPrerequisites,
 ) -> Iterator[UUID]:
@@ -345,6 +477,7 @@ def unrelated_task(
     try:
         yield task_id
     finally:
-        with session_factory.begin() as session:
-            session.execute(delete(Event).where(Event.task_id == task_id))
-            session.execute(delete(Task).where(Task.id == task_id))
+        if not _uses_isolated_db(request):
+            with session_factory.begin() as session:
+                session.execute(delete(Event).where(Event.task_id == task_id))
+                session.execute(delete(Task).where(Task.id == task_id))

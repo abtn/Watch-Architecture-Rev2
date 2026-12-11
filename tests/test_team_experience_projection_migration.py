@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -28,7 +29,6 @@ from core.knowledge_index import (
 )
 from core.learning_history import KNOWLEDGE_CONTENT_HASH_SCHEME
 from core.models import (
-    Event,
     KnowledgeItem,
     LearningChange,
     Outcome,
@@ -90,6 +90,7 @@ def pre_0016_schema(
     observation_ref, observation_hash = snapshot_store.put(
         b'{"result_category":"success_learning_change_accepted"}'
     )
+    legacy_events: list[tuple[UUID, UUID, str, dict[str, object], datetime]] = []
     with session_factory.begin() as session:
         for current_team_id, current_item_id, current_change_id in (
             (team_id, item_id, learning_change_id),
@@ -133,24 +134,24 @@ def pre_0016_schema(
                     recorded_by_task_id=approval_task.id,
                 )
             )
-            session.add_all(
+            legacy_events.extend(
                 [
-                    Event(
-                        id=uuid4(),
-                        task_id=approval_task.id,
-                        type="task_started",
-                        payload={
+                    (
+                        uuid4(),
+                        approval_task.id,
+                        "task_started",
+                        {
                             "from_status": "pending",
                             "to_status": "running",
                             "attempt_count": 1,
                         },
-                        created_at=approval_task.created_at,
+                        approval_task.created_at,
                     ),
-                    Event(
-                        id=uuid4(),
-                        task_id=approval_task.id,
-                        type="learning_change_accepted",
-                        payload={
+                    (
+                        uuid4(),
+                        approval_task.id,
+                        "learning_change_accepted",
+                        {
                             "schema_version": 1,
                             "learning_change_id": str(change.id),
                             "operation": change.operation,
@@ -164,13 +165,13 @@ def pre_0016_schema(
                             "knowledge_item_id": str(current_item_id),
                             "knowledge_item_version": 1,
                         },
-                        created_at=change.committed_at,
+                        change.committed_at,
                     ),
-                    Event(
-                        id=uuid4(),
-                        task_id=approval_task.id,
-                        type="task_completed",
-                        payload={
+                    (
+                        uuid4(),
+                        approval_task.id,
+                        "task_completed",
+                        {
                             "from_status": "running",
                             "to_status": "done",
                             "attempt_count": 1,
@@ -181,12 +182,38 @@ def pre_0016_schema(
                             "observation_hash": observation_hash,
                             "learning_change_id": str(change.id),
                         },
-                        created_at=change.committed_at,
+                        change.committed_at,
                     ),
                 ]
             )
 
     with pre_0015_schema.engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO events (id, task_id, type, payload, created_at)
+                VALUES (
+                    :id, :task_id, :type, CAST(:payload AS jsonb), :created_at
+                )
+                """
+            ),
+            [
+                {
+                    "id": event_id,
+                    "task_id": task_id,
+                    "type": event_type,
+                    "payload": json.dumps(payload),
+                    "created_at": event_created_at,
+                }
+                for (
+                    event_id,
+                    task_id,
+                    event_type,
+                    payload,
+                    event_created_at,
+                ) in legacy_events
+            ],
+        )
         connection.execute(
             text(
                 """

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.dispatcher import TaskDispatcher
@@ -19,10 +19,8 @@ from core.experience_distiller import (
     ExperienceDistillerError,
 )
 from core.models import (
-    Evaluation,
     Event,
     EvidenceLink,
-    Outcome,
     PlanAction,
     Signal,
     Task,
@@ -37,6 +35,9 @@ from tests.test_r6b_dispatcher import (
 from tests.test_r6b_dispatcher import (
     dispatch_fixture as base_dispatch_fixture,  # noqa: F401
 )
+
+
+pytestmark = pytest.mark.isolated_db
 
 
 @pytest.fixture
@@ -215,190 +216,119 @@ def test_failed_source_case_uses_v2_without_mutating_canonical_evidence(
         )
 
     source_task_ids = [dispatch_fixture.task_id, task_b, task_c]
-    extra_evaluation_task_ids: list[UUID] = []
-    try:
-        cases = [
-            (
-                dispatch_fixture.task_id,
-                FakeFetcher(),
+    cases = [
+        (
+            dispatch_fixture.task_id,
+            FakeFetcher(),
+        ),
+        (
+            task_b,
+            FakeFetcher(content_b),
+        ),
+        (
+            task_c,
+            FakeFetcher(
+                error=SourceFetchError(
+                    "source_forbidden", retryable=False
+                )
             ),
-            (
-                task_b,
-                FakeFetcher(content_b),
-            ),
-            (
-                task_c,
-                FakeFetcher(
-                    error=SourceFetchError(
-                        "source_forbidden", retryable=False
-                    )
-                ),
-            ),
-        ]
-        for source_task_id, fetcher in cases:
-            result = TaskDispatcher(
-                session_factory, snapshot_store, fetcher
-            ).dispatch(source_task_id)
-            assert result.outcome_id is not None
+        ),
+    ]
+    for source_task_id, fetcher in cases:
+        result = TaskDispatcher(
+            session_factory, snapshot_store, fetcher
+        ).dispatch(source_task_id)
+        assert result.outcome_id is not None
 
-        requests = _evaluation_requests(session_factory, source_task_ids)
-        extra_evaluation_task_ids = list(requests.values())
-        runner = RuleEvaluationTaskRunner(session_factory, snapshot_store)
-        evaluation_ids: list[UUID] = []
-        for source_task_id in source_task_ids:
-            run = runner.run(requests[source_task_id])
-            assert run.status == "done"
-            assert run.evaluation_id is not None
-            evaluation_ids.append(run.evaluation_id)
+    requests = _evaluation_requests(session_factory, source_task_ids)
+    runner = RuleEvaluationTaskRunner(session_factory, snapshot_store)
+    evaluation_ids: list[UUID] = []
+    for source_task_id in source_task_ids:
+        run = runner.run(requests[source_task_id])
+        assert run.status == "done"
+        assert run.evaluation_id is not None
+        evaluation_ids.append(run.evaluation_id)
 
-        distiller = ExperienceDistiller(session_factory, snapshot_store)
-        pack = distiller.build_evidence_pack(
-            distillation_task_id, evaluation_ids
-        )
-        replay = distiller.build_evidence_pack(
-            distillation_task_id, list(reversed(evaluation_ids))
-        )
+    distiller = ExperienceDistiller(session_factory, snapshot_store)
+    pack = distiller.build_evidence_pack(
+        distillation_task_id, evaluation_ids
+    )
+    replay = distiller.build_evidence_pack(
+        distillation_task_id, list(reversed(evaluation_ids))
+    )
 
-        assert pack.document["schema_version"] == "r6g-experience-evidence-pack-v2"
-        assert pack.case_count == 3
+    assert pack.document["schema_version"] == "r6g-experience-evidence-pack-v2"
+    assert pack.case_count == 3
+    assert all(
+        item["schema_version"] == "r6g-experience-evidence-pack-v2"
+        for item in pack.evidence_basis
+    )
+    assert all(
+        item["schema_version"] == "r6g-experience-evidence-pack-v2"
+        for item in replay.evidence_basis
+    )
+    assert pack.basis_hash == replay.basis_hash
+    assert pack.document == replay.document
+
+    failed_case = next(
+        case
+        for case in pack.document["cases"]
+        if case["source_task"]["status"] == "failed"
+    )
+    assert failed_case["source_task"]["failure_reason"] == "source_forbidden"
+    assert failed_case["outcome"]["observation"]["failure_reason"] == (
+        "source_forbidden"
+    )
+    assert failed_case["evaluation"]["conclusion"] == "failed"
+    assert len(failed_case["evidence"]) == 1
+    assert failed_case["evidence"][0]["stance"] == "supports"
+    assert failed_case["evidence"][0]["case_relative_stance"] == "challenges"
+    assert (
+        failed_case["evidence"][0]["reference_id"]
+        in pack.contrary_reference_ids
+    )
+
+    for successful_case in (
+        case
+        for case in pack.document["cases"]
+        if case["source_task"]["status"] == "done"
+    ):
+        assert successful_case["evaluation"]["conclusion"] == "worked"
         assert all(
-            item["schema_version"] == "r6g-experience-evidence-pack-v2"
-            for item in pack.evidence_basis
-        )
-        assert all(
-            item["schema_version"] == "r6g-experience-evidence-pack-v2"
-            for item in replay.evidence_basis
-        )
-        assert pack.basis_hash == replay.basis_hash
-        assert pack.document == replay.document
-
-        failed_case = next(
-            case
-            for case in pack.document["cases"]
-            if case["source_task"]["status"] == "failed"
-        )
-        assert failed_case["source_task"]["failure_reason"] == "source_forbidden"
-        assert failed_case["outcome"]["observation"]["failure_reason"] == (
-            "source_forbidden"
-        )
-        assert failed_case["evaluation"]["conclusion"] == "failed"
-        assert len(failed_case["evidence"]) == 1
-        assert failed_case["evidence"][0]["stance"] == "supports"
-        assert failed_case["evidence"][0]["case_relative_stance"] == "challenges"
-        assert (
-            failed_case["evidence"][0]["reference_id"]
-            in pack.contrary_reference_ids
+            evidence["case_relative_stance"] == evidence["stance"]
+            for evidence in successful_case["evidence"]
         )
 
-        for successful_case in (
-            case
-            for case in pack.document["cases"]
-            if case["source_task"]["status"] == "done"
-        ):
-            assert successful_case["evaluation"]["conclusion"] == "worked"
-            assert all(
-                evidence["case_relative_stance"] == evidence["stance"]
-                for evidence in successful_case["evidence"]
+    candidate = _valid_v2_candidate(pack)
+    ExperienceDistiller._validate_references(candidate, pack)
+
+    invalid_candidate = candidate.model_copy(
+        update={
+            "supporting_evidence_refs": sorted(
+                set(candidate.supporting_evidence_refs)
+                | set(candidate.contrary_evidence_refs)
+            ),
+            "contrary_evidence_refs": [],
+        }
+    )
+    with pytest.raises(
+        ExperienceDistillerError, match="contrary_evidence_not_preserved"
+    ):
+        ExperienceDistiller._validate_references(invalid_candidate, pack)
+
+    with session_factory() as session:
+        failed_evaluation_id = UUID(
+            failed_case["evaluation"]["reference_id"].removeprefix(
+                "evaluation:"
             )
-
-        candidate = _valid_v2_candidate(pack)
-        ExperienceDistiller._validate_references(candidate, pack)
-
-        invalid_candidate = candidate.model_copy(
-            update={
-                "supporting_evidence_refs": sorted(
-                    set(candidate.supporting_evidence_refs)
-                    | set(candidate.contrary_evidence_refs)
-                ),
-                "contrary_evidence_refs": [],
-            }
         )
-        with pytest.raises(
-            ExperienceDistillerError, match="contrary_evidence_not_preserved"
-        ):
-            ExperienceDistiller._validate_references(invalid_candidate, pack)
-
-        with session_factory() as session:
-            failed_evaluation_id = UUID(
-                failed_case["evaluation"]["reference_id"].removeprefix(
-                    "evaluation:"
+        canonical_links = list(
+            session.scalars(
+                select(EvidenceLink).where(
+                    EvidenceLink.subject_kind == "evaluation",
+                    EvidenceLink.subject_id == failed_evaluation_id,
                 )
             )
-            canonical_links = list(
-                session.scalars(
-                    select(EvidenceLink).where(
-                        EvidenceLink.subject_kind == "evaluation",
-                        EvidenceLink.subject_id == failed_evaluation_id,
-                    )
-                )
-            )
-            assert len(canonical_links) == 1
-            assert canonical_links[0].stance == "supports"
-    finally:
-        with session_factory.begin() as session:
-            evaluator_ids = list(extra_evaluation_task_ids)
-            evaluator_ids.extend(
-                [
-                    event.task_id
-                    for event in session.scalars(
-                        select(Event).where(
-                            Event.type == "evaluation_task_requested"
-                        )
-                    )
-                    if event.payload.get("source_task_id")
-                    == str(dispatch_fixture.task_id)
-                ]
-            )
-            evaluator_ids = list(set(evaluator_ids))
-            evaluation_ids_to_delete = (
-                list(
-                    session.scalars(
-                        select(Evaluation.id).where(
-                            Evaluation.created_by_task_id.in_(evaluator_ids)
-                        )
-                    )
-                )
-                if evaluator_ids
-                else []
-            )
-            if evaluation_ids_to_delete:
-                session.execute(
-                    delete(EvidenceLink).where(
-                        EvidenceLink.subject_kind == "evaluation",
-                        EvidenceLink.subject_id.in_(evaluation_ids_to_delete),
-                    )
-                )
-                session.execute(
-                    delete(Evaluation).where(
-                        Evaluation.id.in_(evaluation_ids_to_delete)
-                    )
-                )
-            cleanup_task_ids = [
-                *evaluator_ids,
-                task_b,
-                task_c,
-                distillation_task_id,
-            ]
-            if cleanup_task_ids:
-                session.execute(
-                    delete(Outcome).where(
-                        Outcome.recorded_by_task_id.in_(cleanup_task_ids)
-                    )
-                )
-                session.execute(
-                    delete(Event).where(Event.task_id.in_(cleanup_task_ids))
-                )
-                session.execute(
-                    delete(Task).where(Task.id.in_(cleanup_task_ids))
-                )
-            session.execute(
-                delete(PlanAction).where(
-                    PlanAction.plan_id == dispatch_fixture.plan_id,
-                    PlanAction.action_id.in_([action_b, action_c]),
-                )
-            )
-            session.execute(
-                delete(Signal).where(
-                    Signal.origin_url.in_([origin_b, origin_c])
-                )
-            )
+        )
+        assert len(canonical_links) == 1
+        assert canonical_links[0].stance == "supports"

@@ -29,6 +29,9 @@ from tests.test_plans import plan_request  # noqa: F401
 _ZERO_BUDGET = {"max_tool_calls": 0, "max_cost_usd": 0.0, "deadline_seconds": 60}
 
 
+pytestmark = pytest.mark.isolated_db
+
+
 def _add_task(
     session_factory: sessionmaker[Session],
     team_id: UUID,

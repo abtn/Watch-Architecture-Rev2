@@ -168,6 +168,7 @@ def rw4_1_database():
                     rules={"sources": []},
                 )
             )
+            session.flush()
             session.add_all(
                 [
                     Task(

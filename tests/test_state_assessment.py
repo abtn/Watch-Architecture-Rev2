@@ -16,6 +16,9 @@ from core.state_assessment import (
 )
 
 
+pytestmark = pytest.mark.isolated_db
+
+
 def _builder(session_factory: sessionmaker[Session]) -> StateAssessmentBuilder:
     return StateAssessmentBuilder(session_factory)
 
@@ -56,6 +59,7 @@ def _create_state_prerequisites(
                 rules={"sources": []},
             )
         )
+        session.flush()
         session.add_all(
             [
                 Task(
