@@ -318,7 +318,6 @@ def test_signal_disposition_valid_rows_stamp_database_time(
             duplicate_id = _new_signal(
                 session, rw41_graph.signal.domain, "duplicate-target"
             ).id
-    started = datetime.now(timezone.utc)
     with database_engine.begin() as connection:
         _insert_disposition(
             connection,
@@ -329,6 +328,7 @@ def test_signal_disposition_valid_rows_stamp_database_time(
             reason_code=reason_code,
         )
     with database_engine.connect() as connection:
+        db_before = connection.scalar(text("SELECT clock_timestamp()"))
         created_at = connection.scalar(
             text(
                 "SELECT created_at FROM public.signal_dispositions "
@@ -336,9 +336,9 @@ def test_signal_disposition_valid_rows_stamp_database_time(
             ),
             {"team_id": rw41_graph.team_id, "signal_id": rw41_graph.signal.id},
         )
-    finished = datetime.now(timezone.utc) + timedelta(seconds=1)
+        db_after = connection.scalar(text("SELECT clock_timestamp()"))
     assert created_at is not None
-    assert started <= created_at <= finished
+    assert db_before <= created_at <= db_after
     assert created_at.year != 2000
 
 
@@ -876,13 +876,15 @@ def test_intake_for_share_blocks_identity_update_until_event_commit(
 
 
 @pytest.mark.parametrize("operation", ["update", "delete"])
+@pytest.mark.parametrize("event_type", ["signal_ingested", "fetch_no_change"])
 def test_marked_intake_event_is_immutable(
     database_engine: Engine,
     rw41_graph: RW41Graph,
     operation: str,
+    event_type: str,
 ) -> None:
     with database_engine.begin() as connection:
-        event_id = _insert_event(connection, rw41_graph)
+        event_id = _insert_event(connection, rw41_graph, event_type=event_type)
     statement = (
         "UPDATE public.events SET payload = '{}'::jsonb WHERE id = :id"
         if operation == "update"
@@ -892,10 +894,12 @@ def test_marked_intake_event_is_immutable(
 
 
 @pytest.mark.parametrize("operation", ["update", "delete"])
+@pytest.mark.parametrize("event_type", ["signal_ingested", "fetch_no_change"])
 def test_legacy_unmarked_intake_event_is_still_immutable(
     database_engine: Engine,
     rw41_graph: RW41Graph,
     operation: str,
+    event_type: str,
 ) -> None:
     event_id = uuid4()
     with database_engine.begin() as connection:
@@ -909,12 +913,13 @@ def test_legacy_unmarked_intake_event_is_still_immutable(
             text(
                 """
                 INSERT INTO public.events (id, task_id, type, payload, created_at)
-                VALUES (:id, :task_id, 'signal_ingested', '{}'::jsonb, :created_at)
+                VALUES (:id, :task_id, :event_type, '{}'::jsonb, :created_at)
                 """
             ),
             {
                 "id": event_id,
                 "task_id": rw41_graph.task_id,
+                "event_type": event_type,
                 "created_at": datetime.now(timezone.utc),
             },
         )
@@ -978,6 +983,7 @@ def _signal_update_statement(field: str, value) -> tuple[str, dict]:
     )
 
 
+@pytest.mark.parametrize("reference", ["marked_intake", "disposition"])
 @pytest.mark.parametrize(
     ("field", "new_value"),
     [
@@ -995,9 +1001,13 @@ def test_signal_identity_fields_are_immutable_after_marked_intake(
     rw41_graph: RW41Graph,
     field: str,
     new_value,
+    reference: str,
 ) -> None:
     with database_engine.begin() as connection:
-        _insert_event(connection, rw41_graph)
+        if reference == "marked_intake":
+            _insert_event(connection, rw41_graph)
+        else:
+            _insert_disposition(connection, rw41_graph)
     statement, parameters = _signal_update_statement(field, new_value)
     parameters["id"] = rw41_graph.signal.id
     _assert_sqlstate(database_engine, statement, parameters, "55000")
