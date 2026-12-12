@@ -1192,6 +1192,10 @@ def test_signal_foreign_keys_restrict_delete_and_key_update(
             )
         )
         connection.execute(
+            text("DELETE FROM public.tasks WHERE id = :triage_task_id"),
+            {"triage_task_id": rw41_graph.triage_task_id},
+        )
+        connection.execute(
             text("DELETE FROM public.signals WHERE id = :id"),
             {"id": rw41_graph.signal.id},
         )
@@ -1209,6 +1213,10 @@ def test_signal_foreign_keys_restrict_delete_and_key_update(
                 "ALTER TABLE public.signals "
                 "DISABLE TRIGGER trg_signals_rw4_identity_immutable"
             )
+        )
+        connection.execute(
+            text("DELETE FROM public.tasks WHERE id = :triage_task_id"),
+            {"triage_task_id": rw41_graph.triage_task_id},
         )
         connection.execute(
             text("UPDATE public.signals SET id = :new_id WHERE id = :id"),
