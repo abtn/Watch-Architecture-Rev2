@@ -1905,6 +1905,24 @@ class SignalDisposition(Base):
             ondelete="RESTRICT",
             deferrable=False,
         ),
+        ForeignKeyConstraint(
+            [
+                "decided_by_task_id",
+                "team_id",
+                "signal_id",
+                "identity_version",
+            ],
+            [
+                "tasks.id",
+                "tasks.team_id",
+                "tasks.signal_id",
+                "tasks.identity_version",
+            ],
+            name="fk_signal_dispositions_task_identity",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
         Index("ix_signal_dispositions_signal_id", "signal_id"),
         Index(
             "ix_signal_dispositions_duplicate_of_signal_id",

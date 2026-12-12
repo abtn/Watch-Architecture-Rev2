@@ -40,6 +40,7 @@ class RW41Graph:
     team_id: UUID
     policy_id: UUID
     task_id: UUID
+    triage_task_id: UUID
     signal: Signal
     thread_id: UUID
 
@@ -105,6 +106,30 @@ def _new_signal(session: Session, domain: str, label: str) -> Signal:
     return signal
 
 
+def _add_triage_task(
+    session: Session,
+    *,
+    team_id: UUID,
+    signal_id: UUID,
+) -> UUID:
+    task_id = uuid4()
+    session.add(
+        Task(
+            id=task_id,
+            team_id=team_id,
+            task_type="triage_signal",
+            signal_id=signal_id,
+            identity_version=IDENTITY_VERSION,
+            status="pending",
+            policy_version=1,
+            allowed_writes=[],
+            budget={},
+        )
+    )
+    session.flush()
+    return task_id
+
+
 def _payload(signal: Signal) -> dict[str, str]:
     return {
         "origin_url": signal.origin_url,
@@ -147,6 +172,11 @@ def rw41_graph(session_factory: sessionmaker[Session]) -> RW41Graph:
             )
         )
         signal = _new_signal(session, domain, "base")
+        triage_task_id = _add_triage_task(
+            session,
+            team_id=team_id,
+            signal_id=signal.id,
+        )
         session.add(
             WatchThread(
                 id=thread_id,
@@ -157,7 +187,9 @@ def rw41_graph(session_factory: sessionmaker[Session]) -> RW41Graph:
             )
         )
         session.flush()
-    return RW41Graph(team_id, policy_id, task_id, signal, thread_id)
+    return RW41Graph(
+        team_id, policy_id, task_id, triage_task_id, signal, thread_id
+    )
 
 
 def _insert_disposition(
@@ -198,7 +230,7 @@ def _insert_disposition(
             "thread_id": thread_id,
             "duplicate_of_signal_id": duplicate_of_signal_id,
             "reason_code": reason_code,
-            "decided_by_task_id": decided_by_task_id or graph.task_id,
+            "decided_by_task_id": decided_by_task_id or graph.triage_task_id,
             "identity_version": identity_version,
             "created_at": OLD_TIMESTAMP,
         },
@@ -501,32 +533,85 @@ def test_team_delete_and_key_update_are_restricted_by_disposition_fk(
     rw41_graph: RW41Graph,
     operation: str,
 ) -> None:
-    with database_engine.begin() as connection:
-        _insert_disposition(connection, rw41_graph)
-        connection.execute(
-            text("DELETE FROM public.threads WHERE id = :id"),
-            {"id": rw41_graph.thread_id},
-        )
-        connection.execute(
-            text("DELETE FROM public.tasks WHERE id = :id"),
-            {"id": rw41_graph.task_id},
-        )
-        connection.execute(
-            text("DELETE FROM public.team_policies WHERE id = :id"),
-            {"id": rw41_graph.policy_id},
-        )
     statement = (
         "DELETE FROM public.teams WHERE id = :id"
         if operation == "delete"
         else "UPDATE public.teams SET id = :new_id WHERE id = :id"
     )
-    _assert_sqlstate(
-        database_engine,
-        statement,
-        {"id": rw41_graph.team_id, "new_id": uuid4()},
-        "23503",
-        "fk_signal_dispositions_team",
-    )
+    parameters = {"id": rw41_graph.team_id}
+    if operation == "key_update":
+        parameters["new_id"] = uuid4()
+
+    with database_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            _insert_disposition(connection, rw41_graph)
+
+            task_fk_triggers = connection.scalars(
+                text(
+                    """
+                    SELECT trigger_row.tgname
+                    FROM pg_catalog.pg_trigger AS trigger_row
+                    JOIN pg_catalog.pg_constraint AS constraint_row
+                      ON constraint_row.oid = trigger_row.tgconstraint
+                    WHERE trigger_row.tgrelid = 'public.tasks'::regclass
+                      AND constraint_row.conrelid =
+                          'public.signal_dispositions'::regclass
+                      AND constraint_row.conname =
+                          'fk_signal_dispositions_task_identity'
+                    ORDER BY trigger_row.tgname
+                    """
+                )
+            ).all()
+            assert task_fk_triggers
+
+            # Remove the D2 Task while bypassing only its Task-side
+            # disposition-FK triggers; the outer transaction is rolled back.
+            preparer = connection.dialect.identifier_preparer
+            for trigger_name in task_fk_triggers:
+                quoted_trigger = preparer.quote(trigger_name)
+                connection.exec_driver_sql(
+                    "ALTER TABLE public.tasks "
+                    f"DISABLE TRIGGER {quoted_trigger}"
+                )
+            connection.execute(
+                text("DELETE FROM public.tasks WHERE id = :id"),
+                {"id": rw41_graph.triage_task_id},
+            )
+            for trigger_name in task_fk_triggers:
+                quoted_trigger = preparer.quote(trigger_name)
+                connection.exec_driver_sql(
+                    "ALTER TABLE public.tasks "
+                    f"ENABLE TRIGGER {quoted_trigger}"
+                )
+
+            connection.execute(
+                text("DELETE FROM public.threads WHERE id = :id"),
+                {"id": rw41_graph.thread_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.tasks WHERE id = :id"),
+                {"id": rw41_graph.task_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.team_policies WHERE id = :id"),
+                {"id": rw41_graph.policy_id},
+            )
+
+            savepoint = connection.begin_nested()
+            try:
+                connection.execute(text(statement), parameters)
+            except DBAPIError as error:
+                savepoint.rollback()
+                assert _sqlstate(error) == "23503", repr(error)
+                assert (
+                    _constraint_name(error) == "fk_signal_dispositions_team"
+                )
+            else:
+                savepoint.rollback()
+                pytest.fail("expected fk_signal_dispositions_team to restrict Team")
+        finally:
+            transaction.rollback()
 
 
 @pytest.mark.parametrize("operation", ["delete", "key_update"])
@@ -1048,12 +1133,18 @@ def test_signal_identity_delete_is_blocked_by_marked_intake_and_disposition(
         duplicate_source = _new_signal(
             session, rw41_graph.signal.domain, "duplicate-source"
         )
+        duplicate_task_id = _add_triage_task(
+            session,
+            team_id=rw41_graph.team_id,
+            signal_id=duplicate_source.id,
+        )
     with database_engine.begin() as connection:
         _insert_disposition(
             connection,
             rw41_graph,
             disposition="duplicate",
             signal_id=duplicate_source.id,
+            decided_by_task_id=duplicate_task_id,
             duplicate_of_signal_id=rw41_graph.signal.id,
             reason_code=None,
         )
@@ -1077,12 +1168,18 @@ def test_signal_foreign_keys_restrict_delete_and_key_update(
         duplicate_source = _new_signal(
             session, rw41_graph.signal.domain, "fk-duplicate-source"
         )
+        duplicate_task_id = _add_triage_task(
+            session,
+            team_id=rw41_graph.team_id,
+            signal_id=duplicate_source.id,
+        )
     with database_engine.begin() as connection:
         _insert_disposition(
             connection,
             rw41_graph,
             disposition="duplicate",
             signal_id=duplicate_source.id,
+            decided_by_task_id=duplicate_task_id,
             duplicate_of_signal_id=rw41_graph.signal.id,
             reason_code=None,
         )
@@ -1093,6 +1190,10 @@ def test_signal_foreign_keys_restrict_delete_and_key_update(
                 "ALTER TABLE public.signals "
                 "DISABLE TRIGGER trg_signals_rw4_identity_immutable"
             )
+        )
+        connection.execute(
+            text("DELETE FROM public.tasks WHERE id = :triage_task_id"),
+            {"triage_task_id": rw41_graph.triage_task_id},
         )
         connection.execute(
             text("DELETE FROM public.signals WHERE id = :id"),
@@ -1112,6 +1213,10 @@ def test_signal_foreign_keys_restrict_delete_and_key_update(
                 "ALTER TABLE public.signals "
                 "DISABLE TRIGGER trg_signals_rw4_identity_immutable"
             )
+        )
+        connection.execute(
+            text("DELETE FROM public.tasks WHERE id = :triage_task_id"),
+            {"triage_task_id": rw41_graph.triage_task_id},
         )
         connection.execute(
             text("UPDATE public.signals SET id = :new_id WHERE id = :id"),
