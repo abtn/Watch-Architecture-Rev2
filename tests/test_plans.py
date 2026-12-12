@@ -24,7 +24,6 @@ from core.models import (
     Outcome,
     Plan,
     PlanAction,
-    Signal,
     Task,
     Team,
     TeamPolicy,
@@ -36,6 +35,8 @@ from core.state_assessment import StateAssessmentBuilder, _canonical_json
 from core.strategy import StrategyService
 from core.strategy_proposal import FakeStrategyWorker, StrategyContext, StrategyProposal
 from core.task_runtime import TaskNotEligible, TaskRuntime, TerminalObservation
+
+pytestmark = pytest.mark.isolated_db
 
 
 @pytest.fixture
@@ -104,35 +105,7 @@ def plan_request(session_factory: sessionmaker[Session]) -> Iterator[dict[str, A
             objective_id=objective_id,
             team_id=team_id,
         )
-    try:
-        yield request
-    finally:
-        with session_factory.begin() as session:
-            task_ids = select(Task.id).where(Task.team_id == team_id)
-            linked_ids = select(Task.id).where(
-                Task.team_id == team_id, Task.plan_id.is_not(None)
-            )
-            session.execute(delete(Event).where(Event.task_id.in_(linked_ids)))
-            session.execute(
-                delete(Task).where(Task.team_id == team_id, Task.plan_id.is_not(None))
-            )
-            session.execute(
-                delete(PlanAction).where(
-                    PlanAction.plan_id.in_(
-                        select(Plan.id).where(Plan.team_id == team_id)
-                    )
-                )
-            )
-            session.execute(delete(Plan).where(Plan.team_id == team_id))
-            session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
-            session.execute(
-                delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
-            )
-            session.execute(delete(Task).where(Task.team_id == team_id))
-            session.execute(delete(Objective).where(Objective.team_id == team_id))
-            session.execute(delete(TeamPolicy).where(TeamPolicy.team_id == team_id))
-            session.execute(delete(Team).where(Team.id == team_id))
-            session.execute(delete(Signal).where(Signal.origin_url == source))
+    yield request
 
 
 def _add_second_action(factory: sessionmaker[Session], request: dict) -> UUID:
@@ -468,7 +441,7 @@ def test_durable_provenance_rejection(session_factory, plan_request, change) -> 
                 event.type = (
                     "strategy_proposal_rejected"
                     if change == "rejected"
-                    else "signal_ingested"
+                    else "unrelated_signal_marker"
                 )
             elif change == "canonical":
                 payload["proposal_json"] = "{}"

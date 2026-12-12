@@ -18,6 +18,8 @@ from core.objectives import (
     TaskNotFound,
 )
 
+pytestmark = pytest.mark.isolated_db
+
 
 def _service(session_factory: sessionmaker[Session]) -> ObjectiveService:
     return ObjectiveService(session_factory)

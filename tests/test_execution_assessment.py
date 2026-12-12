@@ -31,6 +31,8 @@ from core.task_runtime import (
 )
 from tests.test_plans import plan_request  # noqa: F401
 
+pytestmark = pytest.mark.isolated_db
+
 
 @pytest.fixture
 def materialized_plan(

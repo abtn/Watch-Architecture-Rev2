@@ -8,12 +8,14 @@ from conftest import ObjectivePrerequisites
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.models import Event, Objective, Signal, Task
+from core.models import Event, Objective, Signal, Task, Team, TeamPolicy
 from core.objectives import ObjectiveService
 from core.state_assessment import (
     ObjectiveNotFound,
     StateAssessmentBuilder,
 )
+
+pytestmark = pytest.mark.isolated_db
 
 
 def _builder(session_factory: sessionmaker[Session]) -> StateAssessmentBuilder:
@@ -28,14 +30,71 @@ def _create_objective(
     ).objective_id
 
 
+def _create_state_prerequisites(
+    session_factory: sessionmaker[Session],
+) -> tuple[UUID, UUID, UUID, UUID]:
+    team_id, policy_id, create_task_id, transition_task_id, conflict_task_id = (
+        uuid4() for _ in range(5)
+    )
+    budget = {
+        "max_tool_calls": 0,
+        "max_cost_usd": 0.0,
+        "deadline_seconds": 60,
+    }
+    with session_factory.begin() as session:
+        session.add(
+            Team(
+                id=team_id,
+                domain=f"objective_state_{team_id.hex[:12]}",
+                status="active",
+            )
+        )
+        session.flush()
+        session.add(
+            TeamPolicy(
+                id=policy_id,
+                team_id=team_id,
+                version=1,
+                rules={"sources": []},
+            )
+        )
+        session.flush()
+        session.add_all(
+            [
+                Task(
+                    id=task_id,
+                    team_id=team_id,
+                    task_type=task_type,
+                    status="running",
+                    attempt_count=0,
+                    policy_version=1,
+                    allowed_writes=["Objective"],
+                    budget=budget,
+                )
+                for task_id, task_type in (
+                    (create_task_id, "create_objective"),
+                    (transition_task_id, "transition_objective"),
+                    (conflict_task_id, "transition_objective"),
+                )
+            ]
+        )
+    return team_id, create_task_id, transition_task_id, conflict_task_id
+
+
 def test_builds_objective_scoped_state_and_explicit_signal_provenance(
     session_factory: sessionmaker[Session],
-    objective_prerequisites: ObjectivePrerequisites,
 ) -> None:
-    p = objective_prerequisites
-    objective_id = _create_objective(session_factory, p)
+    team_id, create_task_id, transition_task_id, conflict_task_id = (
+        _create_state_prerequisites(session_factory)
+    )
+    objective_id = ObjectiveService(session_factory).create(
+        create_task_id, team_id, "Assess this operational goal"
+    ).objective_id
     other_objective_id = uuid4()
     signal_id = uuid4()
+    other_signal_id = uuid4()
+    signal_origin_url = f"https://example.test/source/{signal_id}"
+    other_signal_origin_url = f"https://example.test/other-source/{other_signal_id}"
     event_id = uuid4()
     other_event_id = uuid4()
     fixed_time = datetime(2026, 10, 5, 12, 30, tzinfo=timezone.utc)
@@ -44,59 +103,85 @@ def test_builds_objective_scoped_state_and_explicit_signal_provenance(
         session.add(
             Objective(
                 id=other_objective_id,
-                team_id=p.team_id,
+                team_id=team_id,
                 statement="Different goal",
                 status="active",
             )
         )
-        ingestion_task = session.get(Task, p.transition_task_id)
-        unrelated_task = session.get(Task, p.conflict_task_id)
+        ingestion_task = session.get(Task, transition_task_id)
+        unrelated_task = session.get(Task, conflict_task_id)
         assert ingestion_task is not None and unrelated_task is not None
+        team = session.get(Team, team_id)
+        assert team is not None
         ingestion_task.task_type = "ingest_source"
+        ingestion_task.status = "running"
         ingestion_task.objective_id = objective_id
         ingestion_task.allowed_writes = ["Signal"]
+        unrelated_task.task_type = "ingest_source"
+        unrelated_task.status = "running"
         unrelated_task.objective_id = other_objective_id
-        session.add(
-            Signal(
-                id=signal_id,
-                domain="ignored-for-assessment",
-                source_type="feed",
-                origin_url="https://example.test/source",
-                fetched_at=fixed_time,
-                content_hash="sha256:" + "a" * 64,
-                snapshot_ref="snap://sha256/" + "a" * 64,
-            )
+        unrelated_task.allowed_writes = ["Signal"]
+        session.add_all(
+            [
+                Signal(
+                    id=signal_id,
+                    domain=team.domain,
+                    source_type="feed",
+                    origin_url=signal_origin_url,
+                    fetched_at=fixed_time,
+                    content_hash="sha256:" + "a" * 64,
+                    snapshot_ref="snap://sha256/" + "a" * 64,
+                ),
+                Signal(
+                    id=other_signal_id,
+                    domain=team.domain,
+                    source_type="feed",
+                    origin_url=other_signal_origin_url,
+                    fetched_at=fixed_time,
+                    content_hash="sha256:" + "b" * 64,
+                    snapshot_ref="snap://sha256/" + "b" * 64,
+                ),
+            ]
         )
+        session.flush()
         session.add_all(
             [
                 Event(
                     id=event_id,
-                    task_id=p.transition_task_id,
+                    task_id=transition_task_id,
                     type="signal_ingested",
-                    payload={"signal_id": str(signal_id)},
+                    payload={
+                        "origin_url": signal_origin_url,
+                        "source_type": "feed",
+                        "content_hash": "sha256:" + "a" * 64,
+                        "signal_id": str(signal_id),
+                        "snapshot_ref": "snap://sha256/" + "a" * 64,
+                    },
                     created_at=fixed_time,
                 ),
                 Event(
                     id=other_event_id,
-                    task_id=p.conflict_task_id,
+                    task_id=conflict_task_id,
                     type="signal_ingested",
-                    payload={"signal_id": str(uuid4())},
+                    payload={
+                        "origin_url": other_signal_origin_url,
+                        "source_type": "feed",
+                        "content_hash": "sha256:" + "b" * 64,
+                        "signal_id": str(other_signal_id),
+                        "snapshot_ref": "snap://sha256/" + "b" * 64,
+                    },
                     created_at=fixed_time,
                 ),
             ]
         )
 
-    try:
-        result = _builder(session_factory).build(objective_id, created_at=fixed_time)
-    finally:
-        with session_factory.begin() as session:
-            session.execute(delete(Signal).where(Signal.id == signal_id))
+    result = _builder(session_factory).build(objective_id, created_at=fixed_time)
 
     assert result.objective.id == objective_id
     assert result.objective.status == "draft"
-    assert result.team.id == p.team_id
-    assert [task.id for task in result.tasks] == [p.transition_task_id]
-    assert p.conflict_task_id not in {task.id for task in result.tasks}
+    assert result.team.id == team_id
+    assert [task.id for task in result.tasks] == [transition_task_id]
+    assert conflict_task_id not in {task.id for task in result.tasks}
     assert event_id in {event.id for event in result.events}
     assert other_event_id not in {event.id for event in result.events}
     assert [signal.id for signal in result.signals] == [signal_id]
@@ -171,19 +256,20 @@ def test_null_objective_task_is_not_promoted_by_lifecycle_event(
 
 def test_cross_objective_lifecycle_event_and_signal_are_isolated(
     session_factory: sessionmaker[Session],
-    objective_prerequisites: ObjectivePrerequisites,
 ) -> None:
-    p = objective_prerequisites
+    team_id, create_task_id, transition_task_id, conflict_task_id = (
+        _create_state_prerequisites(session_factory)
+    )
     service = ObjectiveService(session_factory)
     objective_a = service.create(
-        p.create_task_id, p.team_id, "Objective A"
+        create_task_id, team_id, "Objective A"
     ).objective_id
     with session_factory.begin() as session:
-        task_b = session.get(Task, p.conflict_task_id)
+        task_b = session.get(Task, conflict_task_id)
         assert task_b is not None
         task_b.task_type = "create_objective"
     objective_b = service.create(
-        p.conflict_task_id, p.team_id, "Objective B"
+        conflict_task_id, team_id, "Objective B"
     ).objective_id
 
     fixed_time = datetime(2026, 10, 5, 12, 30, tzinfo=timezone.utc)
@@ -191,77 +277,81 @@ def test_cross_objective_lifecycle_event_and_signal_are_isolated(
     a_scoped_event_id = uuid4()
     b_targeted_event_id = uuid4()
     signal_event_id = uuid4()
-    created_event_ids = [a_scoped_event_id, b_targeted_event_id, signal_event_id]
-    try:
-        with session_factory.begin() as session:
-            task_a = session.get(Task, p.transition_task_id)
-            task_b = session.get(Task, p.conflict_task_id)
-            assert task_a is not None
-            assert task_b is not None
-            task_a.objective_id = objective_a
-            task_b.objective_id = objective_b
-            task_b.task_type = "ingest_source"
-            task_b.allowed_writes = ["Signal"]
-            session.add(
-                Signal(
-                    id=signal_id,
-                    domain="objective_test",
-                    source_type="feed",
-                    origin_url=f"https://example.test/objective-b/{signal_id}",
-                    fetched_at=fixed_time,
-                    content_hash="sha256:" + "b" * 64,
-                    snapshot_ref="snap://sha256/" + "b" * 64,
-                )
+    with session_factory.begin() as session:
+        task_a = session.get(Task, transition_task_id)
+        task_b = session.get(Task, conflict_task_id)
+        team = session.get(Team, team_id)
+        assert task_a is not None
+        assert task_b is not None
+        assert team is not None
+        task_a.objective_id = objective_a
+        task_b.objective_id = objective_b
+        task_b.task_type = "ingest_source"
+        task_b.status = "running"
+        task_b.allowed_writes = ["Signal"]
+        signal_origin_url = f"https://example.test/objective-b/{signal_id}"
+        session.add(
+            Signal(
+                id=signal_id,
+                domain=team.domain,
+                source_type="feed",
+                origin_url=signal_origin_url,
+                fetched_at=fixed_time,
+                content_hash="sha256:" + "b" * 64,
+                snapshot_ref="snap://sha256/" + "b" * 64,
             )
-            session.add_all(
-                [
-                    Event(
-                        id=a_scoped_event_id,
-                        task_id=p.transition_task_id,
-                        type="task_note",
-                        payload={"detail": "A-linked Task event"},
-                        created_at=fixed_time,
-                    ),
-                    Event(
-                        id=b_targeted_event_id,
-                        task_id=p.transition_task_id,
-                        type="objective_provenance",
-                        payload={"objective_id": str(objective_b)},
-                        created_at=fixed_time,
-                    ),
-                    Event(
-                        id=signal_event_id,
-                        task_id=p.conflict_task_id,
-                        type="signal_ingested",
-                        payload={"signal_id": str(signal_id)},
-                        created_at=fixed_time,
-                    ),
-                ]
-            )
+        )
+        session.flush()
+        session.add_all(
+            [
+                Event(
+                    id=a_scoped_event_id,
+                    task_id=transition_task_id,
+                    type="task_note",
+                    payload={"detail": "A-linked Task event"},
+                    created_at=fixed_time,
+                ),
+                Event(
+                    id=b_targeted_event_id,
+                    task_id=transition_task_id,
+                    type="objective_provenance",
+                    payload={"objective_id": str(objective_b)},
+                    created_at=fixed_time,
+                ),
+                Event(
+                    id=signal_event_id,
+                    task_id=conflict_task_id,
+                    type="signal_ingested",
+                    payload={
+                        "origin_url": signal_origin_url,
+                        "source_type": "feed",
+                        "content_hash": "sha256:" + "b" * 64,
+                        "signal_id": str(signal_id),
+                        "snapshot_ref": "snap://sha256/" + "b" * 64,
+                    },
+                    created_at=fixed_time,
+                ),
+            ]
+        )
 
-        transition = service.transition(
-            p.transition_task_id, objective_b, "draft", "active"
-        )
-        created_event_ids.append(transition.event_id)
-        builder = _builder(session_factory)
-        assessment_a = builder.build(objective_a, created_at=fixed_time)
-        assessment_b = builder.build(objective_b, created_at=fixed_time)
-        assessment_a_again = builder.build(
-            objective_a,
-            created_at=datetime(2026, 10, 5, 13, 30, tzinfo=timezone.utc),
-        )
-        assessment_b_again = builder.build(
-            objective_b,
-            created_at=datetime(2026, 10, 5, 14, 30, tzinfo=timezone.utc),
-        )
-    finally:
-        with session_factory.begin() as session:
-            session.execute(delete(Event).where(Event.id.in_(created_event_ids)))
-            session.execute(delete(Signal).where(Signal.id == signal_id))
+    transition = service.transition(
+        transition_task_id, objective_b, "draft", "active"
+    )
+    builder = _builder(session_factory)
+    assessment_a = builder.build(objective_a, created_at=fixed_time)
+    assessment_b = builder.build(objective_b, created_at=fixed_time)
+    assessment_a_again = builder.build(
+        objective_a,
+        created_at=datetime(2026, 10, 5, 13, 30, tzinfo=timezone.utc),
+    )
+    assessment_b_again = builder.build(
+        objective_b,
+        created_at=datetime(2026, 10, 5, 14, 30, tzinfo=timezone.utc),
+    )
 
-    assert p.transition_task_id in assessment_a.basis.task_ids
-    assert p.transition_task_id not in assessment_b.basis.task_ids
-    assert p.conflict_task_id not in assessment_a.basis.task_ids
+    assert transition_task_id in assessment_a.basis.task_ids
+    assert transition_task_id not in assessment_b.basis.task_ids
+    assert conflict_task_id not in assessment_a.basis.task_ids
     assert transition.event_id not in assessment_a.basis.event_ids
     assert transition.event_id in assessment_b.basis.event_ids
     assert transition.event_id not in {event.id for event in assessment_a.events}
@@ -273,7 +363,7 @@ def test_cross_objective_lifecycle_event_and_signal_are_isolated(
     assert signal_event_id in assessment_b.basis.event_ids
     assert next(
         event for event in assessment_b.events if event.id == transition.event_id
-    ).task_id == p.transition_task_id
+    ).task_id == transition_task_id
     assert signal_id not in assessment_a.basis.signal_ids
     assert signal_id in assessment_b.basis.signal_ids
     assert assessment_a.basis.sha256 == assessment_a_again.basis.sha256

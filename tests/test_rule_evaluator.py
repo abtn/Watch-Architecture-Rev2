@@ -6,10 +6,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.dispatcher import TaskDispatcher
-from core.models import Evaluation, Event, Signal
+from core.models import Evaluation, Event, Signal, Task
 from core.rule_evaluator import IngestSourceRuleEvaluator, RuleEvaluationError
 from core.snapshot_store import SnapshotStore
 from core.source_fetch import SourceFetchError
@@ -21,6 +22,8 @@ from tests.test_r6b_dispatcher import (
 from tests.test_r6b_dispatcher import (
     dispatch_fixture as base_dispatch_fixture,  # noqa: F401
 )
+
+pytestmark = pytest.mark.isolated_db
 
 
 @pytest.fixture
@@ -187,7 +190,7 @@ def test_terminal_event_mismatch_fails_closed_without_evaluation(
         ) is None
 
 
-def test_cross_domain_signal_fails_closed_without_evaluation(
+def test_ingested_signal_identity_cannot_be_changed(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
     dispatch_fixture: DispatchFixture,
@@ -212,24 +215,19 @@ def test_cross_domain_signal_fails_closed_without_evaluation(
         )
         assert ingestion is not None
         signal_id = UUID(ingestion.payload["signal_id"])
-    with session_factory.begin() as session:
         signal = session.get(Signal, signal_id)
         assert signal is not None
-        signal.domain = "another_domain"
-
-    with pytest.raises(
-        RuleEvaluationError, match="evaluation_signal_business_record_mismatch"
-    ):
-        IngestSourceRuleEvaluator(
-            session_factory, snapshot_store
-        ).evaluate(evaluator_task_id)
+        original_domain = signal.domain
+        with pytest.raises(DBAPIError) as error:
+            signal.domain = "another_domain"
+            session.flush()
+        assert getattr(error.value.orig, "sqlstate", None) == "55000"
+        session.rollback()
 
     with session_factory() as session:
-        assert session.scalar(
-            select(Evaluation.id).where(
-                Evaluation.created_by_task_id == evaluator_task_id
-            )
-        ) is None
+        signal = session.get(Signal, signal_id)
+        assert signal is not None
+        assert signal.domain == original_domain
 
 
 def test_contradictory_success_business_event_fails_closed(
@@ -249,16 +247,44 @@ def test_contradictory_success_business_event_fails_closed(
         )
         assert request is not None
         source_task_id = UUID(request.payload["source_task_id"])
+        source_task = session.get(Task, source_task_id)
+        ingestion = session.scalar(
+            select(Event).where(
+                Event.task_id == source_task_id,
+                Event.type == "signal_ingested",
+            )
+        )
+        assert source_task is not None
+        assert ingestion is not None
+        signal = session.get(Signal, UUID(ingestion.payload["signal_id"]))
+        assert signal is not None
+        payload = {
+            "origin_url": signal.origin_url,
+            "source_type": signal.source_type,
+            "content_hash": signal.content_hash,
+            "signal_id": str(signal.id),
+            "snapshot_ref": signal.snapshot_ref,
+        }
+        original_status = source_task.status
+
     with session_factory.begin() as session:
+        source_task = session.get(Task, source_task_id)
+        assert source_task is not None
+        source_task.status = "running"
+        session.flush()
         session.add(
             Event(
                 id=uuid4(),
                 task_id=source_task_id,
                 type="fetch_no_change",
-                payload={},
+                payload={
+                    **payload,
+                },
                 created_at=datetime.now(timezone.utc),
             )
         )
+        session.flush()
+        source_task.status = original_status
 
     with pytest.raises(
         RuleEvaluationError, match="evaluation_ingestion_event_set_invalid"

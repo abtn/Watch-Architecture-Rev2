@@ -15,9 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 import core.source_fetch as source_fetch
 from core.dispatcher import TaskDispatcher, TaskNotDispatchable
 from core.models import (
-    Evaluation,
     Event,
-    EvidenceLink,
     Objective,
     Outcome,
     Plan,
@@ -43,6 +41,9 @@ from core.triage_identity import TRIAGE_IDENTITY_VERSION, canonical_triage_task_
 
 _BUDGET = {"max_tool_calls": 0, "max_cost_usd": 0.0, "deadline_seconds": 60}
 _CONTENT = b"<html><body>Configured source content</body></html>"
+
+
+pytestmark = pytest.mark.isolated_db
 
 
 class FakeFetcher:
@@ -248,67 +249,7 @@ def dispatch_fixture(
             )
         )
 
-    try:
-        yield context
-    finally:
-        with session_factory.begin() as session:
-            evaluation_task_ids = [
-                event.task_id
-                for event in session.scalars(
-                    select(Event).where(Event.type == "evaluation_task_requested")
-                )
-                if event.payload.get("source_task_id") == str(task_id)
-            ]
-            evaluation_ids = (
-                list(
-                    session.scalars(
-                        select(Evaluation.id).where(
-                            Evaluation.created_by_task_id.in_(evaluation_task_ids)
-                        )
-                    )
-                )
-                if evaluation_task_ids
-                else []
-            )
-            if evaluation_ids:
-                session.execute(
-                    delete(EvidenceLink).where(
-                        EvidenceLink.subject_kind == "evaluation",
-                        EvidenceLink.subject_id.in_(evaluation_ids),
-                    )
-                )
-                session.execute(
-                    delete(Evaluation).where(Evaluation.id.in_(evaluation_ids))
-                )
-            if evaluation_task_ids:
-                session.execute(
-                    delete(Outcome).where(
-                        Outcome.recorded_by_task_id.in_(evaluation_task_ids)
-                    )
-                )
-                session.execute(
-                    delete(Event).where(Event.task_id.in_(evaluation_task_ids))
-                )
-                session.execute(
-                    delete(Task).where(Task.id.in_(evaluation_task_ids))
-                )
-            session.execute(
-                delete(Outcome).where(Outcome.recorded_by_task_id == task_id)
-            )
-            # Events and the Task must be removed before its optional Signal FK.
-            session.execute(delete(Event).where(Event.task_id == task_id))
-            session.execute(delete(Task).where(Task.id == task_id))
-            if signal_id is not None:
-                session.execute(delete(Signal).where(Signal.id == signal_id))
-            session.execute(delete(Signal).where(Signal.origin_url == origin_url))
-            session.execute(delete(PlanAction).where(PlanAction.plan_id == plan_id))
-            # The Plan references its accepted Event, so the Plan goes first.
-            session.execute(delete(Plan).where(Plan.id == plan_id))
-            session.execute(delete(Event).where(Event.task_id == owner_id))
-            session.execute(delete(Task).where(Task.id == owner_id))
-            session.execute(delete(Objective).where(Objective.id == objective_id))
-            session.execute(delete(TeamPolicy).where(TeamPolicy.id == policy_id))
-            session.execute(delete(Team).where(Team.id == team_id))
+    yield context
 
 
 def _dispatcher(
