@@ -142,9 +142,7 @@ def _payload(signal: Signal) -> dict[str, str]:
 
 @pytest.fixture
 def rw41_graph(session_factory: sessionmaker[Session]) -> RW41Graph:
-    team_id, policy_id, task_id, triage_task_id, thread_id = (
-        uuid4() for _ in range(5)
-    )
+    team_id, policy_id, task_id, thread_id = (uuid4() for _ in range(4))
     domain = f"rw41-{uuid4().hex}.example"
     with session_factory.begin() as session:
         session.add(Team(id=team_id, domain=domain, status="active"))
