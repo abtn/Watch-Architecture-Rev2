@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import threading
 from dataclasses import dataclass
@@ -194,8 +195,8 @@ def _insert_task(
             )
             VALUES (
                 :id, :team_id, :task_type, :signal_id, :identity_version,
-                'running', :policy_version, '["Signal"]'::jsonb,
-                '{"max_tool_calls":0,"max_cost_usd":0.0,"deadline_seconds":60}'::jsonb
+                'running', :policy_version,
+                CAST(:allowed_writes AS jsonb), CAST(:budget AS jsonb)
             )
             """
         ),
@@ -206,6 +207,14 @@ def _insert_task(
             "signal_id": signal_id,
             "identity_version": identity_version,
             "policy_version": policy_version,
+            "allowed_writes": json.dumps(["Signal"]),
+            "budget": json.dumps(
+                {
+                    "max_tool_calls": 0,
+                    "max_cost_usd": 0.0,
+                    "deadline_seconds": 60,
+                }
+            ),
         },
     )
 
