@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from core.control_room import (
     create_approve_learning_change_task,
     create_operator_update_task,
+    create_triage_signal_task as _create_triage_signal_task,
     create_update_thread_task,
 )
 from core.database_locking import (
@@ -42,6 +43,13 @@ from core.operator_approval import (
     validate_decision_reason,
 )
 from core.snapshot_store import SnapshotStore
+from core.triage_creation import (
+    TriageSignalMatchingPins,
+    TriageSignalTaskRequest,
+    TriageSignalTaskResult,
+    TriageSignalTaskRetryExhausted,
+    TriageSignalTaskValidationError,
+)
 
 if TYPE_CHECKING:
     from core.update_thread import UpdateThreadTaskRequest, UpdateThreadTaskResult
@@ -163,6 +171,11 @@ class OperatorDecisionResult:
     replayed: bool = False
 
 
+class _TriageSignalRetryRequired(Exception):
+    """Internal sentinel that forces full transaction rollback before retry."""
+
+
+
 class OperatorApplicationAdapter:
     """Run trusted Operator decisions through the ordinary Task lifecycle.
 
@@ -179,6 +192,49 @@ class OperatorApplicationAdapter:
     ) -> None:
         self._session_factory = session_factory
         self._snapshot_store = snapshot_store
+
+    def create_triage_signal_task(
+        self,
+        principal: TrustedOperatorPrincipal,
+        request: TriageSignalTaskRequest,
+        *,
+        matching_pins: TriageSignalMatchingPins | None = None,
+    ) -> TriageSignalTaskResult:
+        """Create/replay triage in at most three fresh READ COMMITTED transactions.
+
+        Only the protected post-Team-lock recheck result is retried. The
+        Control Room function itself never owns transaction lifetime.
+        """
+        if not isinstance(request, TriageSignalTaskRequest):
+            raise TriageSignalTaskValidationError(
+                "typed_triage_signal_request_required"
+            )
+
+        for attempt_index in range(3):
+            try:
+                with self._session_factory() as session:
+                    with session.begin():
+                        session.connection(
+                            execution_options={"isolation_level": "READ COMMITTED"}
+                        )
+                        result = _create_triage_signal_task(
+                            session,
+                            principal=principal,
+                            request=request,
+                            matching_pins=matching_pins,
+                        )
+                        if result.outcome == "retry_required":
+                            raise _TriageSignalRetryRequired()
+                        return result
+            except _TriageSignalRetryRequired:
+                if attempt_index == 2:
+                    raise TriageSignalTaskRetryExhausted(
+                        "triage_creator_retry_exhausted"
+                    ) from None
+
+        raise TriageSignalTaskRetryExhausted(
+            "triage_creator_retry_exhausted"
+        )
 
     def create_update_thread_task(
         self,
