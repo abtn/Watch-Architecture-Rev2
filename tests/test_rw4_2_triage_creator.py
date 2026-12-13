@@ -14,6 +14,7 @@ from conftest import make_proposal
 from sqlalchemy import Engine, create_engine, event, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
+
 from core.control_room import create_triage_signal_task
 from core.database_locking import CanonicalLockCoordinator
 from core.ingestion import IngestionService
