@@ -431,9 +431,17 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             )
         )
 
+        # PostgreSQL allows FOR UPDATE when UPDATE is granted on any column.
+        # The single revision grant therefore permits direct Team row locks.
+        connection.execute(
+            text("SELECT * FROM public.teams WHERE false FOR UPDATE")
+        )
+        connection.rollback()
+
+        # A read-only table must still reject a direct row-lock request.
         with pytest.raises(DBAPIError):
             connection.execute(
-                text("SELECT * FROM public.teams WHERE false FOR UPDATE")
+                text("SELECT * FROM public.team_policies WHERE false FOR UPDATE")
             )
         connection.rollback()
 
