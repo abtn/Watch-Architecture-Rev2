@@ -2536,6 +2536,12 @@ class WorldMemoryCommitService:
                     "evidence_link_ids": evidence_link_ids,
                     "confidence_change_ids": confidence_change_ids,
                 }
+            # Operator and model-worker commits share this path. Allocate only
+            # after at least one durable world-memory mutation has been staged;
+            # replay and all-rejected paths returned before reaching this point.
+            if valid_proposal_keys:
+                coordinator.allocate_world_memory_revision(team.id)
+
             marker = Event(
                 id=uuid4(),
                 task_id=task.id,

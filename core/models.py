@@ -8,6 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy import (
     CheckConstraint,
+    BigInteger,
     DateTime,
     FetchedValue,
     ForeignKey,
@@ -35,10 +36,19 @@ class Base(DeclarativeBase):
 
 class Team(Base):
     __tablename__ = "teams"
+    __table_args__ = (
+        CheckConstraint(
+            "world_memory_revision >= 0",
+            name="ck_teams_world_memory_revision_nonnegative",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     domain: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False)
+    world_memory_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
 
 
 class TeamPolicy(Base):
