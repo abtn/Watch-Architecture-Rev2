@@ -1854,6 +1854,8 @@ class WorldMemoryCommitService:
             envelope = load_model_update_thread_envelope(
                 session, task, attempt, self._snapshot_store
             )
+        # Operator and model-worker entrypoints share commit()'s one post-write
+        # revision allocation; this wrapper must not increment independently.
         return self.commit(
             task.id,
             attempt,

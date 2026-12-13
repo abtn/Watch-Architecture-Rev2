@@ -9,7 +9,7 @@ from queue import Queue
 from threading import Thread as PyThread
 from time import monotonic, sleep
 from types import SimpleNamespace
-from typing import Iterator
+from typing import Iterator, Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -210,7 +210,7 @@ def _create_operator_task(
     session_factory: sessionmaker[Session],
     context: RW5TeamContext,
     *,
-    confidence: str = "low",
+    confidence: Literal["low", "moderate", "high"] = "low",
     status: str = "running",
     attempt_count: int = 1,
     proposal_count: int = 1,
@@ -231,7 +231,7 @@ def _create_operator_task(
                     "A committed proposal advances the Team revision "
                     f"(proposal {index})."
                 ),
-                confidence=confidence,  # type: ignore[arg-type]
+                confidence=confidence,
             )
             for index in range(proposal_count)
         ],
