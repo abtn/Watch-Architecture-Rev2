@@ -21,7 +21,9 @@ from core.control_room import (
     create_operator_update_task,
     create_update_thread_task,
 )
-from core.control_room import create_triage_signal_task as _create_triage_signal_task
+from core.control_room import (
+    create_triage_signal_task as _create_triage_signal_task,
+)
 from core.database_locking import (
     CanonicalLockCoordinator,
     LockAcquisitionError,
