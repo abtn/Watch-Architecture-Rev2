@@ -512,7 +512,9 @@ def main() -> int:
                     """
                     SELECT
                         has_table_privilege('watch_test_app', 'public.teams', 'UPDATE'),
-                        has_table_privilege('watch_test_app', 'public.threads', 'UPDATE'),
+                        has_table_privilege(
+                            'watch_test_app', 'public.threads', 'UPDATE'
+                        ),
                         has_any_column_privilege(
                             'watch_test_app', 'public.tasks', 'UPDATE'
                         ),

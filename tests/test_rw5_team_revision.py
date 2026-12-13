@@ -105,22 +105,42 @@ def test_0024_team_revision_upgrade_downgrade_and_nonnegative_check(
 
 
 @pytest.mark.isolated_db
+@pytest.mark.parametrize(
+    ("operation", "starting_revision", "target_revision", "column_remains"),
+    [
+        (
+            "upgrade",
+            "0023_rw4_knowledge_chunk_signal_guard",
+            "0024_rw5_team_revision",
+            False,
+        ),
+        (
+            "downgrade",
+            "0024_rw5_team_revision",
+            "0023_rw4_knowledge_chunk_signal_guard",
+            True,
+        ),
+    ],
+)
 def test_0024_team_revision_nowait_lock_conflict(
     database_engine: Engine,
+    operation: str,
+    starting_revision: str,
+    target_revision: str,
+    column_remains: bool,
 ) -> None:
-    _migrate(database_engine, "downgrade", "0023_rw4_knowledge_chunk_signal_guard")
+    if starting_revision.startswith("0023"):
+        _migrate(database_engine, "downgrade", starting_revision)
+    assert _has_team_revision_column(database_engine) is column_remains
 
     blocker = database_engine.connect()
     transaction = blocker.begin()
-    worker: PyThread | None = None
     try:
-        blocker.execute(
-            text("LOCK TABLE public.teams IN ACCESS SHARE MODE")
-        )
+        blocker.execute(text("LOCK TABLE public.teams IN ACCESS SHARE MODE"))
         with pytest.raises(DBAPIError) as error:
-            _migrate(database_engine, "upgrade", "0024_rw5_team_revision")
+            _migrate(database_engine, operation, target_revision)
         assert _sqlstate(error.value) == "55P03"
-        assert not _has_team_revision_column(database_engine)
+        assert _has_team_revision_column(database_engine) is column_remains
     finally:
         if transaction.is_active:
             transaction.rollback()
@@ -193,6 +213,7 @@ def _create_operator_task(
     confidence: str = "low",
     status: str = "running",
     attempt_count: int = 1,
+    proposal_count: int = 1,
 ) -> tuple[UUID, OperatorUpdateRequest, str]:
     operator_id = canonical_operator_identity(
         "https://host.example/identity",
@@ -204,11 +225,15 @@ def _create_operator_task(
         proposals=[
             HypothesisCreateProposal(
                 kind="hypothesis_create",
-                key="create-revision-hypothesis",
+                key=f"create-revision-hypothesis-{index}",
                 hypothesis_id=uuid4(),
-                statement="A committed proposal advances the Team revision.",
+                statement=(
+                    "A committed proposal advances the Team revision "
+                    f"(proposal {index})."
+                ),
                 confidence=confidence,  # type: ignore[arg-type]
             )
+            for index in range(proposal_count)
         ],
     )
     task_id = task_id_for_request(context.team_id, request.idempotency_key)
@@ -288,14 +313,16 @@ def test_operator_update_commit_allocates_once_and_replay_does_not_increment(
     snapshot_store: SnapshotStore,
     rw5_team: RW5TeamContext,
 ) -> None:
-    task_id, _, operator_id = _create_operator_task(session_factory, rw5_team)
+    task_id, _, operator_id = _create_operator_task(
+        session_factory, rw5_team, proposal_count=2
+    )
     service = WorldMemoryCommitService(session_factory, snapshot_store)
 
     result = service.commit(task_id, 1, operator_id)
     replay = service.commit(task_id, 1, operator_id)
 
     assert result.status == "committed"
-    assert result.committed_count == 1
+    assert result.committed_count == 2
     assert replay.replayed
     assert _team_revision(session_factory, rw5_team.team_id) == 1
 
