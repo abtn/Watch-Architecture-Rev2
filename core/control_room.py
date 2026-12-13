@@ -648,7 +648,7 @@ def _validate_triage_request_event(
         raise TriageSignalTaskCorrupt(
             "triage_request_event_snapshot_ref_invalid"
         )
-    if not is_sha256(content_hash):
+    if not isinstance(content_hash, str) or not is_sha256(content_hash):
         raise TriageSignalTaskCorrupt(
             "triage_request_event_content_hash_invalid"
         )
@@ -763,7 +763,9 @@ def create_triage_signal_task(
         raise TriageSignalTaskProtocolError(
             "triage_creator_requires_active_transaction"
         )
-    isolation = session.execute(text("SHOW transaction_isolation")).scalar_one()
+    isolation: str = session.execute(
+        text("SHOW transaction_isolation")
+    ).scalar_one()
     if isolation != "read committed":
         raise TriageSignalTaskProtocolError(
             "triage_creator_requires_read_committed"
