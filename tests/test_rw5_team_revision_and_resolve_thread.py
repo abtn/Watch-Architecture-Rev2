@@ -140,29 +140,34 @@ def resolve_thread_context(
     finally:
         team_ids = (team_id, other_team_id)
         with session_factory.begin() as session:
-            task_ids = select(Task.id).where(Task.team_id.in_(team_ids))
-            session.execute(
-                delete(SignalDisposition).where(
-                    SignalDisposition.team_id.in_(team_ids)
-                )
+            immutable_disposition_id = session.scalar(
+                select(SignalDisposition.id)
+                .where(SignalDisposition.team_id.in_(team_ids))
+                .limit(1)
             )
-            session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
-            session.execute(
-                delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
-            )
-            session.execute(delete(Task).where(Task.team_id.in_(team_ids)))
-            session.execute(
-                delete(Signal).where(
-                    Signal.domain.in_(
-                        ("rw5_resolve_thread", "rw5_resolve_thread_other")
+            if immutable_disposition_id is None:
+                task_ids = select(Task.id).where(Task.team_id.in_(team_ids))
+                session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
+                session.execute(
+                    delete(Outcome).where(
+                        Outcome.recorded_by_task_id.in_(task_ids)
                     )
                 )
-            )
-            session.execute(delete(Thread).where(Thread.team_id.in_(team_ids)))
-            session.execute(
-                delete(TeamPolicy).where(TeamPolicy.team_id.in_(team_ids))
-            )
-            session.execute(delete(Team).where(Team.id.in_(team_ids)))
+                session.execute(delete(Task).where(Task.team_id.in_(team_ids)))
+                session.execute(
+                    delete(Signal).where(
+                        Signal.domain.in_(
+                            ("rw5_resolve_thread", "rw5_resolve_thread_other")
+                        )
+                    )
+                )
+                session.execute(delete(Thread).where(Thread.team_id.in_(team_ids)))
+                session.execute(
+                    delete(TeamPolicy).where(TeamPolicy.team_id.in_(team_ids))
+                )
+                session.execute(delete(Team).where(Team.id.in_(team_ids)))
+            # A matched SignalDisposition is immutable history. Its parent rows
+            # remain in this per-test isolated database and are discarded with it.
 
 
 def _principal(
