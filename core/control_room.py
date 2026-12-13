@@ -35,8 +35,8 @@ from core.triage_creation import (
     matching_pins_hash,
     matching_pins_payload,
     request_event_payload_keys,
-    require_matching_pins,
     request_event_type,
+    require_matching_pins,
 )
 from core.triage_identity import (
     TRIAGE_IDENTITY_VERSION,

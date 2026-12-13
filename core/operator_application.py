@@ -19,9 +19,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from core.control_room import (
     create_approve_learning_change_task,
     create_operator_update_task,
-    create_triage_signal_task as _create_triage_signal_task,
     create_update_thread_task,
 )
+from core.control_room import create_triage_signal_task as _create_triage_signal_task
 from core.database_locking import (
     CanonicalLockCoordinator,
     LockAcquisitionError,

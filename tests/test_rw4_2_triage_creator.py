@@ -10,11 +10,10 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
+from conftest import make_proposal
 from sqlalchemy import Engine, create_engine, event, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
-
-from conftest import make_proposal
 from core.control_room import create_triage_signal_task
 from core.database_locking import CanonicalLockCoordinator
 from core.ingestion import IngestionService
@@ -29,8 +28,8 @@ from core.operator_application import (
 from core.operator_approval import canonical_operator_identity
 from core.triage_creation import (
     TriageSignalMatchingPins,
-    TriageSignalTaskConflict,
     TriageSignalTaskConfigurationError,
+    TriageSignalTaskConflict,
     TriageSignalTaskCorrupt,
     TriageSignalTaskIneligible,
     TriageSignalTaskProtocolError,
