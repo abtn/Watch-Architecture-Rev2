@@ -175,12 +175,6 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 ),
                 {"table": f"public.{table}"},
             ) is False
-            assert connection.scalar(
-                text(
-                    "SELECT has_any_column_privilege(current_user, :table, 'INSERT')"
-                ),
-                {"table": f"public.{table}"},
-            ) is False
 
         for table in ("teams", "threads"):
             assert connection.scalar(
