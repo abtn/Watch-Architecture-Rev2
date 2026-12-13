@@ -2055,6 +2055,11 @@ class WorldMemoryCommitService:
                     raise
 
             if is_resolution and operator_envelope is not None:
+                if not isinstance(
+                    operator_envelope.request, ResolveThreadRequest
+                ):
+                    raise WorldMemoryError("resolve_thread_request_required")
+                resolution_request = operator_envelope.request
                 prior = self._existing_result(session, task, operator_envelope)
                 if prior is not None:
                     return prior
@@ -2083,7 +2088,9 @@ class WorldMemoryCommitService:
                         "operator_update_thread_not_available",
                     )
 
-                from_status = thread.status
+                from_status: Literal["active", "dormant"] = (
+                    "active" if thread.status == "active" else "dormant"
+                )
                 committed_at = datetime.now(timezone.utc)
                 resolved_event_id = uuid4()
                 thread.status = "resolved"
@@ -2099,12 +2106,12 @@ class WorldMemoryCommitService:
                             "operator_id": operator_envelope.operator_id,
                             "from_status": from_status,
                             "to_status": "resolved",
-                            "reason": operator_envelope.request.reason,
+                            "reason": resolution_request.reason,
                         },
                         created_at=committed_at,
                     )
                 )
-                marker_payload: dict[str, object] = {
+                resolution_marker_payload: dict[str, object] = {
                     "schema_version": 1,
                     "task_id": str(task.id),
                     "team_id": str(task.team_id),
@@ -2124,7 +2131,7 @@ class WorldMemoryCommitService:
                     thread_id=thread.id,
                     from_status=from_status,
                     to_status="resolved",
-                    reason=operator_envelope.request.reason,
+                    reason=resolution_request.reason,
                     resolved_event_id=resolved_event_id,
                 )
                 coordinator.allocate_world_memory_revision(team.id)
@@ -2133,7 +2140,7 @@ class WorldMemoryCommitService:
                         id=uuid4(),
                         task_id=task.id,
                         type=COMMITTED_EVENT_TYPE,
-                        payload=marker_payload,
+                        payload=resolution_marker_payload,
                         created_at=committed_at,
                     )
                 )

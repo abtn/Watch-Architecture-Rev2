@@ -5804,7 +5804,7 @@ class TaskRuntime:
 
     @staticmethod
     def _observation_payload(observation: TerminalObservation) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "attempt": observation.attempt,
             "failure_reason": observation.failure_reason,
             "observed_at": _timestamp(observation.observed_at),
