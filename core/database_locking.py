@@ -323,16 +323,17 @@ class CanonicalLockCoordinator:
     def allocate_world_memory_revision(self, team_id: UUID) -> int:
         """Allocate the one Team history revision owned by this transaction."""
         registry = _canonical_lock_registry(self._session)
+        team = registry.team
         if (
             registry.team_id != team_id
-            or registry.team is None
+            or team is None
             or registry.world_memory_revision_allocated
         ):
             raise LockOrderViolation("team_world_memory_revision_not_allocatable")
-        registry.team.world_memory_revision += 1
+        team.world_memory_revision += 1
         self._session.flush()
         registry.world_memory_revision_allocated = True
-        return registry.team.world_memory_revision
+        return team.world_memory_revision
 
     def lock_threads(self, thread_ids: Iterable[UUID]) -> tuple[Thread, ...]:
         registry = _canonical_lock_registry(self._session)

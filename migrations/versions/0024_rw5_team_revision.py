@@ -13,8 +13,6 @@ down_revision: str | None = "0023_rw4_knowledge_chunk_signal_guard"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_CONSTRAINT = "ck_teams_world_memory_revision_nonnegative"
-
 
 def _assert_watch_owner(connection: Connection) -> None:
     current_user = connection.scalar(sa.text("SELECT current_user"))
