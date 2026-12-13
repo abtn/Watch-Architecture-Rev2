@@ -166,6 +166,8 @@ class _CanonicalLockRegistry:
     task_id: UUID | None = None
     task: Task | None = None
     team_id: UUID | None = None
+    team: Team | None = None
+    world_memory_revision_allocated: bool = False
     thread_ids: set[UUID] = field(default_factory=set)
     last_thread_id: UUID | None = None
     hypothesis_ids: set[UUID] = field(default_factory=set)
@@ -315,7 +317,23 @@ class CanonicalLockCoordinator:
         if team is None:
             raise LockAcquisitionError("team_not_found")
         registry.team_id = team_id
+        registry.team = team
         return team
+
+    def allocate_world_memory_revision(self, team_id: UUID) -> int:
+        """Allocate the one Team history revision owned by this transaction."""
+        registry = _canonical_lock_registry(self._session)
+        team = registry.team
+        if (
+            registry.team_id != team_id
+            or team is None
+            or registry.world_memory_revision_allocated
+        ):
+            raise LockOrderViolation("team_world_memory_revision_not_allocatable")
+        team.world_memory_revision += 1
+        self._session.flush()
+        registry.world_memory_revision_allocated = True
+        return team.world_memory_revision
 
     def lock_threads(self, thread_ids: Iterable[UUID]) -> tuple[Thread, ...]:
         registry = _canonical_lock_registry(self._session)

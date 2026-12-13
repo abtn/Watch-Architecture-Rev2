@@ -205,6 +205,16 @@ class SignalEvidence:
 
 
 @dataclass(frozen=True)
+class ThreadResolutionObservation:
+    operation: Literal["resolve_thread"]
+    thread_id: UUID
+    from_status: Literal["active", "dormant"]
+    to_status: Literal["resolved"]
+    reason: str
+    resolved_event_id: UUID
+
+
+@dataclass(frozen=True)
 class TerminalObservation:
     """A deterministic terminal observation for a `task_execution` Outcome."""
 
@@ -234,6 +244,7 @@ class TerminalObservation:
     knowledge_quality_assessment_id: UUID | None = None
     knowledge_revalidation_assessment_id: UUID | None = None
     knowledge_lifecycle_assessment_id: UUID | None = None
+    resolution: ThreadResolutionObservation | None = None
 
 
 @dataclass(frozen=True)
@@ -5632,7 +5643,31 @@ class TaskRuntime:
             raise TaskNotFinalizable("observed_at_not_timezone_aware")
         if isinstance(observation.attempt, bool) or observation.attempt < 1:
             raise TaskNotFinalizable("invalid_attempt")
-
+        resolution = observation.resolution
+        if resolution is not None:
+            if (
+                observation.result_category != "success_operator_update_committed"
+                or not isinstance(resolution, ThreadResolutionObservation)
+                or resolution.operation != "resolve_thread"
+                or not isinstance(resolution.thread_id, UUID)
+                or not isinstance(resolution.from_status, str)
+                or resolution.from_status not in {"active", "dormant"}
+                or resolution.to_status != "resolved"
+                or not isinstance(resolution.reason, str)
+                or not resolution.reason.strip()
+                or len(resolution.reason) > 2000
+                or not isinstance(resolution.resolved_event_id, UUID)
+                or observation.signals
+                or observation.evaluation_id is not None
+                or observation.learning_change_id is not None
+                or observation.strategy_event_id is not None
+                or observation.plan_id is not None
+                or observation.plan_event_id is not None
+                or observation.knowledge_quality_assessment_id is not None
+                or observation.knowledge_revalidation_assessment_id is not None
+                or observation.knowledge_lifecycle_assessment_id is not None
+            ):
+                raise TaskNotFinalizable("invalid_operator_update_resolution")
         if observation.result_category in _SUCCESS_CATEGORIES:
             if observation.failure_reason is not None:
                 raise TaskNotFinalizable("failure_reason_not_allowed")
@@ -5769,7 +5804,7 @@ class TaskRuntime:
 
     @staticmethod
     def _observation_payload(observation: TerminalObservation) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "attempt": observation.attempt,
             "failure_reason": observation.failure_reason,
             "observed_at": _timestamp(observation.observed_at),
@@ -5805,6 +5840,17 @@ class TaskRuntime:
             payload["knowledge_lifecycle_assessment_id"] = str(
                 observation.knowledge_lifecycle_assessment_id
             )
+        if observation.resolution is not None:
+            payload["resolution"] = {
+                "operation": observation.resolution.operation,
+                "thread_id": str(observation.resolution.thread_id),
+                "from_status": observation.resolution.from_status,
+                "to_status": observation.resolution.to_status,
+                "reason": observation.resolution.reason,
+                "resolved_event_id": str(
+                    observation.resolution.resolved_event_id
+                ),
+            }
         return payload
 
     def _store_snapshot(self, content: bytes) -> tuple[str, str]:

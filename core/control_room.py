@@ -163,6 +163,7 @@ def create_operator_update_task(
     team_id: UUID,
     policy_version: int,
     event_payload: dict[str, Any],
+    allowed_writes: list[str] | None = None,
 ) -> UUID | None:
     from core.world_memory import (
         ALLOWED_WRITES,
@@ -184,7 +185,9 @@ def create_operator_update_task(
             objective_id=None,
             plan_id=None,
             plan_action_id=None,
-            allowed_writes=list(ALLOWED_WRITES),
+            allowed_writes=list(
+                ALLOWED_WRITES if allowed_writes is None else allowed_writes
+            ),
             budget=dict(TASK_BUDGET),
             completed_at=None,
             max_attempts=MAX_ATTEMPTS,

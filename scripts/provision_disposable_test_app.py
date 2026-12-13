@@ -134,6 +134,8 @@ def main() -> int:
                         "max_attempts",
                     ),
                     ("tasks", "UPDATE", "status, attempt_count, completed_at"),
+                    ("teams", "UPDATE", "world_memory_revision"),
+                    ("threads", "UPDATE", "status"),
                     (
                         "events",
                         "INSERT",
@@ -510,8 +512,8 @@ def main() -> int:
                     """
                     SELECT
                         has_table_privilege('watch_test_app', 'public.teams', 'UPDATE'),
-                        has_any_column_privilege(
-                            'watch_test_app', 'public.teams', 'UPDATE'
+                        has_table_privilege(
+                            'watch_test_app', 'public.threads', 'UPDATE'
                         ),
                         has_any_column_privilege(
                             'watch_test_app', 'public.tasks', 'UPDATE'
@@ -527,15 +529,40 @@ def main() -> int:
                 )
                 (
                     team_table_update,
-                    team_column_update,
+                    thread_table_update,
                     task_column_update,
                     plan_column_update,
                     hypothesis_column_update,
                     public_create,
                 ) = cursor.fetchone()
-                if any((team_table_update, team_column_update, public_create)):
+                if any((team_table_update, thread_table_update, public_create)):
                     raise RuntimeError(
-                        "watch_test_app has broad Team UPDATE or schema CREATE"
+                        "watch_test_app has broad Team/Thread UPDATE or schema CREATE"
+                    )
+                cursor.execute(
+                    """
+                    SELECT table_name, column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name IN ('teams', 'threads')
+                      AND has_column_privilege(
+                          'watch_test_app',
+                          'public.' || table_name,
+                          column_name,
+                          'UPDATE'
+                      )
+                    """
+                )
+                actual_team_thread_updates = set(cursor.fetchall())
+                expected_team_thread_updates = {
+                    ("teams", "world_memory_revision"),
+                    ("threads", "status"),
+                }
+                if actual_team_thread_updates != expected_team_thread_updates:
+                    raise RuntimeError(
+                        "watch_test_app Team/Thread UPDATE column mismatch: "
+                        f"expected={sorted(expected_team_thread_updates)}; "
+                        f"actual={sorted(actual_team_thread_updates)}"
                     )
                 if not all(
                     (task_column_update, plan_column_update, hypothesis_column_update)

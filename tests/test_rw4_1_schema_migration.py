@@ -19,7 +19,7 @@ from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from core.models import Event, Signal, Task, Team, TeamPolicy
+from core.models import Event, Signal, Task, TeamPolicy
 
 
 @dataclass(frozen=True)
@@ -158,7 +158,13 @@ def rw4_1_database():
         domain = "rw4_migration_cutover_test"
         now = datetime.now(timezone.utc)
         with Session(engine) as session, session.begin():
-            session.add(Team(id=team_id, domain=domain, status="active"))
+            session.execute(
+                text(
+                    "INSERT INTO public.teams (id, domain, status) "
+                    "VALUES (:id, :domain, :status)"
+                ),
+                {"id": team_id, "domain": domain, "status": "active"},
+            )
             session.flush()
             session.add(
                 TeamPolicy(
