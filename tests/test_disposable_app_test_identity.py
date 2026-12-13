@@ -164,7 +164,7 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                     {"table": f"public.{table}", "privilege": privilege},
                 ) is False
 
-        for table in ("teams", "team_policies", "threads", "objectives", "events"):
+        for table in ("team_policies", "objectives", "events"):
             assert connection.scalar(
                 text("SELECT has_table_privilege(current_user, :table, 'SELECT')"),
                 {"table": f"public.{table}"},
@@ -176,8 +176,66 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 {"table": f"public.{table}"},
             ) is False
             assert connection.scalar(
+                text(
+                    "SELECT has_any_column_privilege(current_user, :table, 'INSERT')"
+                ),
+                {"table": f"public.{table}"},
+            ) is False
+
+        for table in ("teams", "threads"):
+            assert connection.scalar(
+                text("SELECT has_table_privilege(current_user, :table, 'SELECT')"),
+                {"table": f"public.{table}"},
+            )
+            assert connection.scalar(
+                text("SELECT has_table_privilege(current_user, :table, 'UPDATE')"),
+                {"table": f"public.{table}"},
+            ) is False
+            assert connection.scalar(
                 text("SELECT has_table_privilege(current_user, :table, 'INSERT')"),
                 {"table": f"public.{table}"},
+            ) is False
+
+        expected_update_columns = {
+            "teams": {"world_memory_revision"},
+            "threads": {"status"},
+        }
+        for table, expected_columns in expected_update_columns.items():
+            actual_columns = set(
+                connection.scalars(
+                    text(
+                        """
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = :table
+                          AND has_column_privilege(
+                              current_user,
+                              'public.' || table_name,
+                              column_name,
+                              'UPDATE'
+                          )
+                        ORDER BY column_name
+                        """
+                    ),
+                    {"table": table},
+                )
+            )
+            assert actual_columns == expected_columns
+
+        for table, column in (
+            ("teams", "domain"),
+            ("teams", "status"),
+            ("threads", "domain"),
+            ("threads", "team_id"),
+            ("threads", "title"),
+        ):
+            assert connection.scalar(
+                text(
+                    "SELECT has_column_privilege("
+                    "current_user, :table, :column, 'UPDATE')"
+                ),
+                {"table": f"public.{table}", "column": column},
             ) is False
 
         for table in ("tasks", "plans", "hypotheses"):

@@ -1108,8 +1108,13 @@ class HybridKnowledgeRetriever:
                 session.connection(
                     execution_options={"isolation_level": "REPEATABLE READ"}
                 )
-                team = session.get(Team, team_id)
-                if team is None or team.status != "active" or not team.domain.strip():
+                team = session.execute(
+                    select(Team.status, Team.domain).where(Team.id == team_id)
+                ).one_or_none()
+                if team is None:
+                    return ()
+                team_status, team_domain = team
+                if team_status != "active" or not team_domain.strip():
                     return ()
                 policy = session.scalar(
                     select(TeamPolicy)
@@ -1138,7 +1143,7 @@ class HybridKnowledgeRetriever:
                     domain_parameters = {
                         **embedding_parameters,
                         **scope_params,
-                        "domain": team.domain,
+                        "domain": team_domain,
                         "candidate_limit": LEXICAL_CANDIDATE_LIMIT,
                     }
                     domain_where = (
