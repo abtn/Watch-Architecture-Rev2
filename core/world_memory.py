@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Annotated, Literal, Union
 from uuid import UUID, uuid4, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -35,7 +35,7 @@ from core.models import (
 from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
 
 if TYPE_CHECKING:
-    from core.task_runtime import TerminalObservation
+    from core.task_runtime import TerminalObservation, ThreadResolutionObservation
 
 TASK_TYPE = "operator_update"
 REQUEST_EVENT_TYPE = "operator_update_requested"
@@ -283,9 +283,23 @@ class OperatorUpdateRequest(BaseModel):
         return self
 
 
+class ResolveThreadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    thread_id: UUID
+    idempotency_key: UUID
+    reason: str = Field(strict=True, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("resolve_thread_reason_required")
+        return value
+
+
 @dataclass(frozen=True)
 class OperatorUpdateEnvelope:
-    request: OperatorUpdateRequest
+    request: OperatorUpdateRequest | ResolveThreadRequest
     task_id: UUID
     team_id: UUID
     operator_id: str
@@ -358,6 +372,7 @@ class WorldMemoryCommitResult:
     failure_reason: str | None = None
     committed_proposal_keys: tuple[str, ...] = ()
     rejected_proposal_keys: tuple[str, ...] = ()
+    resolution: ThreadResolutionObservation | None = None
 
 
 def _record_all_rejected(
@@ -371,6 +386,8 @@ def _record_all_rejected(
     created_at: datetime | None = None,
 ) -> WorldMemoryCommitResult:
     """Persist per-proposal rejections and the Task-level failure proof."""
+    if not isinstance(envelope.request, OperatorUpdateRequest):
+        raise WorldMemoryError("operator_update_proposal_request_required")
     proposals = envelope.request.proposals
     if set(reasons) != {proposal.key for proposal in proposals}:
         raise WorldMemoryError("operator_update_rejection_set_incomplete")
@@ -547,11 +564,15 @@ def build_request_event_payload(
     team_id: UUID,
     policy_version: int,
     operator_id: str,
-    request: OperatorUpdateRequest,
+    request: OperatorUpdateRequest | ResolveThreadRequest,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "schema_version": 1,
-        "operation": TASK_TYPE,
+        "operation": (
+            TASK_TYPE
+            if isinstance(request, OperatorUpdateRequest)
+            else "resolve_thread"
+        ),
         "task_id": str(task_id),
         "team_id": str(team_id),
         "thread_id": str(request.thread_id),
@@ -560,10 +581,15 @@ def build_request_event_payload(
         "idempotency_key": str(request.idempotency_key),
         "idempotency_key_hash": "sha256:"
         + hashlib.sha256(str(request.idempotency_key).encode("ascii")).hexdigest(),
-        "proposals": [
-            proposal.model_dump(mode="json") for proposal in request.proposals
-        ],
     }
+    if isinstance(request, OperatorUpdateRequest):
+        payload["proposals"] = [
+            proposal.model_dump(mode="json") for proposal in request.proposals
+        ]
+    elif isinstance(request, ResolveThreadRequest):
+        payload["reason"] = request.reason
+    else:
+        raise WorldMemoryError("operator_update_request_type_invalid")
     payload["request_fingerprint"] = _sha256_json(payload)
     return payload
 
@@ -580,7 +606,6 @@ def validate_operator_update_task_request(
         or task.objective_id is not None
         or task.plan_id is not None
         or task.plan_action_id is not None
-        or task.allowed_writes != ALLOWED_WRITES
         or task.budget != TASK_BUDGET
         or task.max_attempts != MAX_ATTEMPTS
         or isinstance(task.attempt_count, bool)
@@ -602,7 +627,7 @@ def validate_operator_update_task_request(
     if len(events) != 1 or not isinstance(events[0].payload, dict):
         raise WorldMemoryError("operator_update_request_event_invalid")
     payload = events[0].payload
-    expected_keys = {
+    common_keys = {
         "schema_version",
         "operation",
         "task_id",
@@ -612,13 +637,22 @@ def validate_operator_update_task_request(
         "operator_id",
         "idempotency_key",
         "idempotency_key_hash",
-        "proposals",
         "request_fingerprint",
     }
+    operation = payload.get("operation")
+    if operation == TASK_TYPE:
+        expected_keys = common_keys | {"proposals"}
+        expected_writes = ALLOWED_WRITES
+    elif operation == "resolve_thread":
+        expected_keys = common_keys | {"reason"}
+        expected_writes = []
+    else:
+        raise WorldMemoryError("operator_update_request_operation_invalid")
+    if task.allowed_writes != expected_writes:
+        raise WorldMemoryError("operator_update_task_shape_invalid")
     if (
         set(payload) != expected_keys
         or payload.get("schema_version") != 1
-        or payload.get("operation") != TASK_TYPE
         or payload.get("task_id") != str(task.id)
         or payload.get("team_id") != str(task.team_id)
         or not isinstance(payload.get("thread_id"), str)
@@ -632,13 +666,18 @@ def validate_operator_update_task_request(
 
     try:
         idempotency_key = UUID(payload["idempotency_key"])
-        request = OperatorUpdateRequest.model_validate(
-            {
-                "thread_id": payload["thread_id"],
-                "idempotency_key": str(idempotency_key),
-                "proposals": payload["proposals"],
-            }
-        )
+        request_values: dict[str, object] = {
+            "thread_id": payload["thread_id"],
+            "idempotency_key": str(idempotency_key),
+        }
+        if operation == TASK_TYPE:
+            request_values["proposals"] = payload["proposals"]
+            request: OperatorUpdateRequest | ResolveThreadRequest = (
+                OperatorUpdateRequest.model_validate(request_values)
+            )
+        else:
+            request_values["reason"] = payload["reason"]
+            request = ResolveThreadRequest.model_validate(request_values)
     except (TypeError, ValueError) as error:
         raise WorldMemoryError("operator_update_request_payload_invalid") from error
     if str(idempotency_key) != payload["idempotency_key"]:
@@ -1919,11 +1958,21 @@ class WorldMemoryCommitService:
                 actor: WorldMemoryActor = OperatorActor(operator_id=operator_id)
                 commit_context = _ProposalCommitContext(
                     thread_id=operator_envelope.request.thread_id,
-                    proposals=tuple(operator_envelope.request.proposals),
+                    proposals=(
+                        ()
+                        if isinstance(
+                            operator_envelope.request, ResolveThreadRequest
+                        )
+                        else tuple(operator_envelope.request.proposals)
+                    ),
                     request_fingerprint=operator_envelope.request_fingerprint,
                 )
-                prior = self._existing_result(
-                    session, task, operator_envelope
+                prior = (
+                    None
+                    if isinstance(
+                        operator_envelope.request, ResolveThreadRequest
+                    )
+                    else self._existing_result(session, task, operator_envelope)
                 )
             else:
                 if model_envelope is None:
@@ -1951,7 +2000,36 @@ class WorldMemoryCommitService:
                     team = None
                 else:
                     raise
-            if team is None or team.status != "active":
+            is_resolution = (
+                operator_envelope is not None
+                and isinstance(operator_envelope.request, ResolveThreadRequest)
+            )
+            if team is None:
+                if is_resolution and operator_envelope is not None:
+                    return _record_resolve_thread_rejected(
+                        session,
+                        task,
+                        operator_envelope,
+                        attempt,
+                        "operator_update_team_not_available",
+                    )
+                return _record_rejected_for_actor(
+                    session,
+                    task,
+                    commit_context,
+                    actor,
+                    attempt,
+                    {
+                        proposal.key: (
+                            "operator_update_team_not_active"
+                            if isinstance(actor, OperatorActor)
+                            else "update_thread_team_not_active"
+                        )
+                        for proposal in proposals
+                    },
+                    operator_envelope=operator_envelope,
+                )
+            if not is_resolution and team.status != "active":
                 return _record_rejected_for_actor(
                     session,
                     task,
@@ -1975,6 +2053,101 @@ class WorldMemoryCommitService:
                     thread = None
                 else:
                     raise
+
+            if is_resolution and operator_envelope is not None:
+                prior = self._existing_result(session, task, operator_envelope)
+                if prior is not None:
+                    return prior
+                if thread is None or thread.team_id != task.team_id:
+                    return _record_resolve_thread_rejected(
+                        session,
+                        task,
+                        operator_envelope,
+                        attempt,
+                        "operator_update_thread_not_available",
+                    )
+                if team.status != "active":
+                    return _record_resolve_thread_rejected(
+                        session,
+                        task,
+                        operator_envelope,
+                        attempt,
+                        "operator_update_team_not_active",
+                    )
+                if thread.status not in {"active", "dormant"}:
+                    return _record_resolve_thread_rejected(
+                        session,
+                        task,
+                        operator_envelope,
+                        attempt,
+                        "operator_update_thread_not_available",
+                    )
+
+                from_status = thread.status
+                committed_at = datetime.now(timezone.utc)
+                resolved_event_id = uuid4()
+                thread.status = "resolved"
+                session.add(
+                    Event(
+                        id=resolved_event_id,
+                        task_id=task.id,
+                        type="thread_resolved",
+                        payload={
+                            "task_id": str(task.id),
+                            "team_id": str(task.team_id),
+                            "thread_id": str(thread.id),
+                            "operator_id": operator_envelope.operator_id,
+                            "from_status": from_status,
+                            "to_status": "resolved",
+                            "reason": operator_envelope.request.reason,
+                        },
+                        created_at=committed_at,
+                    )
+                )
+                marker_payload: dict[str, object] = {
+                    "schema_version": 1,
+                    "task_id": str(task.id),
+                    "team_id": str(task.team_id),
+                    "thread_id": str(thread.id),
+                    "attempt_count": attempt,
+                    "operator_id": operator_envelope.operator_id,
+                    "request_fingerprint": (
+                        operator_envelope.request_fingerprint
+                    ),
+                    "operation": "resolve_thread",
+                    "resolved_event_id": str(resolved_event_id),
+                }
+                from core.task_runtime import ThreadResolutionObservation
+
+                resolution = ThreadResolutionObservation(
+                    operation="resolve_thread",
+                    thread_id=thread.id,
+                    from_status=from_status,
+                    to_status="resolved",
+                    reason=operator_envelope.request.reason,
+                    resolved_event_id=resolved_event_id,
+                )
+                coordinator.allocate_world_memory_revision(team.id)
+                session.add(
+                    Event(
+                        id=uuid4(),
+                        task_id=task.id,
+                        type=COMMITTED_EVENT_TYPE,
+                        payload=marker_payload,
+                        created_at=committed_at,
+                    )
+                )
+                session.flush()
+                return WorldMemoryCommitResult(
+                    task_id=task.id,
+                    status="committed",
+                    committed_count=0,
+                    rejected_count=0,
+                    committed_at=committed_at,
+                    request_fingerprint=operator_envelope.request_fingerprint,
+                    resolution=resolution,
+                )
+
             if thread is None or thread.status == "resolved":
                 return _record_rejected_for_actor(
                     session,
@@ -3057,6 +3230,29 @@ class WorldMemoryCommitService:
         task: Task,
         envelope: OperatorUpdateEnvelope,
     ) -> WorldMemoryCommitResult | None:
+        if isinstance(envelope.request, ResolveThreadRequest):
+            observation = committed_operator_update_observation(session, task)
+            if observation is None:
+                return None
+            return WorldMemoryCommitResult(
+                task_id=task.id,
+                status=(
+                    "committed"
+                    if (
+                        observation.result_category
+                        == "success_operator_update_committed"
+                    )
+                    else "rejected"
+                ),
+                committed_count=0,
+                rejected_count=0,
+                committed_at=observation.observed_at,
+                request_fingerprint=envelope.request_fingerprint,
+                replayed=True,
+                failure_reason=observation.failure_reason,
+                resolution=observation.resolution,
+            )
+
         committed = list(
             session.scalars(
                 select(Event).where(
@@ -3156,6 +3352,174 @@ class WorldMemoryCommitService:
         )
 
 
+def _record_resolve_thread_rejected(
+    session: Session,
+    task: Task,
+    envelope: OperatorUpdateEnvelope,
+    attempt: int,
+    failure_reason: str,
+    *,
+    created_at: datetime | None = None,
+) -> WorldMemoryCommitResult:
+    if not isinstance(envelope.request, ResolveThreadRequest):
+        raise WorldMemoryError("resolve_thread_request_required")
+    if not failure_reason.strip():
+        raise WorldMemoryError("resolve_thread_failure_reason_required")
+    committed_at = created_at or datetime.now(timezone.utc)
+    session.add(
+        Event(
+            id=uuid4(),
+            task_id=task.id,
+            type=REJECTED_EVENT_TYPE,
+            payload={
+                "schema_version": 1,
+                "task_id": str(task.id),
+                "team_id": str(task.team_id),
+                "thread_id": str(envelope.request.thread_id),
+                "attempt_count": attempt,
+                "operator_id": envelope.operator_id,
+                "request_fingerprint": envelope.request_fingerprint,
+                "operation": "resolve_thread",
+                "failure_reason": failure_reason,
+            },
+            created_at=committed_at,
+        )
+    )
+    session.flush()
+    return WorldMemoryCommitResult(
+        task_id=task.id,
+        status="rejected",
+        committed_count=0,
+        rejected_count=0,
+        committed_at=committed_at,
+        request_fingerprint=envelope.request_fingerprint,
+        failure_reason=failure_reason,
+    )
+
+
+def _resolve_thread_observation_from_marker(
+    session: Session,
+    task: Task,
+    envelope: OperatorUpdateEnvelope,
+    marker: Event,
+) -> TerminalObservation:
+    from core.task_runtime import (
+        TerminalObservation,
+        ThreadResolutionObservation,
+    )
+
+    if not isinstance(envelope.request, ResolveThreadRequest):
+        raise WorldMemoryError("resolve_thread_request_required")
+    payload = marker.payload
+    common = {
+        "schema_version",
+        "task_id",
+        "team_id",
+        "thread_id",
+        "attempt_count",
+        "operator_id",
+        "request_fingerprint",
+    }
+    if not isinstance(payload, dict) or (
+        payload.get("task_id") != str(task.id)
+        or payload.get("team_id") != str(task.team_id)
+        or payload.get("thread_id") != str(envelope.request.thread_id)
+        or payload.get("attempt_count") != task.attempt_count
+        or payload.get("operator_id") != envelope.operator_id
+        or payload.get("request_fingerprint") != envelope.request_fingerprint
+        or payload.get("schema_version") != 1
+        or payload.get("operation") != "resolve_thread"
+    ):
+        raise WorldMemoryError("operator_update_commit_marker_invalid")
+
+    if marker.type == COMMITTED_EVENT_TYPE:
+        if set(payload) != common | {"operation", "resolved_event_id"}:
+            raise WorldMemoryError("operator_update_commit_marker_invalid")
+        try:
+            resolved_event_id = UUID(payload["resolved_event_id"])
+        except (TypeError, ValueError) as error:
+            raise WorldMemoryError("operator_update_resolved_event_invalid") from error
+        resolved_events = list(
+            session.scalars(
+                select(Event).where(
+                    Event.task_id == task.id,
+                    Event.type == "thread_resolved",
+                )
+            )
+        )
+        if len(resolved_events) != 1:
+            raise WorldMemoryError("operator_update_resolved_event_count_invalid")
+        resolved_event = resolved_events[0]
+        event_payload = resolved_event.payload
+        if (
+            resolved_event.id != resolved_event_id
+            or not isinstance(event_payload, dict)
+            or set(event_payload) != {
+                "task_id",
+                "team_id",
+                "thread_id",
+                "operator_id",
+                "from_status",
+                "to_status",
+                "reason",
+            }
+            or event_payload.get("task_id") != str(task.id)
+            or event_payload.get("team_id") != str(task.team_id)
+            or event_payload.get("thread_id") != str(envelope.request.thread_id)
+            or event_payload.get("operator_id") != envelope.operator_id
+            or not isinstance(event_payload.get("from_status"), str)
+            or event_payload.get("from_status") not in {"active", "dormant"}
+            or event_payload.get("to_status") != "resolved"
+            or event_payload.get("reason") != envelope.request.reason
+            or resolved_event.created_at != marker.created_at
+        ):
+            raise WorldMemoryError("operator_update_resolved_event_invalid")
+        thread = session.get(Thread, envelope.request.thread_id)
+        if (
+            thread is None
+            or thread.team_id != task.team_id
+            or thread.status != "resolved"
+        ):
+            raise WorldMemoryError("operator_update_resolved_thread_invalid")
+        resolution = ThreadResolutionObservation(
+            operation="resolve_thread",
+            thread_id=envelope.request.thread_id,
+            from_status=event_payload["from_status"],
+            to_status="resolved",
+            reason=envelope.request.reason,
+            resolved_event_id=resolved_event_id,
+        )
+        return TerminalObservation(
+            task_id=task.id,
+            attempt=task.attempt_count,
+            result_category="success_operator_update_committed",
+            observed_at=marker.created_at,
+            resolution=resolution,
+        )
+
+    if marker.type != REJECTED_EVENT_TYPE or set(payload) != (
+        common | {"operation", "failure_reason"}
+    ):
+        raise WorldMemoryError("operator_update_rejection_marker_invalid")
+    failure_reason = payload.get("failure_reason")
+    if not isinstance(failure_reason, str) or not failure_reason.strip():
+        raise WorldMemoryError("operator_update_rejection_marker_invalid")
+    if session.scalar(
+        select(Event.id).where(
+            Event.task_id == task.id,
+            Event.type == "thread_resolved",
+        ).limit(1)
+    ) is not None:
+        raise WorldMemoryError("operator_update_rejected_resolution_has_event")
+    return TerminalObservation(
+        task_id=task.id,
+        attempt=task.attempt_count,
+        result_category="terminal_failure",
+        observed_at=marker.created_at,
+        failure_reason=failure_reason,
+    )
+
+
 def validate_operator_update_terminal(
     session: Session,
     task: Task,
@@ -3212,6 +3576,14 @@ def validate_operator_update_terminal(
         or marker.created_at != observation.observed_at
     ):
         raise WorldMemoryError("operator_update_commit_marker_invalid")
+
+    if isinstance(envelope.request, ResolveThreadRequest):
+        expected_observation = _resolve_thread_observation_from_marker(
+            session, task, envelope, marker
+        )
+        if expected_observation != observation:
+            raise WorldMemoryError("operator_update_resolution_observation_mismatch")
+        return
 
     proposals = {proposal.key: proposal for proposal in envelope.request.proposals}
     if observation.result_category == "success_operator_update_committed":
@@ -3488,6 +3860,32 @@ def record_interrupted_operator_update_failure(
     )
     if existing_marker is not None:
         raise WorldMemoryError("operator_update_interruption_marker_already_exists")
+    if isinstance(envelope.request, ResolveThreadRequest):
+        prior_resolution = session.scalar(
+            select(Event.id).where(
+                Event.task_id == task.id,
+                Event.type == "thread_resolved",
+            ).limit(1)
+        )
+        if prior_resolution is not None:
+            raise WorldMemoryError(
+                "operator_update_interrupted_with_partial_resolution"
+            )
+        _record_resolve_thread_rejected(
+            session,
+            task,
+            envelope,
+            task.attempt_count,
+            "interrupted_execution",
+            created_at=observed_at,
+        )
+        return TerminalObservation(
+            task_id=task.id,
+            attempt=task.attempt_count,
+            result_category="terminal_failure",
+            observed_at=observed_at,
+            failure_reason="interrupted_execution",
+        )
     prior_rejections = session.scalar(
         select(Event.id).where(
             Event.task_id == task.id,
@@ -3564,6 +3962,10 @@ def committed_operator_update_observation(
         or payload.get("attempt_count") != task.attempt_count
     ):
         raise WorldMemoryError("operator_update_commit_marker_invalid")
+    if isinstance(envelope.request, ResolveThreadRequest):
+        return _resolve_thread_observation_from_marker(
+            session, task, envelope, marker
+        )
     if marker.type == COMMITTED_EVENT_TYPE:
         committed = payload.get("committed_proposal_keys")
         rejected = payload.get("rejected_proposal_keys")

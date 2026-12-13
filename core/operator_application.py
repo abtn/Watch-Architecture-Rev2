@@ -45,7 +45,7 @@ from core.snapshot_store import SnapshotStore
 
 if TYPE_CHECKING:
     from core.update_thread import UpdateThreadTaskRequest, UpdateThreadTaskResult
-    from core.world_memory import OperatorUpdateRequest
+    from core.world_memory import OperatorUpdateRequest, ResolveThreadRequest
 
 _APPROVAL_ACTION = "approve_learning_change"
 _APPROVAL_TASK_TYPE = "approve_learning_change"
@@ -138,6 +138,11 @@ class OperatorUpdateResult:
     operator_id: str
     outcome_id: UUID
     replayed: bool = False
+    operation: Literal["operator_update", "resolve_thread"] = "operator_update"
+    from_status: Literal["active", "dormant"] | None = None
+    to_status: Literal["resolved"] | None = None
+    reason: str | None = None
+    resolved_event_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -684,9 +689,12 @@ class OperatorApplicationAdapter:
     def operator_update(
         self,
         principal: TrustedOperatorPrincipal,
-        request: "OperatorUpdateRequest",
+        request: OperatorUpdateRequest | ResolveThreadRequest,
     ) -> OperatorUpdateResult:
-        """Commit one deterministic Operator proposal set through an ordinary Task."""
+        """Commit one proposal set or one typed Thread resolution.
+
+        Both operations use the ordinary Task lifecycle.
+        """
         from core.task_runtime import (
             TaskNotEligible,
             TaskRuntime,
@@ -696,6 +704,7 @@ class OperatorApplicationAdapter:
             REQUEST_EVENT_TYPE,
             TASK_TYPE,
             OperatorUpdateRequest,
+            ResolveThreadRequest,
             WorldMemoryCommitService,
             build_request_event_payload,
             committed_operator_update_observation,
@@ -707,19 +716,22 @@ class OperatorApplicationAdapter:
             raise OperatorApplicationError(
                 "snapshot_store_required_for_operator_update"
             )
-        if not isinstance(request, OperatorUpdateRequest):
+        if not isinstance(request, (OperatorUpdateRequest, ResolveThreadRequest)):
             raise OperatorApplicationError("typed_operator_update_request_required")
+        is_resolution = isinstance(request, ResolveThreadRequest)
+        operation: Literal["operator_update", "resolve_thread"] = (
+            "resolve_thread" if is_resolution else "operator_update"
+        )
         operator_id = _canonical_operator_identity(principal)
 
         with self._session_factory.begin() as session:
-            # Resolve only the Team key before acquiring locks. The locked
+            # Resolve only the parent key before acquiring locks. The locked
             # Thread query below is the authoritative refreshed read.
             team_id = session.scalar(
                 select(Thread.team_id).where(Thread.id == request.thread_id)
             )
             if team_id is None:
                 raise OperatorApplicationError("operator_update_thread_not_found")
-            _require_team_grant(principal, team_id, action=TASK_TYPE)
             coordinator = CanonicalLockCoordinator(session)
             try:
                 team = coordinator.lock_team(team_id)
@@ -740,6 +752,13 @@ class OperatorApplicationAdapter:
                         "operator_update_thread_not_available"
                     ) from error
                 raise
+            if thread.team_id != team_id:
+                raise OperatorApplicationError("operator_update_thread_not_available")
+            _require_team_grant(
+                principal,
+                thread.team_id,
+                action="resolve_thread" if is_resolution else TASK_TYPE,
+            )
             if existing is None and (
                 team.status != "active" or thread.status == "resolved"
             ):
@@ -805,6 +824,7 @@ class OperatorApplicationAdapter:
                     team_id=team_id,
                     policy_version=policy_version,
                     event_payload=event_payload,
+                    allowed_writes=[] if is_resolution else None,
                 )
                 if inserted_id is None:
                     # Read unlocked on conflict so we never invert
@@ -857,6 +877,7 @@ class OperatorApplicationAdapter:
             task_status = task.status
             attempt = task.attempt_count
 
+        commit_result = None
         if task_status == "pending":
             try:
                 admission = runtime.admit(task_id)
@@ -874,11 +895,18 @@ class OperatorApplicationAdapter:
                     task_status = task.status
                     attempt = task.attempt_count
 
-        commit_result = None
         if task_status == "running":
             commit_result = WorldMemoryCommitService(
                 self._session_factory, self._snapshot_store
             ).commit(task_id, attempt, operator_id)
+            if (
+                is_resolution
+                and commit_result.status == "committed"
+                and commit_result.resolution is None
+            ):
+                raise OperatorTaskRequestCorrupt(
+                    "operator_update_resolution_result_missing"
+                )
             observation = TerminalObservation(
                 task_id=task_id,
                 attempt=attempt,
@@ -893,6 +921,7 @@ class OperatorApplicationAdapter:
                     if commit_result.status == "committed"
                     else commit_result.failure_reason
                 ),
+                resolution=commit_result.resolution,
             )
         else:
             with self._session_factory.begin() as session:
@@ -909,6 +938,13 @@ class OperatorApplicationAdapter:
                 )
             if recovered_observation is None:
                 raise OperatorApplicationError("operator_update_task_not_replayable")
+            if (
+                not is_resolution
+                and recovered_observation.resolution is not None
+            ):
+                raise OperatorTaskRequestCorrupt(
+                    "operator_update_replay_operation_mismatch"
+                )
             observation = recovered_observation
 
         finalization = runtime.finalize(observation)
@@ -925,9 +961,18 @@ class OperatorApplicationAdapter:
                 raise OperatorTaskRequestCorrupt(
                     "operator_update_result_marker_missing"
                 )
-            committed_count = len(marker.payload.get("committed_proposal_keys", []))
-            rejected_count = len(marker.payload.get("rejected_proposal_keys", []))
+            if is_resolution:
+                committed_count = 0
+                rejected_count = 0
+            else:
+                committed_count = len(
+                    marker.payload.get("committed_proposal_keys", [])
+                )
+                rejected_count = len(
+                    marker.payload.get("rejected_proposal_keys", [])
+                )
 
+        resolution = observation.resolution
         return OperatorUpdateResult(
             task_id=task_id,
             team_id=team_id,
@@ -942,6 +987,13 @@ class OperatorApplicationAdapter:
                 replayed_request
                 or (commit_result.replayed if commit_result is not None else True)
                 or finalization.replayed
+            ),
+            operation=operation,
+            from_status=resolution.from_status if resolution is not None else None,
+            to_status=resolution.to_status if resolution is not None else None,
+            reason=resolution.reason if resolution is not None else None,
+            resolved_event_id=(
+                resolution.resolved_event_id if resolution is not None else None
             ),
         )
 
