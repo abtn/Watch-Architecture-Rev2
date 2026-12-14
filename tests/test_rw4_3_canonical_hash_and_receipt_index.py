@@ -10,7 +10,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Barrier, Event as ThreadEvent, current_thread
+from threading import Barrier, current_thread
+from threading import Event as ThreadEvent
 from typing import Any
 from uuid import UUID, uuid4
 
