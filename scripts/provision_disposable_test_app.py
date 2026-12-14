@@ -148,6 +148,12 @@ def main() -> int:
                         "content_hash, snapshot_ref",
                     ),
                     (
+                        "team_canonical_signals",
+                        "INSERT",
+                        "id, team_id, content_hash, canonical_signal_id, "
+                        "first_intake_event_id",
+                    ),
+                    (
                         "plans",
                         "INSERT",
                         "id, team_id, objective_id, created_by_task_id, "
@@ -248,6 +254,74 @@ def main() -> int:
                         "plans INSERT grant"
                     )
                 print("PLANS_INSERT_PRIVILEGE_PREFLIGHT=PASS")
+
+                expected_canonical_insert_columns = {
+                    "id",
+                    "team_id",
+                    "content_hash",
+                    "canonical_signal_id",
+                    "first_intake_event_id",
+                }
+                cursor.execute(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'team_canonical_signals'
+                      AND has_column_privilege(
+                          'watch_test_app',
+                          'public.team_canonical_signals',
+                          column_name,
+                          'INSERT'
+                      )
+                    """
+                )
+                actual_canonical_insert_columns = {
+                    row[0] for row in cursor.fetchall()
+                }
+                if actual_canonical_insert_columns != expected_canonical_insert_columns:
+                    missing = sorted(
+                        expected_canonical_insert_columns
+                        - actual_canonical_insert_columns
+                    )
+                    unexpected = sorted(
+                        actual_canonical_insert_columns
+                        - expected_canonical_insert_columns
+                    )
+                    raise RuntimeError(
+                        "watch_test_app team_canonical_signals INSERT privilege "
+                        f"mismatch: missing={missing}; unexpected={unexpected}"
+                    )
+                for privilege in ("UPDATE", "DELETE", "TRUNCATE"):
+                    cursor.execute(
+                        "SELECT has_table_privilege("
+                        "'watch_test_app', 'public.team_canonical_signals', %s)",
+                        (privilege,),
+                    )
+                    if cursor.fetchone()[0]:
+                        raise RuntimeError(
+                            "watch_test_app has unexpected "
+                            f"{privilege} on team_canonical_signals"
+                        )
+                cursor.execute(
+                    "SELECT has_table_privilege("
+                    "'watch_test_app', 'public.team_canonical_signals', 'INSERT')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_test_app has an unexpected table-level "
+                        "team_canonical_signals INSERT grant"
+                    )
+                cursor.execute(
+                    "SELECT has_any_column_privilege("
+                    "'watch_test_app', 'public.team_canonical_signals', 'UPDATE')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_test_app has an unexpected column-level "
+                        "team_canonical_signals UPDATE grant"
+                    )
+                print("TEAM_CANONICAL_SIGNALS_INSERT_PRIVILEGE_PREFLIGHT=PASS")
 
                 cursor.execute(
                     "CREATE SCHEMA watch_test_locks AUTHORIZATION watch_owner"

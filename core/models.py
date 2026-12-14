@@ -283,6 +283,12 @@ class Event(Base):
             unique=True,
             postgresql_where=sa.text("type = 'triage_signal_requested'"),
         ),
+        Index(
+            "uq_events_triage_signal_assessed_task",
+            "task_id",
+            unique=True,
+            postgresql_where=sa.text("type = 'triage_signal_assessed'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -296,6 +302,60 @@ class Event(Base):
     )
     intake_witness_version: Mapped[int | None] = mapped_column(
         SmallInteger, FetchedValue(), nullable=True
+    )
+
+
+class TeamCanonicalSignal(Base):
+    __tablename__ = "team_canonical_signals"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_team_canonical_signals"),
+        ForeignKeyConstraint(
+            ["team_id"],
+            ["teams.id"],
+            name="fk_team_canonical_signals_team",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
+        ForeignKeyConstraint(
+            ["canonical_signal_id"],
+            ["signals.id"],
+            name="fk_team_canonical_signals_signal",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
+        ForeignKeyConstraint(
+            ["first_intake_event_id"],
+            ["events.id"],
+            name="fk_team_canonical_signals_event",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+            deferrable=False,
+        ),
+        CheckConstraint(
+            "content_hash ~ '^sha256:[0-9a-f]{64}$'",
+            name="ck_team_canonical_signals_content_hash",
+        ),
+        UniqueConstraint(
+            "team_id", "content_hash",
+            name="uq_team_canonical_signals_team_hash",
+        ),
+        Index("ix_team_canonical_signals_signal_id", "canonical_signal_id"),
+        Index("ix_team_canonical_signals_event_id", "first_intake_event_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    team_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String, nullable=False)
+    canonical_signal_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    first_intake_event_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=FetchedValue(), nullable=False
     )
 
 

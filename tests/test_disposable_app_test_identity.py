@@ -317,6 +317,52 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
         }
         assert actual_plan_insert_columns == expected_plan_insert_columns
 
+        expected_canonical_insert_columns = {
+            "id",
+            "team_id",
+            "content_hash",
+            "canonical_signal_id",
+            "first_intake_event_id",
+        }
+        canonical_columns = connection.scalars(
+            text(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'team_canonical_signals'
+                  AND has_column_privilege(
+                      current_user,
+                      'public.team_canonical_signals',
+                      column_name,
+                      'INSERT'
+                  )
+                ORDER BY column_name
+                """
+            )
+        ).all()
+        assert set(canonical_columns) == expected_canonical_insert_columns
+        assert connection.scalar(
+            text(
+                "SELECT has_table_privilege("
+                "current_user, 'public.team_canonical_signals', 'INSERT')"
+            )
+        ) is False
+        for privilege in ("UPDATE", "DELETE", "TRUNCATE"):
+            assert connection.scalar(
+                text(
+                    "SELECT has_table_privilege("
+                    "current_user, 'public.team_canonical_signals', :privilege)"
+                ),
+                {"privilege": privilege},
+            ) is False
+        assert connection.scalar(
+            text(
+                "SELECT has_any_column_privilege("
+                "current_user, 'public.team_canonical_signals', 'UPDATE')"
+            )
+        ) is False
+
         assert connection.scalar(
             text(
                 "SELECT has_column_privilege("
@@ -430,6 +476,67 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                 "FROM pg_namespace WHERE nspname = 'watch_test_locks'"
             )
         )
+
+        canonical_functions = connection.execute(
+            text(
+                """
+                SELECT procedure.proname,
+                       procedure.oid::regprocedure::text AS signature,
+                       procedure.prosecdef,
+                       procedure.provolatile,
+                       procedure.proconfig,
+                       pg_catalog.pg_get_userbyid(procedure.proowner) AS owner,
+                       EXISTS (
+                           SELECT 1
+                           FROM pg_catalog.aclexplode(
+                               COALESCE(
+                                   procedure.proacl,
+                                   pg_catalog.acldefault('f', procedure.proowner)
+                               )
+                           ) AS acl
+                           WHERE acl.grantee = 0
+                             AND acl.privilege_type = 'EXECUTE'
+                       ) AS public_execute
+                FROM pg_catalog.pg_proc AS procedure
+                JOIN pg_catalog.pg_namespace AS namespace
+                  ON namespace.oid = procedure.pronamespace
+                WHERE namespace.nspname = 'public'
+                  AND procedure.proname = ANY(:function_names)
+                ORDER BY procedure.proname
+                """
+            ),
+            {
+                "function_names": [
+                    "attest_rw4_team_canonical_signal_insert",
+                    "protect_rw4_team_canonical_signal",
+                    "reject_rw4_team_canonical_signal_truncate",
+                    "protect_rw4_triage_assessment_receipt",
+                ]
+            },
+        ).mappings().all()
+        assert {row["proname"] for row in canonical_functions} == {
+            "attest_rw4_team_canonical_signal_insert",
+            "protect_rw4_team_canonical_signal",
+            "reject_rw4_team_canonical_signal_truncate",
+            "protect_rw4_triage_assessment_receipt",
+        }
+        for function in canonical_functions:
+            assert function["owner"] == "watch_owner"
+            assert function["provolatile"] == "v"
+            assert function["proconfig"] is not None
+            assert "search_path=pg_catalog" in function["proconfig"]
+            assert function["public_execute"] is False
+            assert connection.scalar(
+                text(
+                    "SELECT has_function_privilege("
+                    "current_user, :signature, 'EXECUTE')"
+                ),
+                {"signature": function["signature"]},
+            ) is False
+            assert (
+                function["prosecdef"]
+                is (function["proname"] == "attest_rw4_team_canonical_signal_insert")
+            )
 
         # PostgreSQL allows FOR UPDATE when UPDATE is granted on any column.
         # The single revision grant therefore permits direct Team row locks.
@@ -1370,7 +1477,10 @@ def test_scalars_with_lock_refreshes_preloaded_policy_rows(
     [
         (
             "postgresql+psycopg://admin:secret@localhost:5432/watch_local_disposable",
-            "postgresql+psycopg://watch_test_app:secret@localhost:5432/watch_local_disposable",
+            (
+                "postgresql+psycopg://watch_test_app:secret@"
+                "localhost:5432/watch_local_disposable"
+            ),
             "",
         ),
         (
@@ -1395,7 +1505,10 @@ def test_scalars_with_lock_refreshes_preloaded_policy_rows(
         ),
         (
             "postgresql+psycopg://admin:secret@localhost:5432/watch_ci",
-            "postgresql+psycopg://watch_test_app:secret@localhost:5432/watch_local_disposable",
+            (
+                "postgresql+psycopg://watch_test_app:secret@"
+                "localhost:5432/watch_local_disposable"
+            ),
             "1",
         ),
     ],
