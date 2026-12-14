@@ -839,7 +839,10 @@ def test_two_session_team_hash_arbitration_is_commit_ordered(
                 winner_b = second_future.result(timeout=20)
             else:
                 winner_a = first_future.result(timeout=20)
-                second_future.result(timeout=20)
+                second_result = second_future.result(timeout=20)
+                assert second_result.outcome == "signal_ingested"
+                assert second_result.signal_id != winner_a.signal_id
+                assert second_result.event_id != winner_a.event_id
     finally:
         release_first.set()
         sqlalchemy_event.remove(engine, "before_cursor_execute", before_cursor_execute)
@@ -867,6 +870,15 @@ def test_two_session_team_hash_arbitration_is_commit_ordered(
             assert winner_a.signal_id.int > UUID(
                 "00000000-0000-4000-8000-000000000001"
             ).int
+            assert second_result.signal_id.int < winner_a.signal_id.int
+            second_signal = session.get(Signal, second_result.signal_id)
+            second_event = session.get(Event, second_result.event_id)
+            assert second_signal is not None
+            assert second_event is not None
+            assert second_signal.origin_url == origin_b
+            assert second_signal.fetched_at == proposal_b.fetched_at
+            assert second_event.type == "signal_ingested"
+            assert second_event.payload["signal_id"] == str(second_signal.id)
             assert canonical.canonical_signal_id != UUID(
                 "00000000-0000-4000-8000-000000000001"
             )
