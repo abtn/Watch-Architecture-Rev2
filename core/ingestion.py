@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database_locking import scalar_for_update
-from core.models import Event, Signal, Task, Team, TeamPolicy
+from core.models import Event, Signal, Task, Team, TeamCanonicalSignal, TeamPolicy
 from core.snapshot_store import SnapshotStore
 
 _EVENT_K_TASK_TYPES = frozenset(
@@ -166,6 +166,7 @@ class IngestionService:
                     self._outcome_payload(proposal, computed_hash, prior_signal),
                 )
                 session.flush()
+                self._record_team_canonical_signal(session, team, prior_signal, event)
                 return IngestionResult(
                     outcome="fetch_no_change",
                     signal_id=prior_signal.id,
@@ -210,6 +211,9 @@ class IngestionService:
                     self._outcome_payload(proposal, computed_hash, winning_signal),
                 )
                 session.flush()
+                self._record_team_canonical_signal(
+                    session, team, winning_signal, event
+                )
                 return IngestionResult(
                     outcome="fetch_no_change",
                     signal_id=winning_signal.id,
@@ -228,12 +232,31 @@ class IngestionService:
                 self._outcome_payload(proposal, computed_hash, signal),
             )
             session.flush()
+            self._record_team_canonical_signal(session, team, signal, event)
             return IngestionResult(
                 outcome="signal_ingested",
                 signal_id=signal.id,
                 snapshot_ref=signal.snapshot_ref,
                 event_id=event.id,
             )
+
+    @staticmethod
+    def _record_team_canonical_signal(
+        session: Session, team: Team, signal: Signal, event: Event
+    ) -> None:
+        session.execute(
+            insert(TeamCanonicalSignal)
+            .values(
+                id=uuid4(),
+                team_id=team.id,
+                content_hash=signal.content_hash,
+                canonical_signal_id=signal.id,
+                first_intake_event_id=event.id,
+            )
+            .on_conflict_do_nothing(
+                constraint="uq_team_canonical_signals_team_hash"
+            )
+        )
 
     def _validate_task_and_team(
         self, session: Session, task: Task
