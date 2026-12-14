@@ -10,8 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Barrier, current_thread
-from threading import Event as ThreadEvent
+from threading import Barrier, Event as ThreadEvent, current_thread
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -22,7 +21,6 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.database_config import resolve_test_database_url
 from core.ingestion import IngestionService
 from core.models import (
     Event,
@@ -297,7 +295,12 @@ def _insert_event(
 
 
 def _alembic_env(isolated_db: str | None) -> dict[str, str]:
-    database_url = make_url(resolve_test_database_url(os.environ))
+    database_url_value = os.environ.get("DATABASE_URL")
+    if database_url_value is None:
+        raise RuntimeError("DATABASE_URL must authenticate as watch_migrator")
+    database_url = make_url(database_url_value)
+    if database_url.username != "watch_migrator":
+        raise RuntimeError("DATABASE_URL must authenticate as watch_migrator")
     if isolated_db is not None:
         database_url = database_url.set(database=isolated_db)
     environment = os.environ.copy()
@@ -1336,10 +1339,10 @@ def test_assessment_receipt_index_and_immutable_event_guard(
 
     _expect_sqlstate(
         database_engine,
-        "UPDATE public.events SET payload = payload || '{\"replayed\":true}'::jsonb "
+        "UPDATE public.events SET payload = payload || CAST(:patch AS jsonb) "
         "WHERE id = :id",
         "55000",
-        {"id": receipt_id},
+        {"id": receipt_id, "patch": '{"replayed":true}'},
     )
     _expect_sqlstate(
         database_engine,
