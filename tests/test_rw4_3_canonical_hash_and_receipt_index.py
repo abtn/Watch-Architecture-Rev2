@@ -164,6 +164,7 @@ def _add_team_and_task(
 
 
 def _seed_attested_event(
+    snapshot_store: SnapshotStore,
     session_factory: sessionmaker[Session],
     team_id: UUID,
     task_id: UUID,
@@ -172,8 +173,9 @@ def _seed_attested_event(
     origin_url: str,
 ) -> tuple[UUID, UUID, str]:
     content_hash = f"sha256:{hashlib.sha256(content).hexdigest()}"
+    snapshot_ref, stored_hash = snapshot_store.put(content)
+    assert stored_hash == content_hash
     signal_id, event_id = uuid4(), uuid4()
-    snapshot_ref = f"snap://sha256/{content_hash.removeprefix('sha256:')}"
     with session_factory.begin() as session:
         team = session.get(Team, team_id)
         assert team is not None
@@ -884,6 +886,7 @@ def test_reused_signal_after_0024_upgrade_creates_missing_canonical_entry(
 
     content = b"legacy intake row before canonical table introduction"
     signal_id, _, content_hash = _seed_attested_event(
+        snapshot_store,
         session_factory,
         prerequisites.team_id,
         prerequisites.task_id,
@@ -919,11 +922,13 @@ def test_reused_signal_after_0024_upgrade_creates_missing_canonical_entry(
 
 
 def test_canonical_attestation_rejects_missing_invalid_legacy_and_cross_team_witnesses(
+    snapshot_store: SnapshotStore,
     session_factory: sessionmaker[Session],
     database_engine: Engine,
     prerequisites: IngestionPrerequisites,
 ) -> None:
     signal_id, event_id, content_hash = _seed_attested_event(
+        snapshot_store,
         session_factory,
         prerequisites.team_id,
         prerequisites.task_id,
@@ -1037,6 +1042,7 @@ def test_canonical_attestation_rejects_missing_invalid_legacy_and_cross_team_wit
         session_factory, other_origin
     )
     other_signal, other_event, other_hash = _seed_attested_event(
+        snapshot_store,
         session_factory,
         other_team_id,
         other_task_id,
@@ -1068,11 +1074,13 @@ def test_canonical_attestation_rejects_missing_invalid_legacy_and_cross_team_wit
 
 
 def test_canonical_signal_must_match_signal_and_event_hash_and_stamps_database_time(
+    snapshot_store: SnapshotStore,
     session_factory: sessionmaker[Session],
     database_engine: Engine,
     prerequisites: IngestionPrerequisites,
 ) -> None:
     signal_id, event_id, content_hash = _seed_attested_event(
+        snapshot_store,
         session_factory,
         prerequisites.team_id,
         prerequisites.task_id,
@@ -1080,6 +1088,7 @@ def test_canonical_signal_must_match_signal_and_event_hash_and_stamps_database_t
         origin_url=prerequisites.origin_url,
     )
     other_signal_id, _, _ = _seed_attested_event(
+        snapshot_store,
         session_factory,
         prerequisites.team_id,
         prerequisites.task_id,
@@ -1227,12 +1236,14 @@ def test_canonical_signal_must_match_signal_and_event_hash_and_stamps_database_t
 
 
 def test_canonical_unique_key_and_immutability_truncate_and_cascade_guards(
+    snapshot_store: SnapshotStore,
     session_factory: sessionmaker[Session],
     database_engine: Engine,
     prerequisites: IngestionPrerequisites,
 ) -> None:
     content = b"one unique canonical hash"
     first_signal, first_event, content_hash = _seed_attested_event(
+        snapshot_store,
         session_factory,
         prerequisites.team_id,
         prerequisites.task_id,
@@ -1240,6 +1251,7 @@ def test_canonical_unique_key_and_immutability_truncate_and_cascade_guards(
         origin_url=prerequisites.origin_url,
     )
     second_signal, second_event, _ = _seed_attested_event(
+        snapshot_store,
         session_factory,
         prerequisites.team_id,
         prerequisites.task_id,

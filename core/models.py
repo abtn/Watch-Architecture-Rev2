@@ -308,6 +308,7 @@ class Event(Base):
 class TeamCanonicalSignal(Base):
     __tablename__ = "team_canonical_signals"
     __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_team_canonical_signals"),
         ForeignKeyConstraint(
             ["team_id"],
             ["teams.id"],
@@ -344,7 +345,7 @@ class TeamCanonicalSignal(Base):
         Index("ix_team_canonical_signals_event_id", "first_intake_event_id"),
     )
 
-    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     team_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     content_hash: Mapped[str] = mapped_column(String, nullable=False)
     canonical_signal_id: Mapped[UUID] = mapped_column(
