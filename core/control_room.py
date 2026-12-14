@@ -812,9 +812,8 @@ def create_triage_signal_task(
         if signal is None:
             raise TriageSignalTaskCorrupt("triage_signal_missing_on_replay")
         _validate_triage_signal(team, signal)
-        _require_post_cutover_intake_witness(session, team_id, signal)
         current_policy = _triage_team_policy(session, team_id, signal)
-        return _validate_triage_request_event(
+        replay_result = _validate_triage_request_event(
             session,
             task=task,
             team=team,
@@ -822,6 +821,8 @@ def create_triage_signal_task(
             current_policy=current_policy,
             current_pins=pins,
         )
+        _require_post_cutover_intake_witness(session, team_id, signal)
+        return replay_result
 
     try:
         team = coordinator.lock_team(team_id)

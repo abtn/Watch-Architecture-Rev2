@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -886,11 +887,15 @@ def test_malformed_request_event_fails_closed(
             text(
                 """
                 UPDATE events
-                SET payload = payload || '{"unexpected":true}'::jsonb
+                SET payload = payload || CAST(:extra AS jsonb)
                 WHERE task_id = :task_id AND type = :event_type
                 """
             ),
-            {"task_id": first.task_id, "event_type": REQUEST_EVENT_TYPE},
+            {
+                "extra": json.dumps({"unexpected": True}),
+                "task_id": first.task_id,
+                "event_type": REQUEST_EVENT_TYPE,
+            },
         )
     with pytest.raises(
         TriageSignalTaskCorrupt, match="triage_request_event_keys_invalid"
@@ -968,18 +973,34 @@ def test_task_identity_mismatch_fails_closed(session_factory, triage_context) ->
         )
 
 
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("snapshot_ref", "fixture/changed-snapshot"),
+        ("content_hash", "sha256:" + "b" * 64),
+    ],
+)
 def test_replay_rejects_changed_signal_snapshot_or_content_hash(
-    session_factory, privileged_database_engine, triage_context
+    session_factory,
+    privileged_database_engine,
+    triage_context,
+    column: str,
+    value: str,
 ) -> None:
     _create(session_factory, triage_context["team_id"], triage_context["signal_id"])
+    update_statements = {
+        "snapshot_ref": (
+            "UPDATE signals SET snapshot_ref = :value WHERE id = :signal_id"
+        ),
+        "content_hash": (
+            "UPDATE signals SET content_hash = :value WHERE id = :signal_id"
+        ),
+    }
     with privileged_database_engine.begin() as connection:
         connection.exec_driver_sql("SET LOCAL session_replication_role = 'replica'")
         connection.execute(
-            text(
-                "UPDATE signals SET snapshot_ref = 'fixture/changed-snapshot' "
-                "WHERE id = :signal_id"
-            ),
-            {"signal_id": triage_context["signal_id"]},
+            text(update_statements[column]),
+            {"value": value, "signal_id": triage_context["signal_id"]},
         )
     with pytest.raises(
         TriageSignalTaskConflict,
@@ -1017,10 +1038,31 @@ def test_direct_insert_trigger_blocks_behind_creator_team_lock(
     prerequisites,
     snapshot_store,
 ) -> None:
-    # A second Signal makes the direct SQL INSERT independent from the
-    # Control Room creator's eventual canonical Task identity.
+    # Use a distinct ingestion Task: the prerequisite Task already has a
+    # committed outcome for the first Signal created by triage_context.
+    second_task_id = uuid4()
+    with session_factory.begin() as session:
+        session.add(
+            Task(
+                id=second_task_id,
+                team_id=prerequisites.team_id,
+                task_type="ingest_source",
+                status="running",
+                policy_version=1,
+                allowed_writes=["Signal"],
+                budget={
+                    "max_tool_calls": 0,
+                    "max_cost_usd": 0.0,
+                    "deadline_seconds": 60,
+                },
+            )
+        )
     second_signal = IngestionService(session_factory, snapshot_store).ingest(
-        make_proposal(prerequisites, content=b"second signal for Team lock proof")
+        make_proposal(
+            prerequisites,
+            content=b"second signal for Team lock proof",
+            task_id=second_task_id,
+        )
     )
     direct_task_id = canonical_triage_task_id(
         triage_context["team_id"], second_signal.signal_id
