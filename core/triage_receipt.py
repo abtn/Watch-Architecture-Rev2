@@ -361,14 +361,17 @@ def _validate_receipt_payload(
         raise _corrupt("triage_receipt_selected_result_invalid")
     if selected.get("disposition") not in {"matched", "duplicate", "deferred"}:
         raise _corrupt("triage_receipt_disposition_invalid")
-    if selected.get("disposition") == "deferred" and selected.get("reason_code") not in {
+    if (
+        selected.get("disposition") == "deferred"
+        and selected.get("reason_code") not in {
         "no_eligible_thread",
         "no_compatible_evidence",
         "insufficient_evidence",
         "ambiguous_thread_match",
         "evidence_limit_exceeded",
-        "dormant_thread_requires_reactivation",
-    }:
+            "dormant_thread_requires_reactivation",
+        }
+    ):
         raise _corrupt("triage_receipt_deferred_reason_invalid")
     if selected.get("disposition") == "matched":
         if not is_canonical_uuid(selected.get("thread_id")):
@@ -381,7 +384,10 @@ def _validate_receipt_payload(
     elif selected.get("disposition") == "duplicate":
         if not is_canonical_uuid(selected.get("duplicate_of_signal_id")):
             raise _corrupt("triage_receipt_duplicate_signal_invalid")
-        if selected.get("thread_id") is not None or selected.get("reason_code") is not None:
+        if (
+            selected.get("thread_id") is not None
+            or selected.get("reason_code") is not None
+        ):
             raise _corrupt("triage_receipt_duplicate_selection_invalid")
     else:
         if (
@@ -747,7 +753,9 @@ def _best_evidence(
                     "evidence_chunk_hash": evidence_chunk.chunk_hash,
                     "evidence_chunking_version": evidence_chunk.chunking_version,
                     "evidence_embedding_space_key": evidence_chunk.embedding_space_key,
-                    "evidence_embedding_dimensions": evidence_chunk.embedding_dimensions,
+                    "evidence_embedding_dimensions": (
+                        evidence_chunk.embedding_dimensions
+                    ),
                     "evidence_vector_fingerprint": vector_fingerprint(
                         evidence_chunk.embedding
                     ),
@@ -759,7 +767,9 @@ def _best_evidence(
                     "incoming_chunk_hash": incoming_chunk.chunk_hash,
                     "incoming_chunking_version": incoming_chunk.chunking_version,
                     "incoming_embedding_space_key": incoming_chunk.embedding_space_key,
-                    "incoming_embedding_dimensions": incoming_chunk.embedding_dimensions,
+                    "incoming_embedding_dimensions": (
+                        incoming_chunk.embedding_dimensions
+                    ),
                     "incoming_vector_fingerprint": vector_fingerprint(
                         incoming_chunk.embedding
                     ),
@@ -1312,7 +1322,9 @@ def _score_candidate_threads(
                         "evidence_chunk_index": evidence_chunk.chunk_index,
                         "evidence_chunk_hash": evidence_chunk.chunk_hash,
                         "evidence_chunking_version": evidence_chunk.chunking_version,
-                        "evidence_embedding_space_key": evidence_chunk.embedding_space_key,
+                        "evidence_embedding_space_key": (
+                            evidence_chunk.embedding_space_key
+                        ),
                         "evidence_embedding_dimensions": (
                             evidence_chunk.embedding_dimensions
                         ),
