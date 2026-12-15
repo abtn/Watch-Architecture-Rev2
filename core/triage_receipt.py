@@ -1238,7 +1238,7 @@ def _score_candidate_threads(
                         incoming_chunk.embedding, evidence_chunk.embedding
                     )
                 except TriageMatcherInputError as error:
-                    raise _corrupt(error.reason) from error
+                    raise _corrupt(str(error)) from error
                 tie_key = (
                     str(evidence_signal.id),
                     evidence_chunk.chunk_index,
