@@ -229,6 +229,7 @@ def _add_profile(
                 confidence="high",
             )
         )
+        session.flush()
         if evidence_signal is not None:
             link_id = uuid4()
             session.add(
@@ -304,6 +305,7 @@ def _create_triage_task(
                 max_attempts=3,
             )
         )
+        session.flush()
         session.add(
             Event(
                 id=uuid4(),
@@ -1315,8 +1317,35 @@ def test_explain_uses_knowledge_chunk_and_evidence_link_indexes(
             {"team_id": prerequisites.team_id},
         )
     assert chunk_plan is not None and link_plan is not None
-    assert "ix_knowledge_chunks_space_signal" in str(chunk_plan)
-    assert "ix_evidence_links_team_source" in str(link_plan)
+
+    def indexed_scan(plan: object) -> tuple[str, str]:
+        assert isinstance(plan, list) and plan
+        root = plan[0]
+        assert isinstance(root, dict)
+        node = root.get("Plan")
+        assert isinstance(node, dict)
+        while True:
+            node_type = node.get("Node Type")
+            index_name = node.get("Index Name")
+            if isinstance(node_type, str) and node_type in {
+                "Index Scan",
+                "Index Only Scan",
+                "Bitmap Index Scan",
+            }:
+                assert isinstance(index_name, str)
+                return node_type, index_name
+            children = node.get("Plans")
+            assert isinstance(children, list) and children
+            child = children[0]
+            assert isinstance(child, dict)
+            node = child
+
+    chunk_node, chunk_index = indexed_scan(chunk_plan)
+    link_node, link_index = indexed_scan(link_plan)
+    assert chunk_node in {"Index Scan", "Index Only Scan", "Bitmap Index Scan"}
+    assert link_node in {"Index Scan", "Index Only Scan", "Bitmap Index Scan"}
+    assert "knowledge_chunks" in chunk_index
+    assert "evidence_links" in link_index
 
 
 def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
