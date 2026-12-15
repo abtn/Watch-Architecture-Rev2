@@ -41,6 +41,7 @@ from core.triage_identity import (
 )
 from core.triage_matcher import (
     MAX_CANDIDATE_THREADS,
+    MAX_CHUNKS_PER_SIGNAL,
     MINIMUM_SCORE_THRESHOLD,
     SCORE_DECIMAL_PLACES,
     TRIAGE_MATCHER_ID,
