@@ -716,69 +716,6 @@ def _deferred(reason_code: str) -> dict[str, Any]:
     }
 
 
-def _best_evidence(
-    incoming_chunks: Sequence[KnowledgeChunk],
-    evidence_chunks: Sequence[tuple[Signal, KnowledgeChunk, EvidenceLink]],
-) -> tuple[Decimal, dict[str, Any]]:
-    best_score: Decimal | None = None
-    best_payload: dict[str, Any] | None = None
-    best_key: tuple[str, int, str, int, str] | None = None
-    for evidence_signal, evidence_chunk, evidence_link in evidence_chunks:
-        for incoming_chunk in incoming_chunks:
-            try:
-                score = cosine_similarity_decimal(
-                    incoming_chunk.embedding, evidence_chunk.embedding
-                )
-            except TriageMatcherInputError as error:
-                raise _corrupt(error.reason) from error
-            tie_key = (
-                str(evidence_signal.id),
-                evidence_chunk.chunk_index,
-                evidence_chunk.chunk_hash,
-                incoming_chunk.chunk_index,
-                incoming_chunk.chunk_hash,
-            )
-            if best_score is None or score > best_score or (
-                score == best_score and (best_key is None or tie_key < best_key)
-            ):
-                best_score = score
-                best_key = tie_key
-                best_payload = {
-                    "evidence_link_id": str(evidence_link.id),
-                    "evidence_signal_id": str(evidence_signal.id),
-                    "evidence_snapshot_ref": evidence_signal.snapshot_ref,
-                    "evidence_content_hash": evidence_signal.content_hash,
-                    "evidence_stance": evidence_link.stance,
-                    "evidence_chunk_index": evidence_chunk.chunk_index,
-                    "evidence_chunk_hash": evidence_chunk.chunk_hash,
-                    "evidence_chunking_version": evidence_chunk.chunking_version,
-                    "evidence_embedding_space_key": evidence_chunk.embedding_space_key,
-                    "evidence_embedding_dimensions": (
-                        evidence_chunk.embedding_dimensions
-                    ),
-                    "evidence_vector_fingerprint": vector_fingerprint(
-                        evidence_chunk.embedding
-                    ),
-                    "incoming_signal_id": str(incoming_chunk.signal_id),
-                    "incoming_snapshot_ref": evidence_signal.snapshot_ref
-                    if incoming_chunk.signal_id == evidence_signal.id
-                    else None,
-                    "incoming_chunk_index": incoming_chunk.chunk_index,
-                    "incoming_chunk_hash": incoming_chunk.chunk_hash,
-                    "incoming_chunking_version": incoming_chunk.chunking_version,
-                    "incoming_embedding_space_key": incoming_chunk.embedding_space_key,
-                    "incoming_embedding_dimensions": (
-                        incoming_chunk.embedding_dimensions
-                    ),
-                    "incoming_vector_fingerprint": vector_fingerprint(
-                        incoming_chunk.embedding
-                    ),
-                }
-    if best_score is None or best_payload is None:
-        raise ValueError("triage_best_evidence_missing")
-    return best_score, best_payload
-
-
 def _assessment_payload(
     *,
     task: Task,
@@ -1492,8 +1429,13 @@ def _assess_threads(
         as_of=request.task_as_of,
     )
     if exceeded:
+        hypotheses_by_thread: dict[UUID, list[Hypothesis]] = defaultdict(list)
+        for hypothesis in locked_hypotheses:
+            hypotheses_by_thread[hypothesis.thread_id].append(hypothesis)
         profiles = [
-            _candidate_profile(thread, [], [])
+            _candidate_profile(
+                thread, hypotheses_by_thread.get(thread.id, []), []
+            )
             for thread in candidate_threads
         ]
         payload = _assessment_payload(
@@ -1588,7 +1530,7 @@ def _assess_threads(
         hypothesis.id: hypothesis for hypothesis in locked_hypotheses
     }
     links_by_thread: dict[UUID, list[EvidenceLink]] = defaultdict(list)
-    for link in eligible_links:
+    for link in links:
         hypothesis = hypotheses_by_id.get(link.hypothesis_id)
         if hypothesis is not None:
             links_by_thread[hypothesis.thread_id].append(link)
