@@ -946,6 +946,12 @@ def _insert_receipt(
     )
     if winner is None:
         raise TriageReceiptError("triage_receipt_conflict_winner_missing")
+    if (
+        winner.payload is None
+        or winner.payload.get("assessment_fingerprint")
+        != payload.get("assessment_fingerprint")
+    ):
+        raise _corrupt("triage_receipt_conflict_winner_assessment_mismatch")
     return winner
 
 
