@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
-from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -1268,7 +1267,7 @@ class _FixedEmbeddingProvider:
     def current_space(self) -> EmbeddingSpace:
         return SPACE
 
-    def embed(self, texts: Sequence[str]) -> EmbeddingBatch:
+    def embed(self, texts: tuple[str, ...]) -> EmbeddingBatch:
         return EmbeddingBatch(
             space=SPACE,
             vectors=tuple((1.0, 0.0) for _ in texts),
