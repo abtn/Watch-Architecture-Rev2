@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+
 import hashlib
 import json
 import math
 import struct
-from collections.abc import Mapping, Sequence
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from uuid import UUID
@@ -56,7 +57,9 @@ def canonical_json_bytes(value: object) -> bytes:
             ensure_ascii=False,
         ).encode("utf-8")
     except (TypeError, ValueError) as error:
-        raise TriageMatcherInputError("triage_non_canonical_fingerprint_input") from error
+        raise TriageMatcherInputError(
+            "triage_non_canonical_fingerprint_input"
+        ) from error
 
 
 def _sha256_json(value: object) -> str:
@@ -172,7 +175,9 @@ def signal_projection_fingerprint(
                 or type(embedding_dimensions) is not int
                 or embedding_dimensions <= 0
             ):
-                raise TriageMatcherInputError("triage_fingerprint_chunk_metadata_invalid")
+                raise TriageMatcherInputError(
+                    "triage_fingerprint_chunk_metadata_invalid"
+                )
             chunks.append(
                 {
                     "chunk_index": chunk_index,
