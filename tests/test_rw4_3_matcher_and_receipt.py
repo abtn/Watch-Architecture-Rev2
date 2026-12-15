@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal
+from collections.abc import Sequence
 from uuid import UUID, uuid4
 
 import pytest
@@ -747,7 +748,7 @@ def test_mismatched_evidence_snapshot_provenance_fails_closed(
         origin_url=f"https://example.test/provenance/{uuid4()}",
     )
     _add_chunk(session_factory, evidence, (1.0, 0.0))
-    thread_id, hypothesis_id, _ = _add_profile(
+    _thread_id, hypothesis_id, _ = _add_profile(
         session_factory,
         team_id=prerequisites.team_id,
         ingest_task_id=prerequisites.task_id,
@@ -789,7 +790,7 @@ class _FixedEmbeddingProvider:
     def current_space(self) -> EmbeddingSpace:
         return SPACE
 
-    def embed(self, texts: tuple[str, ...]) -> EmbeddingBatch:
+    def embed(self, texts: Sequence[str]) -> EmbeddingBatch:
         return EmbeddingBatch(
             space=SPACE,
             vectors=tuple((1.0, 0.0) for _ in texts),
@@ -892,7 +893,7 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
         ):
             receipt_waiting.set()
 
-    event.listen(database_engine, "before_cursor_execute", hold_indexer_lock)
+    event.listen(database_engine, "after_cursor_execute", hold_indexer_lock)
     event.listen(database_engine, "before_cursor_execute", observe_receipt_share)
     try:
         with ThreadPoolExecutor(
@@ -934,7 +935,7 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
         assert chunks
     finally:
         release_indexer.set()
-        event.remove(database_engine, "before_cursor_execute", hold_indexer_lock)
+        event.remove(database_engine, "after_cursor_execute", hold_indexer_lock)
         event.remove(database_engine, "before_cursor_execute", observe_receipt_share)
 
 
@@ -988,7 +989,7 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
         ):
             indexer_waiting.set()
 
-    event.listen(database_engine, "before_cursor_execute", hold_receipt_share)
+    event.listen(database_engine, "after_cursor_execute", hold_receipt_share)
     event.listen(database_engine, "before_cursor_execute", observe_indexer_update)
     try:
         with ThreadPoolExecutor(
@@ -1031,5 +1032,5 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
         assert chunks
     finally:
         release_receipt.set()
-        event.remove(database_engine, "before_cursor_execute", hold_receipt_share)
+        event.remove(database_engine, "after_cursor_execute", hold_receipt_share)
         event.remove(database_engine, "before_cursor_execute", observe_indexer_update)
