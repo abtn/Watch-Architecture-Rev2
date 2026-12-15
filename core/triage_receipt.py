@@ -900,6 +900,11 @@ def _make_duplicate_receipt(
     locked = _lock_signals(session, signal_ids)
     incoming = locked[signal.id]
     canonical_signal = locked[canonical.canonical_signal_id]
+    if (
+        incoming.snapshot_ref != signal.snapshot_ref
+        or incoming.content_hash != signal.content_hash
+    ):
+        raise _corrupt("triage_incoming_signal_changed_before_lock")
     for item in (incoming, canonical_signal):
         if item.domain != team.domain or item.content_hash != signal.content_hash:
             raise _corrupt("triage_canonical_duplicate_signal_identity_mismatch")
@@ -992,10 +997,10 @@ def _discover_candidate_rows(
     team: Team,
     threads: Sequence[Thread],
     as_of: datetime,
-) -> tuple[list[Hypothesis], list[EvidenceLink]]:
+) -> list[Hypothesis]:
     thread_ids = [thread.id for thread in threads]
     if not thread_ids:
-        return [], []
+        return []
     hypotheses = list(
         session.scalars(
             select(Hypothesis)
@@ -1008,23 +1013,7 @@ def _discover_candidate_rows(
         )
     )
     hypothesis_ids = [hypothesis.id for hypothesis in hypotheses]
-    if not hypothesis_ids:
-        return hypotheses, []
-    links = list(
-        session.scalars(
-            select(EvidenceLink)
-            .where(
-                EvidenceLink.team_id == team.id,
-                EvidenceLink.subject_kind == "hypothesis",
-                EvidenceLink.hypothesis_id.in_(hypothesis_ids),
-                EvidenceLink.source_kind == "signal",
-                EvidenceLink.stance.in_(("supports", "challenges")),
-                EvidenceLink.created_at <= as_of,
-            )
-            .order_by(EvidenceLink.id)
-        )
-    )
-    return hypotheses, links
+    return hypotheses
 
 
 def _evidence_signal_bound_exceeded(
@@ -1032,6 +1021,7 @@ def _evidence_signal_bound_exceeded(
     *,
     team: Team,
     hypotheses: Sequence[Hypothesis],
+    as_of: datetime,
 ) -> tuple[bool, int]:
     hypothesis_ids = [hypothesis.id for hypothesis in hypotheses]
     if not hypothesis_ids:
@@ -1047,7 +1037,7 @@ def _evidence_signal_bound_exceeded(
             EvidenceLink.stance.in_(("supports", "challenges")),
             EvidenceLink.snapshot_ref.is_not(None),
             EvidenceLink.snapshot_hash.is_not(None),
-            EvidenceLink.created_at <= func.clock_timestamp(),
+            EvidenceLink.created_at <= as_of,
             Hypothesis.id.in_(hypothesis_ids),
         )
         .distinct()
@@ -1065,6 +1055,63 @@ def _evidence_signal_bound_exceeded(
         count > MAX_EVIDENCE_SIGNALS_PER_THREAD for count in counts.values()
     )
     return exceeded, len(distinct_signals)
+
+
+def _discover_evidence_links(
+    session: Session,
+    *,
+    team: Team,
+    hypotheses: Sequence[Hypothesis],
+    as_of: datetime,
+) -> list[EvidenceLink]:
+    hypothesis_ids = [hypothesis.id for hypothesis in hypotheses]
+    if not hypothesis_ids:
+        return []
+    payload_bytes = session.scalar(
+        select(
+            func.coalesce(
+                func.sum(
+                    func.pg_column_size(
+                        func.jsonb_build_object(
+                            "id", EvidenceLink.id,
+                            "hypothesis_id", EvidenceLink.hypothesis_id,
+                            "signal_id", EvidenceLink.signal_id,
+                            "stance", EvidenceLink.stance,
+                            "snapshot_ref", EvidenceLink.snapshot_ref,
+                            "snapshot_hash", EvidenceLink.snapshot_hash,
+                        )
+                    )
+                ),
+                0,
+            )
+        )
+        .where(
+            EvidenceLink.team_id == team.id,
+            EvidenceLink.subject_kind == "hypothesis",
+            EvidenceLink.hypothesis_id.in_(hypothesis_ids),
+            EvidenceLink.source_kind == "signal",
+            EvidenceLink.stance.in_(("supports", "challenges")),
+            EvidenceLink.created_at <= as_of,
+            EvidenceLink.snapshot_ref.is_not(None),
+            EvidenceLink.snapshot_hash.is_not(None),
+        )
+    )
+    if isinstance(payload_bytes, int) and payload_bytes > MAX_RECEIPT_PAYLOAD_BYTES:
+        raise TriageReceiptError("triage_evidence_limit_exceeded")
+    return list(
+        session.scalars(
+            select(EvidenceLink)
+            .where(
+                EvidenceLink.team_id == team.id,
+                EvidenceLink.subject_kind == "hypothesis",
+                EvidenceLink.hypothesis_id.in_(hypothesis_ids),
+                EvidenceLink.source_kind == "signal",
+                EvidenceLink.stance.in_(("supports", "challenges")),
+                EvidenceLink.created_at <= as_of,
+            )
+            .order_by(EvidenceLink.id)
+        )
+    )
 
 
 def _validate_and_group_evidence(
@@ -1108,10 +1155,10 @@ def _validate_and_group_evidence(
 
 def _score_candidate_threads(
     *,
+    incoming_signal: Signal,
     incoming_chunks: Sequence[KnowledgeChunk],
     threads: Sequence[Thread],
     hypotheses: Sequence[Hypothesis],
-    links: Sequence[EvidenceLink],
     evidence_by_hypothesis: Mapping[
         UUID, Sequence[tuple[Signal, EvidenceLink]]
     ],
@@ -1171,7 +1218,9 @@ def _score_candidate_threads(
                         "evidence_vector_fingerprint": vector_fingerprint(
                             evidence_chunk.embedding
                         ),
-                        "incoming_signal_id": str(incoming_chunk.signal_id),
+                        "incoming_signal_id": str(incoming_signal.id),
+                        "incoming_snapshot_ref": incoming_signal.snapshot_ref,
+                        "incoming_content_hash": incoming_signal.content_hash,
                         "incoming_chunk_index": incoming_chunk.chunk_index,
                         "incoming_chunk_hash": incoming_chunk.chunk_hash,
                         "incoming_chunking_version": incoming_chunk.chunking_version,
@@ -1285,7 +1334,7 @@ def _assess_threads(
             candidate_count_lower_bound=len(discovered),
         )
 
-    hypotheses, links = _discover_candidate_rows(
+    hypotheses = _discover_candidate_rows(
         session,
         team=team,
         threads=candidate_threads,
@@ -1297,7 +1346,10 @@ def _assess_threads(
         )
     )
     exceeded, evidence_signal_count = _evidence_signal_bound_exceeded(
-        session, team=team, hypotheses=locked_hypotheses
+        session,
+        team=team,
+        hypotheses=locked_hypotheses,
+        as_of=request.task_as_of,
     )
     if exceeded:
         profiles = [
@@ -1326,6 +1378,41 @@ def _assess_threads(
             session, task=task, signal=signal, request=request, payload=payload
         )
 
+    try:
+        links = _discover_evidence_links(
+            session,
+            team=team,
+            hypotheses=locked_hypotheses,
+            as_of=request.task_as_of,
+        )
+    except TriageReceiptError:
+        profiles = [
+            _candidate_profile(thread, [], [])
+            for thread in candidate_threads
+        ]
+        payload = _assessment_payload(
+            task=task,
+            signal=signal,
+            request=request,
+            assessment_team_revision=team.world_memory_revision,
+            candidate_profiles=profiles,
+            candidate_profile_complete=False,
+            signal_projection=[],
+            signal_projection_complete=False,
+            consulted_signal_ids=[signal.id],
+            candidate_scores=[],
+            candidate_scan={
+                "complete": False,
+                "candidate_count": len(candidate_threads),
+                "evidence_signal_count": evidence_signal_count,
+                "reason": "evidence_payload_bound_exceeded",
+            },
+            selected_result=_deferred("evidence_limit_exceeded"),
+        )
+        return _insert_receipt(
+            session, task=task, signal=signal, request=request, payload=payload
+        )
+
     # Only complete, non-mentions, Signal-backed links are matcher evidence.
     eligible_links: list[EvidenceLink] = []
     for link in links:
@@ -1342,6 +1429,11 @@ def _assess_threads(
     )
     locked_signals = _lock_signals(session, consulted_ids)
     incoming_signal = locked_signals[signal.id]
+    if (
+        incoming_signal.snapshot_ref != signal.snapshot_ref
+        or incoming_signal.content_hash != signal.content_hash
+    ):
+        raise _corrupt("triage_incoming_signal_changed_before_lock")
     evidence_by_hypothesis = _validate_and_group_evidence(
         session,
         team=team,
@@ -1387,20 +1479,11 @@ def _assess_threads(
         for thread in candidate_threads
     ]
 
-    evidence_chunks: dict[UUID, list[tuple[Signal, EvidenceLink]]] = defaultdict(list)
-    for hypothesis_id, pairs in evidence_by_hypothesis.items():
-        hypothesis = hypotheses_by_id.get(hypothesis_id)
-        if hypothesis is None:
-            continue
-        for evidence_signal, link in pairs:
-            if evidence_chunks_by_signal.get(evidence_signal.id):
-                evidence_chunks[hypothesis.thread_id].append((evidence_signal, link))
-
     scores = _score_candidate_threads(
+        incoming_signal=incoming_signal,
         incoming_chunks=incoming_chunks,
         threads=candidate_threads,
         hypotheses=locked_hypotheses,
-        links=eligible_links,
         evidence_by_hypothesis=evidence_by_hypothesis,
         evidence_chunks_by_signal=evidence_chunks_by_signal,
     )
