@@ -386,6 +386,37 @@ def main() -> int:
                     $function$
                     """,
                     """
+                    CREATE FUNCTION watch_test_locks.lock_signal_mode(
+                        p_id uuid, p_lock_mode text
+                    ) RETURNS SETOF public.signals
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, public
+                    AS $function$
+                    BEGIN
+                        IF p_lock_mode = 'update' THEN
+                            RETURN QUERY
+                                SELECT * FROM public.signals
+                                WHERE id = p_id FOR UPDATE;
+                        ELSIF p_lock_mode = 'no_key_update' THEN
+                            RETURN QUERY
+                                SELECT * FROM public.signals
+                                WHERE id = p_id FOR NO KEY UPDATE;
+                        ELSIF p_lock_mode = 'share' THEN
+                            RETURN QUERY
+                                SELECT * FROM public.signals
+                                WHERE id = p_id FOR SHARE;
+                        ELSIF p_lock_mode = 'key_share' THEN
+                            RETURN QUERY
+                                SELECT * FROM public.signals
+                                WHERE id = p_id FOR KEY SHARE;
+                        ELSE
+                            RAISE EXCEPTION 'invalid row lock mode: %', p_lock_mode
+                                USING ERRCODE = '22023';
+                        END IF;
+                    END
+                    $function$
+                    """,
+                    """
                     CREATE FUNCTION watch_test_locks.lock_task(
                         p_id uuid
                     ) RETURNS SETOF public.tasks
@@ -566,6 +597,7 @@ def main() -> int:
                     "lock_team": "uuid, boolean",
                     "lock_team_mode": "uuid, text",
                     "lock_task": "uuid",
+                    "lock_signal_mode": "uuid, text",
                     "lock_team_policy": "uuid, integer, boolean",
                     "lock_team_policies": "uuid",
                     "lock_thread": "uuid, uuid",
