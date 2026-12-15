@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal
 from collections.abc import Sequence
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -54,9 +55,11 @@ from core.triage_matcher import (
     vector_fingerprint,
 )
 from core.triage_receipt import (
+    TriageAssessmentResult,
     TriageIncomingProjectionUnavailable,
     TriageReceiptCorrupt,
-    assess_triage_in_session,
+    _Request,
+    _insert_receipt,
     record_triage_assessment_receipt,
 )
 
@@ -728,6 +731,230 @@ def test_candidate_overflow_is_deferred_without_partial_scoring(
     assert result.payload["candidate_scan"]["complete"] is False
 
 
+def test_hard_negative_thread_size_does_not_inflate_similarity(
+    session_factory, snapshot_store, prerequisites
+) -> None:
+    incoming_result = IngestionService(
+        session_factory, snapshot_store
+    ).ingest(make_proposal(prerequisites, content=b"calibration incoming"))
+    incoming = _signal(session_factory, incoming_result.signal_id)
+    _add_chunk(session_factory, incoming, (1.0, 0.0))
+
+    positive = _seed_attested_signal(
+        snapshot_store,
+        session_factory,
+        team_id=prerequisites.team_id,
+        ingest_task_id=prerequisites.task_id,
+        content=b"calibration positive",
+        origin_url=f"https://example.test/calibration-positive/{uuid4()}",
+    )
+    _add_chunk(session_factory, positive, (1.0, 0.0))
+    positive_thread, _, _ = _add_profile(
+        session_factory,
+        team_id=prerequisites.team_id,
+        ingest_task_id=prerequisites.task_id,
+        evidence_signal=positive,
+    )
+
+    negative_signals = [
+        _seed_attested_signal(
+            snapshot_store,
+            session_factory,
+            team_id=prerequisites.team_id,
+            ingest_task_id=prerequisites.task_id,
+            content=f"calibration negative {index}".encode(),
+            origin_url=f"https://example.test/calibration-negative/{uuid4()}",
+        )
+        for index in range(6)
+    ]
+    negative_thread, negative_hypothesis, _ = _add_profile(
+        session_factory,
+        team_id=prerequisites.team_id,
+        ingest_task_id=prerequisites.task_id,
+        evidence_signal=negative_signals[0],
+    )
+    _add_chunk(session_factory, negative_signals[0], (0.0, 1.0))
+    for index, negative in enumerate(negative_signals[1:], start=1):
+        _add_chunk(session_factory, negative, (0.0, 1.0))
+        with session_factory.begin() as session:
+            session.add(
+                EvidenceLink(
+                    id=uuid4(),
+                    team_id=prerequisites.team_id,
+                    subject_kind="hypothesis",
+                    hypothesis_id=negative_hypothesis,
+                    originating_task_id=prerequisites.task_id,
+                    source_kind="signal",
+                    signal_id=negative.id,
+                    snapshot_ref=negative.snapshot_ref,
+                    snapshot_hash=negative.content_hash,
+                    stance="supports",
+                    reference_key=f"calibration-negative:{index}:{uuid4()}",
+                )
+            )
+
+    task_id = _create_triage_task(
+        session_factory,
+        team_id=prerequisites.team_id,
+        signal_id=incoming.id,
+    )
+    result = record_triage_assessment_receipt(
+        session_factory,
+        task_id=task_id,
+        attempt=1,
+        expected_embedding_space_key=SPACE_KEY,
+    )
+    assert result.payload is not None
+    scores = {
+        row["thread_id"]: Decimal(row["score"])
+        for row in result.payload["candidate_scores"]
+    }
+    assert scores[str(positive_thread)] == Decimal("1.000000")
+    assert scores[str(negative_thread)] == Decimal("0.000000")
+    profile_sizes = {
+        row["thread_id"]: len(row["evidence_links"])
+        for row in result.payload["candidate_profiles"]
+    }
+    assert profile_sizes[str(positive_thread)] == 1
+    assert profile_sizes[str(negative_thread)] == 6
+    assert result.payload["selected_result"]["thread_id"] == str(positive_thread)
+
+
+def test_evidence_signal_limit_defers_without_scoring_partial_evidence(
+    session_factory, snapshot_store, prerequisites
+) -> None:
+    task_id, incoming_id, thread_id, _ = _base_case(
+        session_factory,
+        snapshot_store,
+        prerequisites,
+        evidence_vector=None,
+    )
+    assert thread_id is not None
+    with session_factory() as session:
+        hypothesis_id = session.scalar(
+            select(Hypothesis.id).where(Hypothesis.thread_id == thread_id)
+        )
+    assert hypothesis_id is not None
+
+    for index in range(33):
+        signal = _seed_attested_signal(
+            snapshot_store,
+            session_factory,
+            team_id=prerequisites.team_id,
+            ingest_task_id=prerequisites.task_id,
+            content=f"evidence limit {index}".encode(),
+            origin_url=f"https://example.test/evidence-limit/{uuid4()}",
+        )
+        with session_factory.begin() as session:
+            session.add(
+                EvidenceLink(
+                    id=uuid4(),
+                    team_id=prerequisites.team_id,
+                    subject_kind="hypothesis",
+                    hypothesis_id=hypothesis_id,
+                    originating_task_id=prerequisites.task_id,
+                    source_kind="signal",
+                    signal_id=signal.id,
+                    snapshot_ref=signal.snapshot_ref,
+                    snapshot_hash=signal.content_hash,
+                    stance="supports",
+                    reference_key=f"evidence-limit:{index}:{uuid4()}",
+                )
+            )
+
+    with session_factory.begin() as session:
+        session.execute(delete(Event).where(Event.task_id == task_id))
+        session.execute(delete(Task).where(Task.id == task_id))
+    task_id = _create_triage_task(
+        session_factory, team_id=prerequisites.team_id, signal_id=incoming_id
+    )
+    result = record_triage_assessment_receipt(
+        session_factory,
+        task_id=task_id,
+        attempt=1,
+        expected_embedding_space_key=SPACE_KEY,
+    )
+    assert result.payload is not None
+    assert result.payload["selected_result"]["reason_code"] == "evidence_limit_exceeded"
+    assert result.payload["candidate_scores"] == []
+
+
+def test_chunk_limit_defers_instead_of_scoring_a_partial_projection(
+    session_factory, snapshot_store, prerequisites
+) -> None:
+    task_id, incoming_id, _, _ = _base_case(
+        session_factory,
+        snapshot_store,
+        prerequisites,
+        evidence_vector=None,
+    )
+    incoming = _signal(session_factory, incoming_id)
+    for index in range(1, MAX_CHUNKS_PER_SIGNAL + 1):
+        _add_chunk(
+            session_factory,
+            incoming,
+            (1.0, 0.0),
+            chunk_index=index,
+        )
+    result = record_triage_assessment_receipt(
+        session_factory,
+        task_id=task_id,
+        attempt=1,
+        expected_embedding_space_key=SPACE_KEY,
+    )
+    assert result.payload is not None
+    assert result.payload["selected_result"]["reason_code"] == "evidence_limit_exceeded"
+    assert result.payload["candidate_scores"] == []
+
+
+def test_conflicting_receipt_winner_must_match_attempted_fingerprint(
+    monkeypatch,
+) -> None:
+    request = _Request(
+        payload={"as_of": "2026-12-15T00:00:00.000000Z"},
+        pins=PINS,
+        request_fingerprint="sha256:" + "a" * 64,
+        task_as_of=datetime(2026, 12, 15, tzinfo=timezone.utc),
+        team_revision_watermark=0,
+    )
+    task = SimpleNamespace(id=uuid4())
+    signal = SimpleNamespace(
+        id=uuid4(),
+        snapshot_ref="snap://sha256/" + "b" * 64,
+        content_hash="sha256:" + "b" * 64,
+    )
+    expected_fingerprint = "sha256:" + "c" * 64
+    winner = TriageAssessmentResult(
+        outcome="replayed",
+        task_id=task.id,
+        event_id=uuid4(),
+        payload={"assessment_fingerprint": "sha256:" + "d" * 64},
+    )
+    monkeypatch.setattr(
+        "core.triage_receipt._existing_receipt",
+        lambda *args, **kwargs: winner,
+    )
+
+    class _ConflictSession:
+        def scalar(self, statement):
+            return None
+
+    with pytest.raises(
+        TriageReceiptCorrupt,
+        match="conflict_winner_assessment_mismatch",
+    ):
+        _insert_receipt(
+            _ConflictSession(),  # type: ignore[arg-type]
+            task=task,  # type: ignore[arg-type]
+            signal=signal,  # type: ignore[arg-type]
+            request=request,
+            payload={
+                "assessment_team_revision": 0,
+                "assessment_fingerprint": expected_fingerprint,
+            },
+        )
+
+
 def test_mismatched_evidence_snapshot_provenance_fails_closed(
     session_factory, snapshot_store, prerequisites
 ) -> None:
@@ -797,11 +1024,11 @@ class _FixedEmbeddingProvider:
         )
 
 
-def test_explain_uses_knowledge_chunk_projection_index(
+def test_explain_uses_knowledge_chunk_and_evidence_link_indexes(
     database_engine: Engine,
     prerequisites,
 ) -> None:
-    statement = text(
+    chunk_plan_sql = text(
         """
         EXPLAIN (FORMAT JSON)
         SELECT id
@@ -812,19 +1039,34 @@ def test_explain_uses_knowledge_chunk_projection_index(
         ORDER BY chunk_index
         """
     )
+    link_plan_sql = text(
+        """
+        EXPLAIN (FORMAT JSON)
+        SELECT id
+        FROM public.evidence_links
+        WHERE team_id = :team_id
+          AND source_kind = 'signal'
+          AND stance IN ('supports', 'challenges')
+        ORDER BY id
+        """
+    )
     with database_engine.begin() as connection:
         connection.execute(text("SET LOCAL enable_seqscan = off"))
-        plan = connection.scalar(
-            statement,
+        chunk_plan = connection.scalar(
+            chunk_plan_sql,
             {
                 "space_key": SPACE_KEY,
                 "signal_id": uuid4(),
                 "chunking_version": CHUNKING_VERSION,
             },
         )
-    assert plan is not None
-    rendered = str(plan)
-    assert "ix_knowledge_chunks_space_signal" in rendered
+        link_plan = connection.scalar(
+            link_plan_sql,
+            {"team_id": prerequisites.team_id},
+        )
+    assert chunk_plan is not None and link_plan is not None
+    assert "ix_knowledge_chunks_space_signal" in str(chunk_plan)
+    assert "ix_evidence_links_team_source" in str(link_plan)
 
 
 def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
