@@ -164,6 +164,13 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
                     {"table": f"public.{table}", "privilege": privilege},
                 ) is False
 
+        assert connection.scalar(
+            text(
+                "SELECT has_any_column_privilege("
+                "current_user, 'public.signals', 'UPDATE')"
+            )
+        ) is False
+
         for table in ("team_policies", "objectives", "events"):
             assert connection.scalar(
                 text("SELECT has_table_privilege(current_user, :table, 'SELECT')"),
@@ -402,6 +409,13 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
         )
         assert connection.scalar(
             text(
+                "SELECT has_function_privilege("
+                "current_user, "
+                "'watch_test_locks.lock_signal_mode(uuid,text)', 'EXECUTE')"
+            )
+        )
+        assert connection.scalar(
+            text(
                 "SELECT has_schema_privilege("
                 "current_user, 'watch_test_locks', 'CREATE')"
             )
@@ -437,6 +451,7 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             "lock_team": "uuid,boolean",
             "lock_team_mode": "uuid,text",
             "lock_task": "uuid",
+            "lock_signal_mode": "uuid,text",
             "lock_team_policy": "uuid,integer,boolean",
             "lock_team_policies": "uuid",
             "lock_thread": "uuid,uuid",
