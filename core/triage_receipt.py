@@ -886,6 +886,7 @@ def _compact_oversized_payload(
         raise TriageReceiptError("triage_receipt_payload_bound_unrepresentable")
     return compact
 
+
 def _insert_receipt(
     session: Session,
     *,
@@ -1055,7 +1056,29 @@ def _discover_candidate_rows(
     thread_ids = [thread.id for thread in threads]
     if not thread_ids:
         return []
-    hypotheses = list(
+    payload_bytes = session.scalar(
+        select(
+            func.coalesce(
+                func.sum(
+                    func.pg_column_size(
+                        func.jsonb_build_object(
+                            "hypothesis_id", Hypothesis.id,
+                            "thread_id", Hypothesis.thread_id,
+                            "status", Hypothesis.status,
+                        )
+                    )
+                ),
+                0,
+            )
+        ).where(
+            Hypothesis.team_id == team.id,
+            Hypothesis.thread_id.in_(thread_ids),
+            Hypothesis.created_at <= as_of,
+        )
+    )
+    if isinstance(payload_bytes, int) and payload_bytes > MAX_RECEIPT_PAYLOAD_BYTES:
+        raise TriageReceiptError("triage_candidate_profile_payload_bound_exceeded")
+    return list(
         session.scalars(
             select(Hypothesis)
             .where(
@@ -1066,8 +1089,6 @@ def _discover_candidate_rows(
             .order_by(Hypothesis.id)
         )
     )
-    hypothesis_ids = [hypothesis.id for hypothesis in hypotheses]
-    return hypotheses
 
 
 def _evidence_signal_bound_exceeded(
@@ -1395,12 +1416,39 @@ def _assess_threads(
             candidate_count_lower_bound=len(discovered),
         )
 
-    hypotheses = _discover_candidate_rows(
-        session,
-        team=team,
-        threads=candidate_threads,
-        as_of=request.task_as_of,
-    )
+    try:
+        hypotheses = _discover_candidate_rows(
+            session,
+            team=team,
+            threads=candidate_threads,
+            as_of=request.task_as_of,
+        )
+    except TriageReceiptError:
+        profiles = [
+            _candidate_profile(thread, [], [])
+            for thread in candidate_threads
+        ]
+        payload = _assessment_payload(
+            task=task,
+            signal=signal,
+            request=request,
+            assessment_team_revision=team.world_memory_revision,
+            candidate_profiles=profiles,
+            candidate_profile_complete=False,
+            signal_projection=[],
+            signal_projection_complete=False,
+            consulted_signal_ids=[signal.id],
+            candidate_scores=[],
+            candidate_scan={
+                "complete": False,
+                "candidate_count": len(candidate_threads),
+                "reason": "candidate_profile_payload_bound_exceeded",
+            },
+            selected_result=_deferred("evidence_limit_exceeded"),
+        )
+        return _insert_receipt(
+            session, task=task, signal=signal, request=request, payload=payload
+        )
     locked_hypotheses = list(
         CanonicalLockCoordinator(session).lock_hypotheses(
             [hypothesis.id for hypothesis in hypotheses]
