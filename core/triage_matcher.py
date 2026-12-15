@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import struct
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Mapping, Sequence
 from uuid import UUID
 
