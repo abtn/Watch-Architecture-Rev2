@@ -1495,8 +1495,8 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
     ) -> None:
         if (
             threading.current_thread().name.startswith("rw43-receipt")
-            and "FROM signals" in statement
-            and "FOR SHARE" in statement
+            and "from signals" in statement
+            and "for share" in statement
             and str(evidence.id) in str(parameters)
         ):
             receipt_locked.set()
@@ -1507,8 +1507,8 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
     ) -> None:
         if (
             threading.current_thread().name.startswith("rw43-indexer")
-            and "FROM signals" in statement
-            and "FOR UPDATE" in statement
+            and "from signals" in statement
+            and "for update" in statement
         ):
             indexer_waiting.set()
 
