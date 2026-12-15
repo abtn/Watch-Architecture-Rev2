@@ -350,7 +350,7 @@ def _base_case(
             session_factory,
             team_id=prerequisites.team_id,
             ingest_task_id=prerequisites.task_id,
-            content=b"RW4-3 historical evidence signal " + uuid4().bytes,
+            content=f"RW4-3 historical evidence signal {uuid4()}".encode("utf-8"),
             origin_url=f"https://example.test/evidence/{uuid4()}",
         )
         _add_chunk(session_factory, evidence_signal, evidence_vector)
@@ -1438,7 +1438,10 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
                     attempt=1,
                     expected_embedding_space_key=SPACE_KEY,
                 )
-                assert receipt_waiting.wait(5)
+                receipt_observed = receipt_waiting.wait(5)
+                if not receipt_observed and receipt_future.done():
+                    receipt_future.result()
+                assert receipt_observed
                 time.sleep(0.15)
                 assert not receipt_future.done()
                 release_indexer.set()
@@ -1535,7 +1538,10 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
                     ).index_signal,
                     evidence.id,
                 )
-                assert indexer_waiting.wait(5)
+                indexer_observed = indexer_waiting.wait(5)
+                if not indexer_observed and index_future.done():
+                    index_future.result()
+                assert indexer_observed
                 time.sleep(0.15)
                 assert not index_future.done()
                 release_receipt.set()
