@@ -184,7 +184,12 @@ def _validate_task(task: Task, task_id: UUID, attempt: int) -> None:
         or task.signal_id is None
         or task.identity_version != TRIAGE_IDENTITY_VERSION
         or task.allowed_writes != []
+        or not isinstance(task.budget, dict)
         or task.budget != _TRIAGE_BUDGET
+        or type(task.budget.get("max_tool_calls")) is not int
+        or type(task.budget.get("max_cost_usd")) is not float
+        or type(task.budget.get("deadline_seconds")) is not int
+        or type(task.max_attempts) is not int
         or task.max_attempts != 3
         or task.objective_id is not None
         or task.plan_id is not None
@@ -268,6 +273,14 @@ def _validate_request_event(
         or payload.get("matching_pins_hash") != matching_pins_hash(pins)
     ):
         raise _corrupt("triage_request_matching_pins_mismatch")
+
+    principal = payload.get("requested_by_principal")
+    if (
+        not isinstance(principal, str)
+        or not principal.strip()
+        or len(principal) > 255
+    ):
+        raise _corrupt("triage_request_principal_invalid")
 
     fingerprint = build_request_fingerprint(
         task_id=task.id,
