@@ -879,6 +879,7 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
             thread_name.startswith("rw43-indexer")
             and "FROM signals" in statement
             and "FOR UPDATE" in statement
+            and str(evidence.id) in str(parameters)
         ):
             indexer_locked.set()
             assert release_indexer.wait(10)
@@ -890,6 +891,7 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
             threading.current_thread().name.startswith("rw43-receipt")
             and "FROM signals" in statement
             and "FOR SHARE" in statement
+            and str(evidence.id) in str(parameters)
         ):
             receipt_waiting.set()
 
@@ -975,6 +977,7 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
             threading.current_thread().name.startswith("rw43-receipt")
             and "FROM signals" in statement
             and "FOR SHARE" in statement
+            and str(evidence.id) in str(parameters)
         ):
             receipt_locked.set()
             assert release_receipt.wait(10)
