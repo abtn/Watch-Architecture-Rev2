@@ -1397,8 +1397,8 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
         thread_name = threading.current_thread().name
         if (
             thread_name.startswith("rw43-indexer")
-            and "from signals" in statement
-            and "for update" in statement
+            and "from signals" in statement.lower()
+            and "for update" in statement.lower()
             and str(evidence.id) in str(parameters)
         ):
             indexer_locked.set()
@@ -1409,8 +1409,8 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
     ) -> None:
         if (
             threading.current_thread().name.startswith("rw43-receipt")
-            and "from signals" in statement
-            and "for share" in statement
+            and "from signals" in statement.lower()
+            and "for share" in statement.lower()
             and str(evidence.id) in str(parameters)
         ):
             receipt_waiting.set()
@@ -1495,8 +1495,8 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
     ) -> None:
         if (
             threading.current_thread().name.startswith("rw43-receipt")
-            and "from signals" in statement
-            and "for share" in statement
+            and "from signals" in statement.lower()
+            and "for share" in statement.lower()
             and str(evidence.id) in str(parameters)
         ):
             receipt_locked.set()
@@ -1507,8 +1507,8 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
     ) -> None:
         if (
             threading.current_thread().name.startswith("rw43-indexer")
-            and "from signals" in statement
-            and "for update" in statement
+            and "from signals" in statement.lower()
+            and "for update" in statement.lower()
         ):
             indexer_waiting.set()
 
