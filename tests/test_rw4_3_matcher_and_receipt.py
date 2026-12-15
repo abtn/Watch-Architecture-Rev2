@@ -1375,7 +1375,6 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
         ingest_task_id=prerequisites.task_id,
         evidence_signal=evidence,
     )
-    _add_chunk(session_factory, _signal(session_factory, incoming_id), (1.0, 0.0))
     _add_chunk(
         session_factory,
         evidence,
@@ -1398,8 +1397,8 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
         thread_name = threading.current_thread().name
         if (
             thread_name.startswith("rw43-indexer")
-            and "FROM signals" in statement
-            and "FOR UPDATE" in statement
+            and "from signals" in statement
+            and "for update" in statement
             and str(evidence.id) in str(parameters)
         ):
             indexer_locked.set()
@@ -1410,8 +1409,8 @@ def test_indexer_update_lock_blocks_receipt_until_new_projection_commits(
     ) -> None:
         if (
             threading.current_thread().name.startswith("rw43-receipt")
-            and "FROM signals" in statement
-            and "FOR SHARE" in statement
+            and "from signals" in statement
+            and "for share" in statement
             and str(evidence.id) in str(parameters)
         ):
             receipt_waiting.set()
