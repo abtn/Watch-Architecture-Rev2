@@ -54,11 +54,11 @@ from core.triage_matcher import (
 )
 from core.triage_receipt import (
     TriageAssessmentResult,
-    _lock_signal,
     TriageIncomingProjectionUnavailable,
     TriageReceiptCorrupt,
-    _Request,
     _insert_receipt,
+    _lock_signal,
+    _Request,
     record_triage_assessment_receipt,
 )
 
