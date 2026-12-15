@@ -159,7 +159,9 @@ def _corrupt(reason: str) -> TriageReceiptCorrupt:
 def _require_read_committed(session: Session) -> None:
     if not session.in_transaction():
         raise TriageReceiptError("triage_receipt_requires_active_transaction")
-    isolation = session.execute(text("SHOW transaction_isolation")).scalar_one()
+    isolation: object = session.execute(
+        text("SHOW transaction_isolation")
+    ).scalar_one()
     if isolation != "read committed":
         raise TriageReceiptError("triage_receipt_requires_read_committed")
 
@@ -652,7 +654,7 @@ def _projection_chunk(chunk: KnowledgeChunk) -> dict[str, Any]:
     try:
         fingerprint = vector_fingerprint(chunk.embedding)
     except TriageMatcherInputError as error:
-        raise _corrupt(error.reason) from error
+        raise _corrupt(str(error)) from error
     return {
         "chunk_index": chunk.chunk_index,
         "chunk_hash": chunk.chunk_hash,
@@ -1429,12 +1431,16 @@ def _assess_threads(
         as_of=request.task_as_of,
     )
     if exceeded:
-        hypotheses_by_thread: dict[UUID, list[Hypothesis]] = defaultdict(list)
+        overflow_hypotheses_by_thread: dict[
+            UUID, list[Hypothesis]
+        ] = defaultdict(list)
         for hypothesis in locked_hypotheses:
-            hypotheses_by_thread[hypothesis.thread_id].append(hypothesis)
+            overflow_hypotheses_by_thread[hypothesis.thread_id].append(
+                hypothesis
+            )
         profiles = [
             _candidate_profile(
-                thread, hypotheses_by_thread.get(thread.id, []), []
+                thread, overflow_hypotheses_by_thread.get(thread.id, []), []
             )
             for thread in candidate_threads
         ]
@@ -1531,9 +1537,11 @@ def _assess_threads(
     }
     links_by_thread: dict[UUID, list[EvidenceLink]] = defaultdict(list)
     for link in links:
-        hypothesis = hypotheses_by_id.get(link.hypothesis_id)
-        if hypothesis is not None:
-            links_by_thread[hypothesis.thread_id].append(link)
+        if link.hypothesis_id is None:
+            raise _corrupt("triage_candidate_evidence_hypothesis_missing")
+        linked_hypothesis = hypotheses_by_id.get(link.hypothesis_id)
+        if linked_hypothesis is not None:
+            links_by_thread[linked_hypothesis.thread_id].append(link)
     profiles = [
         _candidate_profile(
             thread,
