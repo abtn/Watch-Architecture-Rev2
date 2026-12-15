@@ -348,6 +348,15 @@ def _validate_receipt_payload(
         raise _corrupt("triage_receipt_selected_result_invalid")
     if selected.get("disposition") not in {"matched", "duplicate", "deferred"}:
         raise _corrupt("triage_receipt_disposition_invalid")
+    if selected.get("disposition") == "deferred" and selected.get("reason_code") not in {
+        "no_eligible_thread",
+        "no_compatible_evidence",
+        "insufficient_evidence",
+        "ambiguous_thread_match",
+        "evidence_limit_exceeded",
+        "dormant_thread_requires_reactivation",
+    }:
+        raise _corrupt("triage_receipt_deferred_reason_invalid")
     if selected.get("disposition") == "matched":
         if not is_canonical_uuid(selected.get("thread_id")):
             raise _corrupt("triage_receipt_matched_thread_invalid")
@@ -386,12 +395,24 @@ def _validate_receipt_payload(
         raise _corrupt("triage_receipt_consulted_signal_ids_invalid")
 
     try:
-        candidate_fingerprint = candidate_profile_fingerprint(
-            payload["candidate_profiles"]
+        compacted = (
+            payload["candidate_scan"].get("reason")
+            == "receipt_payload_bound_exceeded"
         )
-        projection_fingerprint = signal_projection_fingerprint(
-            payload["signal_projection"]
-        )
+        candidate_fingerprint = payload["candidate_profile_fingerprint"]
+        projection_fingerprint = payload["signal_projection_fingerprint"]
+        if not compacted or payload["candidate_profiles"]:
+            computed_profile = candidate_profile_fingerprint(
+                payload["candidate_profiles"]
+            )
+            if computed_profile != candidate_fingerprint:
+                raise _corrupt("triage_receipt_candidate_profile_mismatch")
+        if not compacted or payload["signal_projection"]:
+            computed_projection = signal_projection_fingerprint(
+                payload["signal_projection"]
+            )
+            if computed_projection != projection_fingerprint:
+                raise _corrupt("triage_receipt_signal_projection_mismatch")
         expected_assessment_fingerprint = assessment_fingerprint(
             request_fingerprint=request.request_fingerprint,
             embedding_space_key=request.pins.embedding_space_key,
@@ -408,10 +429,11 @@ def _validate_receipt_payload(
     except (TriageMatcherInputError, TypeError, ValueError) as error:
         raise _corrupt("triage_receipt_fingerprint_preimage_invalid") from error
     if (
-        candidate_fingerprint != payload["candidate_profile_fingerprint"]
-        or projection_fingerprint != payload["signal_projection_fingerprint"]
+        not is_sha256(candidate_fingerprint)
+        or not is_sha256(projection_fingerprint)
         or not is_sha256(payload.get("assessment_fingerprint"))
         or expected_assessment_fingerprint != payload["assessment_fingerprint"]
+        or len(canonical_json(payload).encode("utf-8")) > MAX_RECEIPT_PAYLOAD_BYTES
     ):
         raise _corrupt("triage_receipt_assessment_fingerprint_mismatch")
     return payload
@@ -807,30 +829,62 @@ def _compact_oversized_payload(
     request: _Request,
     assessment_team_revision: int,
 ) -> dict[str, Any]:
-    """Fail closed to a bounded deferred receipt rather than truncating a scan."""
-    minimal_profiles: list[dict[str, Any]] = []
-    minimal_projection: list[dict[str, Any]] = []
-    compact = _assessment_payload(
-        task=task,
-        signal=signal,
-        request=request,
+    """Fail closed without truncating consulted IDs or semantic fingerprints."""
+    selected_result = _deferred("evidence_limit_exceeded")
+    candidate_scan = {
+        "complete": False,
+        "reason": "receipt_payload_bound_exceeded",
+    }
+    consulted_ids = payload["consulted_signal_ids"]
+    profile_fingerprint = payload["candidate_profile_fingerprint"]
+    projection_fingerprint = payload["signal_projection_fingerprint"]
+    fingerprint = assessment_fingerprint(
+        request_fingerprint=request.request_fingerprint,
+        embedding_space_key=request.pins.embedding_space_key,
         assessment_team_revision=assessment_team_revision,
-        candidate_profiles=minimal_profiles,
-        candidate_profile_complete=False,
-        signal_projection=minimal_projection,
-        signal_projection_complete=False,
-        consulted_signal_ids=[signal.id],
+        candidate_profile_fingerprint_value=profile_fingerprint,
+        signal_projection_fingerprint_value=projection_fingerprint,
+        consulted_signal_ids=consulted_ids,
         candidate_scores=[],
-        candidate_scan={
-            "complete": False,
-            "reason": "receipt_payload_bound_exceeded",
-        },
-        selected_result=_deferred("evidence_limit_exceeded"),
+        selected_result=selected_result,
+        candidate_profile_complete=False,
+        signal_projection_complete=False,
+        candidate_scan=candidate_scan,
     )
+    compact: dict[str, Any] = {
+        "schema_version": _RECEIPT_SCHEMA_VERSION,
+        "assessment_kind": _RECEIPT_EVENT_TYPE,
+        "task_id": str(task.id),
+        "team_id": str(task.team_id),
+        "signal_id": str(signal.id),
+        "signal_snapshot_ref": signal.snapshot_ref,
+        "signal_content_hash": signal.content_hash,
+        "request_fingerprint": request.request_fingerprint,
+        "matcher_id": request.pins.matcher_id,
+        "matcher_version": request.pins.matcher_version,
+        "embedding_space_key": request.pins.embedding_space_key,
+        "chunking_version": request.pins.chunking_version,
+        "matcher_parameters": MATCHER_PARAMETERS,
+        "task_as_of": request.payload["as_of"],
+        "task_team_revision_watermark": request.team_revision_watermark,
+        "assessment_team_revision": assessment_team_revision,
+        "candidate_profile_fingerprint": profile_fingerprint,
+        "candidate_profiles": [],
+        "candidate_profile_complete": False,
+        "signal_projection_fingerprint": projection_fingerprint,
+        "signal_projection": [],
+        "signal_projection_complete": False,
+        "consulted_signal_ids": consulted_ids,
+        "candidate_scores": [],
+        "candidate_scan": candidate_scan,
+        "selected_result": selected_result,
+        "assessment_fingerprint": fingerprint,
+    }
+    if set(compact) != _RECEIPT_KEYS:
+        raise TriageReceiptError("triage_receipt_payload_key_drift")
     if len(canonical_json(compact).encode("utf-8")) > MAX_RECEIPT_PAYLOAD_BYTES:
         raise TriageReceiptError("triage_receipt_payload_bound_unrepresentable")
     return compact
-
 
 def _insert_receipt(
     session: Session,
@@ -1042,7 +1096,9 @@ def _evidence_signal_bound_exceeded(
         )
         .distinct()
         .order_by(Hypothesis.thread_id, EvidenceLink.signal_id)
-        .limit(MAX_EVIDENCE_SIGNALS_TOTAL + 1)
+        .limit(
+            MAX_CANDIDATE_THREADS * MAX_EVIDENCE_SIGNALS_PER_THREAD + 1
+        )
     ).all()
     counts: dict[UUID, int] = defaultdict(int)
     distinct_signals: set[UUID] = set()
@@ -1051,8 +1107,13 @@ def _evidence_signal_bound_exceeded(
             raise _corrupt("triage_evidence_signal_identity_invalid")
         counts[thread_id] += 1
         distinct_signals.add(signal_id)
-    exceeded = len(pairs) > MAX_EVIDENCE_SIGNALS_TOTAL or any(
-        count > MAX_EVIDENCE_SIGNALS_PER_THREAD for count in counts.values()
+    exceeded = (
+        len(pairs) > MAX_CANDIDATE_THREADS * MAX_EVIDENCE_SIGNALS_PER_THREAD
+        or len(distinct_signals) > MAX_EVIDENCE_SIGNALS_TOTAL
+        or any(
+            count > MAX_EVIDENCE_SIGNALS_PER_THREAD
+            for count in counts.values()
+        )
     )
     return exceeded, len(distinct_signals)
 
@@ -1441,31 +1502,13 @@ def _assess_threads(
         links=eligible_links,
         locked_signals=locked_signals,
     )
-    incoming_chunks, incoming_manifest = _load_projection(
-        session,
-        signal=incoming_signal,
-        embedding_space_key=request.pins.embedding_space_key,
-        incoming=True,
-    )
-    evidence_chunks_by_signal: dict[UUID, list[KnowledgeChunk]] = {}
-    projection_manifest = [incoming_manifest]
-    for evidence_id in sorted(set(consulted_ids) - {signal.id}):
-        evidence_signal = locked_signals[evidence_id]
-        chunks, manifest = _load_projection(
-            session,
-            signal=evidence_signal,
-            embedding_space_key=request.pins.embedding_space_key,
-            incoming=False,
-        )
-        evidence_chunks_by_signal[evidence_id] = chunks
-        projection_manifest.append(manifest)
-    projection_manifest.sort(key=lambda item: str(item["signal_id"]))
-
     hypotheses_by_thread: dict[UUID, list[Hypothesis]] = defaultdict(list)
-    links_by_thread: dict[UUID, list[EvidenceLink]] = defaultdict(list)
     for hypothesis in locked_hypotheses:
         hypotheses_by_thread[hypothesis.thread_id].append(hypothesis)
-    hypotheses_by_id = {hypothesis.id: hypothesis for hypothesis in locked_hypotheses}
+    hypotheses_by_id = {
+        hypothesis.id: hypothesis for hypothesis in locked_hypotheses
+    }
+    links_by_thread: dict[UUID, list[EvidenceLink]] = defaultdict(list)
     for link in eligible_links:
         hypothesis = hypotheses_by_id.get(link.hypothesis_id)
         if hypothesis is not None:
@@ -1478,6 +1521,54 @@ def _assess_threads(
         )
         for thread in candidate_threads
     ]
+
+    try:
+        incoming_chunks, incoming_manifest = _load_projection(
+            session,
+            signal=incoming_signal,
+            embedding_space_key=request.pins.embedding_space_key,
+            incoming=True,
+        )
+        evidence_chunks_by_signal: dict[UUID, list[KnowledgeChunk]] = {}
+        projection_manifest = [incoming_manifest]
+        for evidence_id in sorted(set(consulted_ids) - {signal.id}):
+            evidence_signal = locked_signals[evidence_id]
+            chunks, manifest = _load_projection(
+                session,
+                signal=evidence_signal,
+                embedding_space_key=request.pins.embedding_space_key,
+                incoming=False,
+            )
+            evidence_chunks_by_signal[evidence_id] = chunks
+            projection_manifest.append(manifest)
+    except TriageIncomingProjectionUnavailable:
+        raise
+    except TriageReceiptError as error:
+        if error.reason != "triage_evidence_limit_exceeded":
+            raise
+        payload = _assessment_payload(
+            task=task,
+            signal=incoming_signal,
+            request=request,
+            assessment_team_revision=team.world_memory_revision,
+            candidate_profiles=profiles,
+            candidate_profile_complete=True,
+            signal_projection=[],
+            signal_projection_complete=False,
+            consulted_signal_ids=consulted_ids,
+            candidate_scores=[],
+            candidate_scan={
+                "complete": False,
+                "candidate_count": len(candidate_threads),
+                "evidence_signal_count": evidence_signal_count,
+                "reason": "chunk_count_bound_exceeded",
+            },
+            selected_result=_deferred("evidence_limit_exceeded"),
+        )
+        return _insert_receipt(
+            session, task=task, signal=incoming_signal, request=request, payload=payload
+        )
+    projection_manifest.sort(key=lambda item: str(item["signal_id"]))
 
     scores = _score_candidate_threads(
         incoming_signal=incoming_signal,
