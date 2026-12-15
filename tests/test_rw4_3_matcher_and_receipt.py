@@ -55,6 +55,7 @@ from core.triage_matcher import (
 )
 from core.triage_receipt import (
     TriageAssessmentResult,
+    _lock_signal,
     TriageIncomingProjectionUnavailable,
     TriageReceiptCorrupt,
     _Request,
@@ -102,9 +103,28 @@ def _seed_attested_signal(
     snapshot_ref, content_hash = snapshot_store.put(content)
     signal_id = uuid4()
     with session_factory.begin() as session:
+        team = session.get(Team, team_id)
+        assert team is not None
+        policy = session.scalar(
+            select(TeamPolicy)
+            .where(TeamPolicy.team_id == team_id)
+            .order_by(TeamPolicy.version.desc())
+            .limit(1)
+        )
+        assert policy is not None
+        sources = list(policy.rules.get("sources", []))
+        if not any(
+            row.get("origin_url") == origin_url
+            and row.get("source_type") == "test_feed"
+            for row in sources
+        ):
+            sources.append(
+                {"origin_url": origin_url, "source_type": "test_feed"}
+            )
+            policy.rules = {**policy.rules, "sources": sources}
         signal = Signal(
             id=signal_id,
-            domain=session.get(Team, team_id).domain,
+            domain=team.domain,
             source_type="test_feed",
             origin_url=origin_url,
             fetched_at=datetime.now(timezone.utc),
@@ -353,6 +373,110 @@ def _base_case(
     return task_id, incoming_signal.id, thread_id, (
         evidence_signal.id if evidence_signal is not None else None
     )
+
+
+def _add_other_team_and_ingest_task(
+    session_factory: sessionmaker[Session], origin_url: str
+) -> tuple[UUID, UUID]:
+    team_id, policy_id, task_id = (uuid4() for _ in range(3))
+    with session_factory.begin() as session:
+        session.add(Team(id=team_id, domain="test_domain", status="active"))
+        session.flush()
+        session.add(
+            TeamPolicy(
+                id=policy_id,
+                team_id=team_id,
+                version=1,
+                rules={
+                    "sources": [
+                        {"origin_url": origin_url, "source_type": "test_feed"}
+                    ]
+                },
+            )
+        )
+        session.flush()
+        session.add(
+            Task(
+                id=task_id,
+                team_id=team_id,
+                task_type="ingest_source",
+                status="running",
+                policy_version=1,
+                allowed_writes=["Signal"],
+                budget=dict(TASK_BUDGET),
+            )
+        )
+    return team_id, task_id
+
+
+def _seed_null_witness_signal(
+    database_engine: Engine,
+    session_factory: sessionmaker[Session],
+    *,
+    team_id: UUID,
+    task_id: UUID,
+    content: bytes,
+    origin_url: str,
+) -> Signal:
+    content_hash = _hash(content)
+    snapshot_ref = f"snap://sha256/{content_hash.removeprefix('sha256:')}"
+    signal_id, event_id = uuid4(), uuid4()
+    with session_factory.begin() as session:
+        team = session.get(Team, team_id)
+        assert team is not None
+        session.add(
+            Signal(
+                id=signal_id,
+                domain=team.domain,
+                source_type="test_feed",
+                origin_url=origin_url,
+                fetched_at=datetime.now(timezone.utc),
+                content_hash=content_hash,
+                snapshot_ref=snapshot_ref,
+            )
+        )
+    with database_engine.begin() as connection:
+        connection.exec_driver_sql("SET LOCAL ROLE watch_owner")
+        connection.exec_driver_sql(
+            "ALTER TABLE public.events "
+            "DISABLE TRIGGER trg_events_rw4_intake_attestation"
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO public.events (
+                    id, task_id, type, payload, created_at,
+                    intake_witness_version
+                )
+                VALUES (
+                    :id, :task_id, 'signal_ingested', CAST(:payload AS jsonb),
+                    :created_at, NULL
+                )
+                """
+            ),
+            {
+                "id": event_id,
+                "task_id": task_id,
+                "payload": (
+                    '{"origin_url":"' + origin_url + '",'
+                    '"source_type":"test_feed",'
+                    '"content_hash":"' + content_hash + '",'
+                    '"signal_id":"' + str(signal_id) + '",'
+                    '"snapshot_ref":"' + snapshot_ref + '"}'
+                ),
+                "created_at": datetime.now(timezone.utc),
+            },
+        )
+        connection.exec_driver_sql(
+            "ALTER TABLE public.events "
+            "ENABLE TRIGGER trg_events_rw4_intake_attestation"
+        )
+    with session_factory() as session:
+        witness = session.get(Event, event_id)
+        assert witness is not None and witness.intake_witness_version is None
+        signal = session.get(Signal, signal_id)
+        assert signal is not None
+        return signal
 
 
 def test_vector_fingerprint_and_cosine_are_float32_canonical() -> None:
@@ -955,6 +1079,131 @@ def test_conflicting_receipt_winner_must_match_attempted_fingerprint(
                 "assessment_fingerprint": expected_fingerprint,
             },
         )
+
+
+def test_cross_team_evidence_signal_is_rejected(
+    session_factory, snapshot_store, prerequisites
+) -> None:
+    incoming_result = IngestionService(
+        session_factory, snapshot_store
+    ).ingest(make_proposal(prerequisites, content=b"cross team input"))
+    incoming = _signal(session_factory, incoming_result.signal_id)
+    _add_chunk(session_factory, incoming, (1.0, 0.0))
+    _, hypothesis_id, _ = _add_profile(
+        session_factory,
+        team_id=prerequisites.team_id,
+        ingest_task_id=prerequisites.task_id,
+        evidence_signal=None,
+    )
+    external_origin = f"https://example.test/external/{uuid4()}"
+    external_team_id, external_task_id = _add_other_team_and_ingest_task(
+        session_factory, external_origin
+    )
+    external_signal = _seed_attested_signal(
+        snapshot_store,
+        session_factory,
+        team_id=external_team_id,
+        ingest_task_id=external_task_id,
+        content=b"external team evidence",
+        origin_url=external_origin,
+    )
+    with session_factory.begin() as session:
+        session.add(
+            EvidenceLink(
+                id=uuid4(),
+                team_id=prerequisites.team_id,
+                subject_kind="hypothesis",
+                hypothesis_id=hypothesis_id,
+                originating_task_id=prerequisites.task_id,
+                source_kind="signal",
+                signal_id=external_signal.id,
+                snapshot_ref=external_signal.snapshot_ref,
+                snapshot_hash=external_signal.content_hash,
+                stance="supports",
+                reference_key=f"cross-team:{uuid4()}",
+            )
+        )
+    task_id = _create_triage_task(
+        session_factory,
+        team_id=prerequisites.team_id,
+        signal_id=incoming.id,
+    )
+    with pytest.raises(TriageReceiptCorrupt, match="same_team_attested"):
+        record_triage_assessment_receipt(
+            session_factory,
+            task_id=task_id,
+            attempt=1,
+            expected_embedding_space_key=SPACE_KEY,
+        )
+
+
+def test_legacy_null_witness_evidence_signal_is_rejected(
+    session_factory,
+    snapshot_store,
+    prerequisites,
+    database_engine: Engine,
+) -> None:
+    incoming_result = IngestionService(
+        session_factory, snapshot_store
+    ).ingest(make_proposal(prerequisites, content=b"legacy witness input"))
+    incoming = _signal(session_factory, incoming_result.signal_id)
+    _add_chunk(session_factory, incoming, (1.0, 0.0))
+    _, hypothesis_id, _ = _add_profile(
+        session_factory,
+        team_id=prerequisites.team_id,
+        ingest_task_id=prerequisites.task_id,
+        evidence_signal=None,
+    )
+    legacy = _seed_null_witness_signal(
+        database_engine,
+        session_factory,
+        team_id=prerequisites.team_id,
+        task_id=prerequisites.task_id,
+        content=b"legacy null witness evidence",
+        origin_url=prerequisites.origin_url,
+    )
+    with session_factory.begin() as session:
+        session.add(
+            EvidenceLink(
+                id=uuid4(),
+                team_id=prerequisites.team_id,
+                subject_kind="hypothesis",
+                hypothesis_id=hypothesis_id,
+                originating_task_id=prerequisites.task_id,
+                source_kind="signal",
+                signal_id=legacy.id,
+                snapshot_ref=legacy.snapshot_ref,
+                snapshot_hash=legacy.content_hash,
+                stance="supports",
+                reference_key=f"legacy-witness:{uuid4()}",
+            )
+        )
+    task_id = _create_triage_task(
+        session_factory,
+        team_id=prerequisites.team_id,
+        signal_id=incoming.id,
+    )
+    with pytest.raises(TriageReceiptCorrupt, match="same_team_attested"):
+        record_triage_assessment_receipt(
+            session_factory,
+            task_id=task_id,
+            attempt=1,
+            expected_embedding_space_key=SPACE_KEY,
+        )
+
+
+def test_watch_test_app_has_signal_share_lock_helper(
+    application_session_factory: sessionmaker[Session],
+    snapshot_store,
+    prerequisites,
+) -> None:
+    result = IngestionService(
+        application_session_factory, snapshot_store
+    ).ingest(make_proposal(prerequisites, content=b"watch app lock helper"))
+    with application_session_factory() as session:
+        locked = _lock_signal(session, result.signal_id)
+        assert locked.id == result.signal_id
+        assert session.scalar(text("SELECT current_user")) == "watch_test_app"
 
 
 def test_mismatched_evidence_snapshot_provenance_fails_closed(
