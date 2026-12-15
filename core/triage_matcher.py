@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-
 import hashlib
 import json
 import math
 import struct
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any
+from typing import Any, Mapping, Sequence
 from uuid import UUID
 
 from core.knowledge_index import CHUNKING_VERSION
