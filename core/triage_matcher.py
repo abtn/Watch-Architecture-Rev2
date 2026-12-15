@@ -7,7 +7,7 @@ import json
 import math
 import struct
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, cast
 from uuid import UUID
 
 from core.knowledge_index import CHUNKING_VERSION
@@ -192,7 +192,7 @@ def signal_projection_fingerprint(
                     ),
                 }
             )
-        chunks.sort(key=lambda item: int(item["chunk_index"]))
+        chunks.sort(key=lambda item: cast(int, item["chunk_index"]))
         if len({item["chunk_index"] for item in chunks}) != len(chunks):
             raise TriageMatcherInputError("triage_fingerprint_duplicate_chunk_index")
         records.append(
