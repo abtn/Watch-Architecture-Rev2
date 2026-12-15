@@ -287,6 +287,9 @@ def assessment_fingerprint(
     consulted_signal_ids: Sequence[str | UUID],
     candidate_scores: Sequence[Mapping[str, Any]],
     selected_result: Mapping[str, Any],
+    candidate_profile_complete: bool = True,
+    signal_projection_complete: bool = True,
+    candidate_scan: Mapping[str, Any] | None = None,
 ) -> str:
     """Hash the complete immutable matcher inputs, bounded assessment and result."""
     if type(assessment_team_revision) is not int or assessment_team_revision < 0:
@@ -312,6 +315,9 @@ def assessment_fingerprint(
             "signal_projection_fingerprint": signal_projection_fingerprint_value,
             "consulted_signal_ids": signal_ids,
             "candidate_scores": scores,
+            "candidate_profile_complete": candidate_profile_complete,
+            "signal_projection_complete": signal_projection_complete,
+            "candidate_scan": dict(candidate_scan or {}),
             "selected_result": dict(selected_result),
         }
     )
