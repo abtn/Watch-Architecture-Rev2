@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal
-from collections.abc import Sequence
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -41,14 +41,12 @@ from core.triage_identity import (
 )
 from core.triage_matcher import (
     MAX_CANDIDATE_THREADS,
-    MAX_CHUNKS_PER_SIGNAL,
     MINIMUM_SCORE_THRESHOLD,
     SCORE_DECIMAL_PLACES,
     TRIAGE_MATCHER_ID,
     TRIAGE_MATCHER_VERSION,
     WINNER_MARGIN,
     TriageMatcherInputError,
-    assessment_fingerprint,
     candidate_profile_fingerprint,
     cosine_similarity_decimal,
     signal_projection_fingerprint,
@@ -642,7 +640,10 @@ def test_duplicate_uses_team_hash_canonical_signal_without_matching_threads(
         signal_id=second_signal.id,
     )
     result = record_triage_assessment_receipt(
-        session_factory, task_id=task_id, attempt=1, expected_embedding_space_key=SPACE_KEY
+        session_factory,
+        task_id=task_id,
+        attempt=1,
+        expected_embedding_space_key=SPACE_KEY,
     )
     assert result.payload is not None
     assert result.payload["selected_result"]["disposition"] == "duplicate"
@@ -1265,7 +1266,10 @@ def test_receipt_share_lock_blocks_indexer_until_receipt_commits(
                 index_future.result(timeout=10)
         assert receipt.payload is not None
         assert receipt.payload["selected_result"]["disposition"] == "deferred"
-        assert receipt.payload["selected_result"]["reason_code"] == "no_compatible_evidence"
+        assert (
+            receipt.payload["selected_result"]["reason_code"]
+            == "no_compatible_evidence"
+        )
         with session_factory() as session:
             chunks = session.scalars(
                 select(KnowledgeChunk).where(
