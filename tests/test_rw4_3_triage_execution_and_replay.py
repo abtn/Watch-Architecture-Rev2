@@ -40,6 +40,8 @@ from core.task_runtime import (
     TriageAssessmentStaleError,
 )
 from core.triage_receipt import record_triage_assessment_receipt
+
+
 pytestmark = pytest.mark.isolated_db
 
 
@@ -330,7 +332,9 @@ def _signal_id(session_factory: sessionmaker[Session], task_id: UUID) -> UUID:
 def test_matching_pins_superseded_is_terminal_and_writes_no_disposition(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(
+        session_factory, snapshot_store, prerequisites
+    )
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     result = runtime.execute_triage_signal(
         task_id, expected_embedding_space_key="sha256:" + "0" * 64
@@ -380,7 +384,9 @@ def test_incoming_projection_unavailable_is_technical_failure(
 def test_interrupted_task_recovers_from_receipt_without_rescoring(
     session_factory, snapshot_store, prerequisites, monkeypatch
 ) -> None:
-    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(
+        session_factory, snapshot_store, prerequisites
+    )
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     _receipt(session_factory, task_id)
     with session_factory() as session:
@@ -418,7 +424,9 @@ def test_membership_drift_aborts_before_signal_lock_or_projection_read(
     database_engine: Engine,
     monkeypatch,
 ) -> None:
-    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(
+        session_factory, snapshot_store, prerequisites
+    )
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     original = __import__(
         "core.triage_receipt", fromlist=["record_triage_assessment_receipt"]
@@ -587,7 +595,9 @@ def test_confidence_only_decay_does_not_stale_receipt(
 def test_projection_vector_or_text_drift_maps_to_assessment_receipt_stale(
     projection_drift, session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(
+        session_factory, snapshot_store, prerequisites
+    )
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     _receipt(session_factory, task_id)
     with session_factory.begin() as session:
@@ -630,7 +640,9 @@ def test_projection_vector_or_text_drift_maps_to_assessment_receipt_stale(
 def test_snapshot_tampering_fails_closed_on_replay(
     session_factory, snapshot_store, prerequisites, monkeypatch
 ) -> None:
-    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(
+        session_factory, snapshot_store, prerequisites
+    )
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     result = runtime.execute_triage_signal(
         task_id, expected_embedding_space_key=SPACE_KEY
@@ -735,7 +747,9 @@ def test_finalizer_signal_share_blocks_indexer_until_commit(
             ) as indexer_pool:
                 indexer_future = indexer_pool.submit(
                     SignalIndexer(
-                        session_factory, snapshot_store, _MATCHER_HELPERS._FixedEmbeddingProvider()
+                        session_factory,
+                        snapshot_store,
+                        _MATCHER_HELPERS._FixedEmbeddingProvider(),
                     ).index_signal,
                     trailing_signal_id,
                 )
@@ -937,7 +951,9 @@ def test_replay_rejects_terminal_record_tampering(
     prerequisites,
     database_engine: Engine,
 ) -> None:
-    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(
+        session_factory, snapshot_store, prerequisites
+    )
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     result = runtime.execute_triage_signal(
         task_id, expected_embedding_space_key=SPACE_KEY
