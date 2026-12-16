@@ -414,7 +414,7 @@ def finalize_triage_in_session(
             ]
             if (
                 triage_matcher.candidate_profile_fingerprint(profiles)
-                != receipt["triage_matcher.candidate_profile_fingerprint"]
+                != receipt["candidate_profile_fingerprint"]
             ):
                 _stale()
 
@@ -455,7 +455,7 @@ def finalize_triage_in_session(
             manifests.sort(key=lambda item: item["signal_id"])
             if (
                 triage_matcher.signal_projection_fingerprint(manifests)
-                != receipt["triage_matcher.signal_projection_fingerprint"]
+                != receipt["signal_projection_fingerprint"]
             ):
                 _stale()
             if selected["disposition"] == "matched":
