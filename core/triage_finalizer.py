@@ -130,7 +130,10 @@ def _current_membership(
         and link.hypothesis_id is not None
     ]
     signal_ids = sorted(
-        {incoming_signal_id, *(link.signal_id for link in eligible)}
+        {
+            incoming_signal_id,
+            *(link.signal_id for link in eligible if link.signal_id is not None),
+        }
     )
     return threads, hypotheses, links, signal_ids
 
@@ -374,7 +377,14 @@ def finalize_triage_in_session(
                 and link.hypothesis_id is not None
             ]
             current_signal_ids = sorted(
-                {signal.id, *(link.signal_id for link in eligible_links)}
+                {
+                    signal.id,
+                    *(
+                        link.signal_id
+                        for link in eligible_links
+                        if link.signal_id is not None
+                    ),
+                }
             )
             if current_signal_ids != recorded_signals:
                 _stale()
@@ -389,9 +399,11 @@ def finalize_triage_in_session(
             for link in links:
                 if link.hypothesis_id is None:
                     _stale()
-                hypothesis = hypotheses_by_id.get(link.hypothesis_id)
-                if hypothesis is not None:
-                    links_by_thread.setdefault(hypothesis.thread_id, []).append(link)
+                matched_hypothesis = hypotheses_by_id.get(link.hypothesis_id)
+                if matched_hypothesis is not None:
+                    links_by_thread.setdefault(
+                        matched_hypothesis.thread_id, []
+                    ).append(link)
             profiles = [
                 triage_receipt._candidate_profile(
                     thread,
@@ -448,14 +460,14 @@ def finalize_triage_in_session(
                 _stale()
             if selected["disposition"] == "matched":
                 winner_id = UUID(selected["thread_id"])
-                winner = next(
+                selected_thread = next(
                     (row for row in locked_threads if row.id == winner_id), None
                 )
                 if (
-                    winner is None
-                    or winner.status != "active"
-                    or winner.team_id != team.id
-                    or winner.domain != team.domain
+                    selected_thread is None
+                    or selected_thread.status != "active"
+                    or selected_thread.team_id != team.id
+                    or selected_thread.domain != team.domain
                 ):
                     _stale()
         else:

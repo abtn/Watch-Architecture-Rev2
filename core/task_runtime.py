@@ -642,6 +642,7 @@ class TaskRuntime:
             candidate = session.get(Task, task_id)
             if candidate is None:
                 raise TaskNotFound(f"Task {task_id} does not exist")
+            task: Task | None
             if candidate.task_type == "triage_signal":
                 task = CanonicalLockCoordinator(session).lock_task(task_id)
             else:
@@ -1241,6 +1242,7 @@ class TaskRuntime:
             triage_success = (
                 observation.result_category == "success_signal_triaged"
             )
+            task: Task | None
             if triage_success:
                 try:
                     task = CanonicalLockCoordinator(session).lock_task(
@@ -1531,8 +1533,14 @@ class TaskRuntime:
             )
             session.add(outcome)
 
+            triage_signal_id: str | None = None
+            triage_disposition: str | None = None
             if triage_success:
-                assert observation.signal_triage is not None
+                triage_observation = observation.signal_triage
+                if triage_observation is None:
+                    raise TaskNotFinalizable("triage_observation_missing")
+                triage_signal_id = str(triage_observation.signal_id)
+                triage_disposition = triage_observation.disposition
             event_types = (
                 ("task_completed",)
                 if observation.result_category in _SUCCESS_CATEGORIES
@@ -1556,8 +1564,8 @@ class TaskRuntime:
                             "outcome_id": str(outcome.id),
                             "observation_snapshot_ref": snapshot_ref,
                             "observation_hash": observation_hash,
-                            "signal_id": str(observation.signal_triage.signal_id),
-                            "disposition": observation.signal_triage.disposition,
+                            "signal_id": triage_signal_id,
+                            "disposition": triage_disposition,
                             "completed_at": _timestamp(observation.observed_at),
                         }
                         if triage_success
@@ -6270,8 +6278,8 @@ class TaskRuntime:
         if observation.signal_triage is not None:
             payload["signal_triage"] = {
                 "schema_version": observation.signal_triage.schema_version,
-                "signal_id": str(observation.signal_triage.signal_id),
-                "disposition": observation.signal_triage.disposition,
+                "signal_id": triage_signal_id,
+                "disposition": triage_disposition,
                 "thread_id": (
                     str(observation.signal_triage.thread_id)
                     if observation.signal_triage.thread_id is not None
