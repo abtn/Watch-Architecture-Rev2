@@ -156,7 +156,14 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             )
         ).all()
         for table in tables:
-            for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+            for privilege in (
+                    "INSERT",
+                    "UPDATE",
+                    "DELETE",
+                    "TRUNCATE",
+                    "REFERENCES",
+                    "TRIGGER",
+                ):
                 assert connection.scalar(
                     text(
                         "SELECT has_table_privilege(current_user, :table, :privilege)"
@@ -367,6 +374,96 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             text(
                 "SELECT has_any_column_privilege("
                 "current_user, 'public.team_canonical_signals', 'UPDATE')"
+            )
+        ) is False
+
+        expected_disposition_insert_columns = {
+            "id",
+            "team_id",
+            "signal_id",
+            "disposition",
+            "thread_id",
+            "duplicate_of_signal_id",
+            "reason_code",
+            "decided_by_task_id",
+            "identity_version",
+        }
+        disposition_columns = connection.scalars(
+            text(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'signal_dispositions'
+                  AND has_column_privilege(
+                      current_user,
+                      'public.signal_dispositions',
+                      column_name,
+                      'INSERT'
+                  )
+                ORDER BY column_name
+                """
+            )
+        ).all()
+        assert set(disposition_columns) == expected_disposition_insert_columns
+        assert connection.scalar(
+            text(
+                "SELECT has_table_privilege("
+                "current_user, 'public.signal_dispositions', 'INSERT')"
+            )
+        ) is False
+        for privilege in ("UPDATE", "DELETE", "TRUNCATE"):
+            assert connection.scalar(
+                text(
+                    "SELECT has_table_privilege("
+                    "current_user, 'public.signal_dispositions', :privilege)"
+                ),
+                {"privilege": privilege},
+            ) is False
+        assert connection.scalar(
+            text(
+                "SELECT has_any_column_privilege("
+                "current_user, 'public.signal_dispositions', 'UPDATE')"
+            )
+        ) is False
+
+        assert connection.scalar(
+            text(
+                "SELECT has_table_privilege("
+                "'watch_runtime', 'public.signal_dispositions', 'SELECT')"
+            )
+        )
+        for privilege in (
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "TRUNCATE",
+            "REFERENCES",
+            "TRIGGER",
+        ):
+            assert connection.scalar(
+                text(
+                    "SELECT has_table_privilege("
+                    "'watch_runtime', 'public.signal_dispositions', :privilege)"
+                ),
+                {"privilege": privilege},
+            ) is False
+        assert connection.scalar(
+            text(
+                "SELECT has_any_column_privilege("
+                "'watch_runtime', 'public.signal_dispositions', 'INSERT')"
+            )
+        ) is False
+        assert connection.scalar(
+            text(
+                "SELECT has_any_column_privilege("
+                "'watch_runtime', 'public.signal_dispositions', 'UPDATE')"
+            )
+        ) is False
+        assert connection.scalar(
+            text(
+                "SELECT has_any_column_privilege("
+                "'watch_runtime', 'public.signal_dispositions', 'REFERENCES')"
             )
         ) is False
 

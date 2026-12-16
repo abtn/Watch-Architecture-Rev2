@@ -154,6 +154,13 @@ def main() -> int:
                         "first_intake_event_id",
                     ),
                     (
+                        "signal_dispositions",
+                        "INSERT",
+                        "id, team_id, signal_id, disposition, thread_id, "
+                        "duplicate_of_signal_id, reason_code, decided_by_task_id, "
+                        "identity_version",
+                    ),
+                    (
                         "plans",
                         "INSERT",
                         "id, team_id, objective_id, created_by_task_id, "
@@ -322,6 +329,129 @@ def main() -> int:
                         "team_canonical_signals UPDATE grant"
                     )
                 print("TEAM_CANONICAL_SIGNALS_INSERT_PRIVILEGE_PREFLIGHT=PASS")
+
+                expected_disposition_insert_columns = {
+                    "id",
+                    "team_id",
+                    "signal_id",
+                    "disposition",
+                    "thread_id",
+                    "duplicate_of_signal_id",
+                    "reason_code",
+                    "decided_by_task_id",
+                    "identity_version",
+                }
+                cursor.execute(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'signal_dispositions'
+                      AND has_column_privilege(
+                          'watch_test_app',
+                          'public.signal_dispositions',
+                          column_name,
+                          'INSERT'
+                      )
+                    """
+                )
+                actual_disposition_insert_columns = {
+                    row[0] for row in cursor.fetchall()
+                }
+                if (
+                    actual_disposition_insert_columns
+                    != expected_disposition_insert_columns
+                ):
+                    missing = sorted(
+                        expected_disposition_insert_columns
+                        - actual_disposition_insert_columns
+                    )
+                    unexpected = sorted(
+                        actual_disposition_insert_columns
+                        - expected_disposition_insert_columns
+                    )
+                    raise RuntimeError(
+                        "watch_test_app signal_dispositions INSERT privilege "
+                        f"mismatch: missing={missing}; unexpected={unexpected}"
+                    )
+                cursor.execute(
+                    "SELECT has_table_privilege("
+                    "'watch_test_app', 'public.signal_dispositions', 'INSERT')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_test_app has table-level signal_dispositions INSERT"
+                    )
+                for privilege in ("UPDATE", "DELETE", "TRUNCATE"):
+                    cursor.execute(
+                        "SELECT has_table_privilege("
+                        "'watch_test_app', 'public.signal_dispositions', %s)",
+                        (privilege,),
+                    )
+                    if cursor.fetchone()[0]:
+                        raise RuntimeError(
+                            "watch_test_app has unexpected "
+                            f"{privilege} on signal_dispositions"
+                        )
+                cursor.execute(
+                    "SELECT has_any_column_privilege("
+                    "'watch_test_app', 'public.signal_dispositions', 'UPDATE')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_test_app has column-level signal_dispositions UPDATE"
+                    )
+                cursor.execute(
+                    "SELECT has_table_privilege("
+                    "'watch_runtime', 'public.signal_dispositions', 'SELECT')"
+                )
+                if not cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_runtime must retain SELECT on signal_dispositions"
+                    )
+                for privilege in (
+                    "INSERT",
+                    "UPDATE",
+                    "DELETE",
+                    "TRUNCATE",
+                    "REFERENCES",
+                    "TRIGGER",
+                ):
+                    cursor.execute(
+                        "SELECT has_table_privilege("
+                        "'watch_runtime', 'public.signal_dispositions', %s)",
+                        (privilege,),
+                    )
+                    if cursor.fetchone()[0]:
+                        raise RuntimeError(
+                            "watch_runtime has unexpected "
+                            f"{privilege} on signal_dispositions"
+                        )
+                cursor.execute(
+                    "SELECT has_any_column_privilege("
+                    "'watch_runtime', 'public.signal_dispositions', 'INSERT')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_runtime has column-level signal_dispositions INSERT"
+                    )
+                cursor.execute(
+                    "SELECT has_any_column_privilege("
+                    "'watch_runtime', 'public.signal_dispositions', 'UPDATE')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_runtime has column-level signal_dispositions UPDATE"
+                    )
+                cursor.execute(
+                    "SELECT has_any_column_privilege("
+                    "'watch_runtime', 'public.signal_dispositions', 'REFERENCES')"
+                )
+                if cursor.fetchone()[0]:
+                    raise RuntimeError(
+                        "watch_runtime has column-level signal_dispositions REFERENCES"
+                    )
+                print("SIGNAL_DISPOSITIONS_INSERT_PRIVILEGE_PREFLIGHT=PASS")
 
                 cursor.execute(
                     "CREATE SCHEMA watch_test_locks AUTHORIZATION watch_owner"

@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Literal
+from typing import Any, Callable, Literal, Mapping
 from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import func, select
@@ -144,6 +144,7 @@ _SUCCESS_CATEGORIES = (
     | _KNOWLEDGE_LIFECYCLE_SUCCESS_CATEGORIES
     | frozenset({"success_operator_update_committed"})
     | frozenset({"success_update_thread_committed"})
+    | frozenset({"success_signal_triaged"})
     | _CONTROL_TASK_SUCCESS_CATEGORIES
 )
 _RESULT_CATEGORIES = _SUCCESS_CATEGORIES | {"terminal_failure"}
@@ -205,6 +206,19 @@ class SignalEvidence:
 
 
 @dataclass(frozen=True)
+class SignalTriageObservation:
+    """Immutable D5.2 triage result attached to a terminal Task observation."""
+
+    signal_id: UUID
+    disposition: Literal["matched", "duplicate", "deferred"]
+    schema_version: Literal[1] = 1
+    thread_id: UUID | None = None
+    duplicate_of_signal_id: UUID | None = None
+    reason_code: str | None = None
+    explanation: str = ""
+
+
+@dataclass(frozen=True)
 class ThreadResolutionObservation:
     operation: Literal["resolve_thread"]
     thread_id: UUID
@@ -221,7 +235,8 @@ class TerminalObservation:
     task_id: UUID
     attempt: int
     result_category: Literal[
-        "success_signal_created", "success_no_change", "success_evaluation_recorded",
+        "success_signal_created", "success_no_change", "success_signal_triaged",
+        "success_evaluation_recorded",
         "success_evaluation_rejected", "success_learning_change_proposed",
         "success_learning_change_accepted", "success_learning_change_rejected",
         "success_knowledge_reviewed",
@@ -245,6 +260,7 @@ class TerminalObservation:
     knowledge_revalidation_assessment_id: UUID | None = None
     knowledge_lifecycle_assessment_id: UUID | None = None
     resolution: ThreadResolutionObservation | None = None
+    signal_triage: SignalTriageObservation | None = None
 
 
 @dataclass(frozen=True)
@@ -298,6 +314,13 @@ class TaskNotFinalizable(ValueError):
     """Raised when a failure report or finalization request is invalid."""
 
 
+class TriageAssessmentStaleError(TaskNotFinalizable):
+    """The committed assessment no longer describes current matcher inputs."""
+
+    def __init__(self) -> None:
+        super().__init__("assessment_receipt_stale")
+
+
 @dataclass(frozen=True)
 class InterruptedTask:
     """One `running` Task and the latest start of its current attempt.
@@ -342,6 +365,21 @@ def _canonical_retirement_operator_id(
     from core.operator_approval import canonical_operator_identity
 
     return canonical_operator_identity(provenance.issuer, provenance.subject)
+
+
+def _default_triage_explanation(payload: Mapping[str, Any]) -> str:
+    selected = payload.get("selected_result")
+    if not isinstance(selected, Mapping):
+        raise TaskNotFinalizable("triage_assessment_selection_invalid")
+    disposition = selected.get("disposition")
+    if disposition == "matched":
+        return "Matched an eligible active Thread."
+    if disposition == "duplicate":
+        return "Duplicate of the canonical Team Signal."
+    reason = selected.get("reason_code")
+    if isinstance(reason, str) and reason:
+        return f"Triage deferred: {reason}."
+    raise TaskNotFinalizable("triage_assessment_selection_invalid")
 
 
 class TaskRuntime:
@@ -414,9 +452,201 @@ class TaskRuntime:
             )
         )
 
+    def execute_triage_signal(
+        self,
+        task_id: UUID,
+        *,
+        expected_embedding_space_key: str | None = None,
+        explanation_builder: Callable[[Mapping[str, Any]], str] | None = None,
+    ) -> FinalizationResult:
+        """Run Transaction 1 once, then finalize or replay its durable receipt."""
+        from core.triage_receipt import (
+            TriageIncomingProjectionUnavailable,
+            TriageReceiptError,
+            _validate_task,
+            record_triage_assessment_receipt,
+        )
+
+        with self._session_factory() as session:
+            task = session.get(Task, task_id)
+            if task is None:
+                raise TaskNotFound(f"Task {task_id} does not exist")
+            if task.task_type != "triage_signal":
+                raise TaskNotEligible("unsupported_task_type")
+            if task.status == "done":
+                prior = self._prior_terminal(session, task.id)
+                if (
+                    prior is None
+                    or prior.observation_snapshot_ref is None
+                    or prior.observed_at is None
+                    or self._snapshot_store is None
+                ):
+                    raise TaskNotFinalizable("recorded_triage_outcome_corrupt")
+                try:
+                    snapshot = json.loads(
+                        self._snapshot_store.read(
+                            prior.observation_snapshot_ref
+                        ).decode("utf-8")
+                    )
+                    nested = snapshot["signal_triage"]
+                    triage = SignalTriageObservation(
+                        schema_version=nested["schema_version"],
+                        signal_id=UUID(nested["signal_id"]),
+                        disposition=nested["disposition"],
+                        thread_id=(
+                            UUID(nested["thread_id"])
+                            if nested["thread_id"] is not None
+                            else None
+                        ),
+                        duplicate_of_signal_id=(
+                            UUID(nested["duplicate_of_signal_id"])
+                            if nested["duplicate_of_signal_id"] is not None
+                            else None
+                        ),
+                        reason_code=nested["reason_code"],
+                        explanation=nested["explanation"],
+                    )
+                    replay_observation = TerminalObservation(
+                        task_id=task.id,
+                        attempt=task.attempt_count,
+                        result_category="success_signal_triaged",
+                        observed_at=prior.observed_at,
+                        signal_triage=triage,
+                    )
+                except (KeyError, TypeError, ValueError, UnicodeDecodeError) as error:
+                    raise TaskNotFinalizable(
+                        "recorded_triage_observation_corrupt"
+                    ) from error
+            else:
+                if task.status != "running":
+                    raise TaskNotEligible("triage_task_not_running")
+                if (
+                    type(task.attempt_count) is not int
+                    or task.attempt_count < 1
+                ):
+                    raise TaskNotFinalizable("triage_task_attempt_invalid")
+                _validate_task(task, task.id, task.attempt_count)
+                replay_observation = None
+                attempt = task.attempt_count
+
+        if replay_observation is not None:
+            return self.finalize(replay_observation)
+
+        try:
+            assessment = record_triage_assessment_receipt(
+                self._session_factory,
+                task_id=task_id,
+                attempt=attempt,
+                expected_embedding_space_key=expected_embedding_space_key,
+            )
+        except TriageIncomingProjectionUnavailable as error:
+            failure = self.report_failure(
+                FailureObservation(
+                    task_id=task_id,
+                    attempt=attempt,
+                    observed_at=datetime.now(timezone.utc),
+                    reason=error.reason,
+                    retryable=False,
+                )
+            )
+            if failure.terminal is None:
+                raise TaskNotFinalizable("triage_failure_finalization_missing")
+            return failure.terminal
+        except TriageReceiptError as error:
+            failure = self.report_failure(
+                FailureObservation(
+                    task_id=task_id,
+                    attempt=attempt,
+                    observed_at=datetime.now(timezone.utc),
+                    reason=error.reason,
+                    retryable=False,
+                )
+            )
+            if failure.terminal is None:
+                raise TaskNotFinalizable("triage_failure_finalization_missing")
+            return failure.terminal
+
+        if assessment.outcome == "pins_superseded":
+            failure = self.report_failure(
+                FailureObservation(
+                    task_id=task_id,
+                    attempt=attempt,
+                    observed_at=datetime.now(timezone.utc),
+                    reason="matching_pins_superseded",
+                    retryable=False,
+                )
+            )
+            if failure.terminal is None:
+                raise TaskNotFinalizable("triage_failure_finalization_missing")
+            return failure.terminal
+        if assessment.payload is None:
+            raise TaskNotFinalizable("triage_assessment_payload_missing")
+
+        selected = assessment.payload["selected_result"]
+        builder = explanation_builder or _default_triage_explanation
+        explanation = builder(assessment.payload)
+        observation = TerminalObservation(
+            task_id=task_id,
+            attempt=attempt,
+            result_category="success_signal_triaged",
+            observed_at=datetime.now(timezone.utc),
+            signal_triage=SignalTriageObservation(
+                schema_version=1,
+                signal_id=UUID(assessment.payload["signal_id"]),
+                disposition=selected["disposition"],
+                thread_id=(
+                    UUID(selected["thread_id"])
+                    if selected["thread_id"] is not None
+                    else None
+                ),
+                duplicate_of_signal_id=(
+                    UUID(selected["duplicate_of_signal_id"])
+                    if selected["duplicate_of_signal_id"] is not None
+                    else None
+                ),
+                reason_code=selected["reason_code"],
+                explanation=explanation,
+            ),
+        )
+        try:
+            return self.finalize(observation)
+        except TriageAssessmentStaleError:
+            failure = self.report_failure(
+                FailureObservation(
+                    task_id=task_id,
+                    attempt=attempt,
+                    observed_at=datetime.now(timezone.utc),
+                    reason="assessment_receipt_stale",
+                    retryable=False,
+                )
+            )
+            if failure.terminal is None:
+                raise TaskNotFinalizable("triage_stale_failure_finalization_missing")
+            return failure.terminal
+        except TriageReceiptError as error:
+            failure = self.report_failure(
+                FailureObservation(
+                    task_id=task_id,
+                    attempt=attempt,
+                    observed_at=datetime.now(timezone.utc),
+                    reason=error.reason,
+                    retryable=False,
+                )
+            )
+            if failure.terminal is None:
+                raise TaskNotFinalizable("triage_failure_finalization_missing")
+            return failure.terminal
+
     def admit(self, task_id: UUID) -> AdmissionResult:
         with self._session_factory.begin() as session:
-            task = ObjectiveService._lock_task(session, task_id)
+            task_type = session.scalar(select(Task.task_type).where(Task.id == task_id))
+            if task_type is None:
+                raise TaskNotFound(f"Task {task_id} does not exist")
+            task: Task | None
+            if task_type == "triage_signal":
+                task = CanonicalLockCoordinator(session).lock_task(task_id)
+            else:
+                task = ObjectiveService._lock_task(session, task_id)
             if task is None:
                 raise TaskNotFound(f"Task {task_id} does not exist")
 
@@ -431,7 +661,11 @@ class TaskRuntime:
                 raise TaskNotEligible("task_attempts_exhausted")
 
             operator_team: Team | None = None
-            if task.task_type == _OPERATOR_TASK_TYPE:
+            if task.task_type == "triage_signal":
+                operator_team = self._validate_triage_task_admission(
+                    session, task
+                )
+            elif task.task_type == _OPERATOR_TASK_TYPE:
                 operator_team = self._validate_operator_admission(
                     session,
                     task,
@@ -683,6 +917,66 @@ class TaskRuntime:
                 admission_time,
                 admitted_monotonic,
             )
+
+    @staticmethod
+    def _validate_triage_task_admission(session: Session, task: Task) -> Team:
+        """Validate the immutable D2 triage request before starting an attempt."""
+        from core.triage_creation import TRIAGE_TASK_TYPE
+        from core.triage_identity import (
+            TRIAGE_IDENTITY_VERSION,
+            canonical_triage_task_id,
+        )
+        from core.triage_receipt import (
+            TriageReceiptError,
+            _require_intake_witness,
+            _validate_request_event,
+            _validate_team_policy,
+        )
+
+        budget = task.budget
+        if (
+            task.task_type != TRIAGE_TASK_TYPE
+            or task.signal_id is None
+            or task.identity_version != TRIAGE_IDENTITY_VERSION
+            or canonical_triage_task_id(task.team_id, task.signal_id) != task.id
+            or task.allowed_writes != []
+            or task.max_attempts != 3
+            or type(task.max_attempts) is not int
+            or task.objective_id is not None
+            or task.plan_id is not None
+            or task.plan_action_id is not None
+            or task.completed_at is not None
+            or not isinstance(budget, dict)
+            or set(budget)
+            != {"max_tool_calls", "max_cost_usd", "deadline_seconds"}
+            or type(budget.get("max_tool_calls")) is not int
+            or budget.get("max_tool_calls") != 0
+            or type(budget.get("max_cost_usd")) is not float
+            or budget.get("max_cost_usd") != 0.0
+            or type(budget.get("deadline_seconds")) is not int
+            or budget.get("deadline_seconds") != 60
+            or type(task.policy_version) is not int
+            or task.policy_version <= 0
+        ):
+            raise TaskNotEligible("triage_task_envelope_invalid")
+
+        try:
+            request, signal = _validate_request_event(session, task)
+            team = CanonicalLockCoordinator(session).lock_team(task.team_id)
+            if team.status != "active":
+                raise TaskNotEligible("triage_team_not_active")
+            _validate_team_policy(session, team, signal, task, request)
+            _require_intake_witness(
+                session,
+                team_id=team.id,
+                signal=signal,
+                as_of=request.task_as_of,
+            )
+            return team
+        except TaskNotFinalizable as error:
+            raise TaskNotEligible(str(error)) from error
+        except TriageReceiptError as error:
+            raise TaskNotEligible(error.reason) from error
 
     @staticmethod
     def _validate_operator_admission(
@@ -945,7 +1239,23 @@ class TaskRuntime:
         snapshot_ref, observation_hash = self._store_snapshot(content)
 
         with self._session_factory.begin() as session:
-            task = ObjectiveService._lock_task(session, observation.task_id)
+            triage_success = (
+                observation.result_category == "success_signal_triaged"
+            )
+            task: Task | None
+            if triage_success:
+                try:
+                    task = CanonicalLockCoordinator(session).lock_task(
+                        observation.task_id
+                    )
+                except LockAcquisitionError as error:
+                    if str(error) == "task_not_found":
+                        raise TaskNotFound(
+                            f"Task {observation.task_id} does not exist"
+                        ) from error
+                    raise TaskNotFinalizable(str(error)) from error
+            else:
+                task = ObjectiveService._lock_task(session, observation.task_id)
             if task is None:
                 raise TaskNotFound(f"Task {observation.task_id} does not exist")
 
@@ -1092,6 +1402,14 @@ class TaskRuntime:
                 self._validate_update_thread_result(
                     session, task, observation
                 )
+            if triage_success and task.task_type != "triage_signal":
+                raise TaskNotFinalizable("triage_result_wrong_task_type")
+            if (
+                task.task_type == "triage_signal"
+                and observation.result_category in _SUCCESS_CATEGORIES
+                and not triage_success
+            ):
+                raise TaskNotFinalizable("triage_task_requires_triage_result")
 
             prior = self._prior_terminal(session, task.id)
             if prior is not None:
@@ -1108,6 +1426,15 @@ class TaskRuntime:
                 raise TaskNotFinalizable("task_not_running")
             if observation.attempt != task.attempt_count:
                 raise TaskNotFinalizable("stale_attempt")
+            if triage_success:
+                from core.triage_finalizer import finalize_triage_in_session
+
+                finalize_triage_in_session(
+                    session,
+                    coordinator=CanonicalLockCoordinator(session),
+                    task=task,
+                    observation=observation,
+                )
             if observation.result_category == "success_knowledge_reviewed":
                 review_event = self._commit_due_knowledge_reviews(
                     session, task, observation
@@ -1206,6 +1533,14 @@ class TaskRuntime:
             )
             session.add(outcome)
 
+            triage_signal_id: str | None = None
+            triage_disposition: str | None = None
+            if triage_success:
+                triage_observation = observation.signal_triage
+                if triage_observation is None:
+                    raise TaskNotFinalizable("triage_observation_missing")
+                triage_signal_id = str(triage_observation.signal_id)
+                triage_disposition = triage_observation.disposition
             event_types = (
                 ("task_completed",)
                 if observation.result_category in _SUCCESS_CATEGORIES
@@ -1218,19 +1553,35 @@ class TaskRuntime:
                     session,
                     task.id,
                     event_type,
-                    {
-                        "from_status": "running",
-                        "to_status": (
-                            "done"
-                            if observation.result_category in _SUCCESS_CATEGORIES
-                            else "failed"
-                        ),
-                        "attempt_count": task.attempt_count,
-                        "result_category": observation.result_category,
-                        "failure_reason": observation.failure_reason,
-                        "outcome_id": str(outcome.id),
-                        "observation_snapshot_ref": snapshot_ref,
-                        "observation_hash": observation_hash,
+                    (
+                        {
+                            "schema_version": 1,
+                            "from_status": "running",
+                            "to_status": "done",
+                            "attempt_count": observation.attempt,
+                            "result_category": "success_signal_triaged",
+                            "failure_reason": None,
+                            "outcome_id": str(outcome.id),
+                            "observation_snapshot_ref": snapshot_ref,
+                            "observation_hash": observation_hash,
+                            "signal_id": triage_signal_id,
+                            "disposition": triage_disposition,
+                            "completed_at": _timestamp(observation.observed_at),
+                        }
+                        if triage_success
+                        else {
+                            "from_status": "running",
+                            "to_status": (
+                                "done"
+                                if observation.result_category in _SUCCESS_CATEGORIES
+                                else "failed"
+                            ),
+                            "attempt_count": task.attempt_count,
+                            "result_category": observation.result_category,
+                            "failure_reason": observation.failure_reason,
+                            "outcome_id": str(outcome.id),
+                            "observation_snapshot_ref": snapshot_ref,
+                            "observation_hash": observation_hash,
                         **(
                             {"evaluation_id": str(observation.evaluation_id)}
                             if observation.evaluation_id is not None
@@ -1286,7 +1637,8 @@ class TaskRuntime:
                             if observation.knowledge_lifecycle_assessment_id is not None
                             else {}
                         ),
-                    },
+                        }
+                    ),
                 )
                 for event_type in event_types
             ]
@@ -1647,6 +1999,7 @@ class TaskRuntime:
         the discovery/decision transaction.
         """
         recovered_observation: TerminalObservation | None = None
+        resume_triage = False
         with self._session_factory.begin() as session:
             try:
                 task = CanonicalLockCoordinator(session).lock_task(
@@ -1673,6 +2026,16 @@ class TaskRuntime:
             if task.task_type == _OPERATOR_TASK_TYPE:
                 recovered_observation = (
                     self._committed_operator_decision_observation(session, task)
+                )
+            elif task.task_type == "triage_signal":
+                resume_triage = (
+                    session.scalar(
+                        select(Event.id).where(
+                            Event.task_id == task.id,
+                            Event.type == "triage_signal_assessed",
+                        ).limit(1)
+                    )
+                    is not None
                 )
             elif task.task_type == "update_thread":
                 from core.world_memory import WorldMemoryCommitService
@@ -1721,6 +2084,7 @@ class TaskRuntime:
 
             if (
                 recovered_observation is None
+                and not resume_triage
                 and task.attempt_count < task.max_attempts
             ):
                 disposition = self._retry_disposition(
@@ -1756,6 +2120,10 @@ class TaskRuntime:
                 )
             attempt = task.attempt_count
             observed_at = started_at
+
+        if resume_triage:
+            result = self.execute_triage_signal(candidate.task_id)
+            return "failed" if result.status == "failed" else "completed"
 
         if recovered_observation is not None:
             try:
@@ -2813,7 +3181,9 @@ class TaskRuntime:
                     attempt=task.attempt_count,
                     result_category="terminal_failure",
                     observed_at=started_at,
-                    failure_reason="knowledge_revalidation_learning_change_not_proposed",
+                    failure_reason=(
+                        "knowledge_revalidation_learning_change_not_proposed"
+                    ),
                 )
             try:
                 self._validate_knowledge_revalidation_task_request(
@@ -5637,6 +6007,71 @@ class TaskRuntime:
     def _validate_observation(observation: TerminalObservation) -> None:
         if observation.result_category not in _RESULT_CATEGORIES:
             raise TaskNotFinalizable("invalid_result_category")
+        triage = observation.signal_triage
+        if observation.result_category == "success_signal_triaged":
+            deferred_reasons = {
+                "no_eligible_thread",
+                "ambiguous_thread_match",
+                "insufficient_evidence",
+                "no_compatible_evidence",
+                "evidence_limit_exceeded",
+                "dormant_thread_requires_reactivation",
+            }
+            if (
+                not isinstance(triage, SignalTriageObservation)
+                or type(triage.schema_version) is not int
+                or triage.schema_version != 1
+                or not isinstance(observation.task_id, UUID)
+                or not isinstance(triage.signal_id, UUID)
+                or type(observation.attempt) is not int
+                or not isinstance(triage.disposition, str)
+                or triage.disposition not in {"matched", "duplicate", "deferred"}
+                or not isinstance(triage.explanation, str)
+                or not triage.explanation.strip()
+                or observation.signals != ()
+                or observation.evaluation_id is not None
+                or observation.learning_change_id is not None
+                or observation.strategy_event_id is not None
+                or observation.plan_id is not None
+                or observation.plan_event_id is not None
+                or observation.knowledge_quality_assessment_id is not None
+                or observation.knowledge_revalidation_assessment_id is not None
+                or observation.knowledge_lifecycle_assessment_id is not None
+                or observation.resolution is not None
+                or observation.failure_reason is not None
+            ):
+                raise TaskNotFinalizable("invalid_signal_triage_observation")
+            if triage.disposition == "matched":
+                valid_matrix = (
+                    isinstance(triage.thread_id, UUID)
+                    and triage.duplicate_of_signal_id is None
+                    and triage.reason_code is None
+                )
+            elif triage.disposition == "duplicate":
+                valid_matrix = (
+                    triage.thread_id is None
+                    and isinstance(triage.duplicate_of_signal_id, UUID)
+                    and triage.duplicate_of_signal_id != triage.signal_id
+                    and triage.reason_code is None
+                )
+            else:
+                valid_matrix = (
+                    triage.thread_id is None
+                    and triage.duplicate_of_signal_id is None
+                    and isinstance(triage.reason_code, str)
+                    and triage.reason_code in deferred_reasons
+                )
+            if not valid_matrix:
+                raise TaskNotFinalizable("invalid_signal_triage_reference_matrix")
+            if observation.observed_at.tzinfo is None or (
+                observation.observed_at.utcoffset() is None
+            ):
+                raise TaskNotFinalizable("observed_at_not_timezone_aware")
+            if isinstance(observation.attempt, bool) or observation.attempt < 1:
+                raise TaskNotFinalizable("invalid_attempt")
+            return
+        if triage is not None:
+            raise TaskNotFinalizable("signal_triage_not_allowed")
         if observation.observed_at.tzinfo is None or (
             observation.observed_at.utcoffset() is None
         ):
@@ -5840,6 +6275,24 @@ class TaskRuntime:
             payload["knowledge_lifecycle_assessment_id"] = str(
                 observation.knowledge_lifecycle_assessment_id
             )
+        if observation.signal_triage is not None:
+            payload["signal_triage"] = {
+                "schema_version": observation.signal_triage.schema_version,
+                "signal_id": str(observation.signal_triage.signal_id),
+                "disposition": observation.signal_triage.disposition,
+                "thread_id": (
+                    str(observation.signal_triage.thread_id)
+                    if observation.signal_triage.thread_id is not None
+                    else None
+                ),
+                "duplicate_of_signal_id": (
+                    str(observation.signal_triage.duplicate_of_signal_id)
+                    if observation.signal_triage.duplicate_of_signal_id is not None
+                    else None
+                ),
+                "reason_code": observation.signal_triage.reason_code,
+                "explanation": observation.signal_triage.explanation,
+            }
         if observation.resolution is not None:
             payload["resolution"] = {
                 "operation": observation.resolution.operation,
@@ -5901,6 +6354,20 @@ class TaskRuntime:
         observation: TerminalObservation,
     ) -> FinalizationResult:
         """Return the committed terminal result, or reject a conflict."""
+        if (
+            task.task_type == "triage_signal"
+            and observation.result_category == "success_signal_triaged"
+        ):
+            from core.triage_finalizer import validate_triage_replay
+
+            return validate_triage_replay(
+                session,
+                task=task,
+                prior=prior,
+                payload=payload,
+                observation=observation,
+                snapshot_store=self._snapshot_store,
+            )
         if prior.observation_snapshot_ref is None:
             raise TaskNotFinalizable("recorded_terminal_outcome_corrupt")
         stored = self._snapshot_store.read(prior.observation_snapshot_ref)  # type: ignore[union-attr]  # noqa: E501
