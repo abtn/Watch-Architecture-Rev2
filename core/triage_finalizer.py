@@ -22,7 +22,6 @@ from core.models import (
     TeamCanonicalSignal,
     Thread,
 )
-from core.state_assessment import _canonical_json
 from core.triage_identity import (
     TRIAGE_IDENTITY_VERSION,
     canonical_triage_task_id,
@@ -33,6 +32,12 @@ from core.triage_matcher import (
     candidate_profile_fingerprint,
     signal_projection_fingerprint,
 )
+
+
+def _canonical_snapshot_json(payload: Mapping[str, Any]) -> str:
+    from core.state_assessment import _canonical_json
+
+    return _canonical_json(payload)
 
 
 def _triage_receipt_api():
@@ -198,7 +203,9 @@ def _incomplete_overflow_still_holds(
     reason = scan.get("reason")
     if reason == "candidate_profile_payload_bound_exceeded":
         try:
-            threads = _triage_receipt_api()._candidate_threads(session, team, task_as_of)
+            threads = _triage_receipt_api()._candidate_threads(
+                session, team, task_as_of
+            )
             _triage_receipt_api()._discover_candidate_rows(
                 session, team=team, threads=threads, as_of=task_as_of
             )
@@ -207,7 +214,9 @@ def _incomplete_overflow_still_holds(
         return False
     if reason == "evidence_payload_bound_exceeded":
         try:
-            threads = _triage_receipt_api()._candidate_threads(session, team, task_as_of)
+            threads = _triage_receipt_api()._candidate_threads(
+                session, team, task_as_of
+            )
             hypotheses = _triage_receipt_api()._discover_candidate_rows(
                 session, team=team, threads=threads, as_of=task_as_of
             )
@@ -266,7 +275,9 @@ def finalize_triage_in_session(
 
     team = coordinator.lock_team(task.team_id)
     try:
-        _triage_receipt_api()._validate_team_policy(session, team, signal, task, request)
+        _triage_receipt_api()._validate_team_policy(
+            session, team, signal, task, request
+        )
     except _triage_receipt_api().TriageReceiptError as error:
         if error.reason in {
             "triage_team_not_active",
@@ -411,7 +422,9 @@ def finalize_triage_in_session(
             ):
                 _stale()
 
-            locked_signals = _triage_receipt_api()._lock_signals(session, recorded_signals)
+            locked_signals = _triage_receipt_api()._lock_signals(
+                session, recorded_signals
+            )
             if signal.id not in locked_signals:
                 _stale()
             for row in locked_signals.values():
@@ -497,7 +510,7 @@ def validate_triage_replay(
     if snapshot_store is None or prior.observation_snapshot_ref is None:
         _not_finalizable("recorded_triage_outcome_corrupt")
     stored = snapshot_store.read(prior.observation_snapshot_ref)
-    expected_bytes = _canonical_json(payload).encode("utf-8")
+    expected_bytes = _canonical_snapshot_json(payload).encode("utf-8")
     expected_ref, expected_hash = snapshot_store.put(expected_bytes)
     if stored != expected_bytes or prior.observation_snapshot_ref != expected_ref:
         _not_finalizable("task_outcome_conflict")

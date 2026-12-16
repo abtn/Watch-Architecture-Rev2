@@ -41,7 +41,6 @@ from core.task_runtime import (
 )
 from core.triage_receipt import record_triage_assessment_receipt
 
-
 pytestmark = pytest.mark.isolated_db
 
 
