@@ -1,0 +1,622 @@
+"""RW4-3 Transaction 2 triage finalization and immutable replay checks."""
+
+from __future__ import annotations
+
+from typing import Any, Mapping, NoReturn
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from core.database_locking import CanonicalLockCoordinator
+from core.models import (
+    Event,
+    EvidenceLink,
+    Hypothesis,
+    KnowledgeChunk,
+    Outcome,
+    Signal,
+    SignalDisposition,
+    Task,
+    Team,
+    TeamCanonicalSignal,
+    Thread,
+)
+from core.state_assessment import _canonical_json
+from core.triage_identity import (
+    TRIAGE_IDENTITY_VERSION,
+    canonical_triage_task_id,
+)
+from core.triage_matcher import (
+    MAX_CHUNKS_PER_SIGNAL,
+    MAX_CANDIDATE_THREADS,
+    candidate_profile_fingerprint,
+    signal_projection_fingerprint,
+)
+from core.triage_receipt import (
+    TriageReceiptError,
+    _candidate_profile,
+    _candidate_threads,
+    _discover_candidate_rows,
+    _discover_evidence_links,
+    _existing_receipt,
+    _evidence_signal_bound_exceeded,
+    _load_projection,
+    _lock_signals,
+    _require_intake_witness,
+    _validate_and_group_evidence,
+    _validate_request_event,
+    _validate_task,
+    _validate_team_policy,
+)
+
+
+def _not_finalizable(reason: str) -> NoReturn:
+    from core.task_runtime import TaskNotFinalizable
+
+    raise TaskNotFinalizable(reason)
+
+
+def _stale() -> NoReturn:
+    from core.task_runtime import TriageAssessmentStaleError
+
+    raise TriageAssessmentStaleError()
+
+
+def _validate_task_identity(task: Task, attempt: int, *, done: bool = False) -> None:
+    expected_status = "done" if done else "running"
+    budget = task.budget
+    valid_budget = (
+        isinstance(budget, dict)
+        and set(budget) == {"max_tool_calls", "max_cost_usd", "deadline_seconds"}
+        and type(budget.get("max_tool_calls")) is int
+        and budget.get("max_tool_calls") == 0
+        and type(budget.get("max_cost_usd")) is float
+        and budget.get("max_cost_usd") == 0.0
+        and type(budget.get("deadline_seconds")) is int
+        and budget.get("deadline_seconds") == 60
+    )
+    if (
+        task.task_type != "triage_signal"
+        or task.status != expected_status
+        or type(task.attempt_count) is not int
+        or task.attempt_count != attempt
+        or task.signal_id is None
+        or task.identity_version != TRIAGE_IDENTITY_VERSION
+        or task.allowed_writes != []
+        or task.max_attempts != 3
+        or type(task.max_attempts) is not int
+        or task.objective_id is not None
+        or task.plan_id is not None
+        or task.plan_action_id is not None
+        or (task.completed_at is not None and not done)
+        or not valid_budget
+        or canonical_triage_task_id(task.team_id, task.signal_id) != task.id
+    ):
+        _not_finalizable("triage_task_identity_or_attempt_invalid")
+    if type(task.policy_version) is not int or task.policy_version <= 0:
+        _not_finalizable("triage_task_policy_version_invalid")
+
+
+def _selected_matches_observation(
+    selected: Mapping[str, Any], signal_triage: Any
+) -> bool:
+    return (
+        getattr(signal_triage, "signal_id", None) is not None
+        and selected.get("disposition") == getattr(signal_triage, "disposition", None)
+        and selected.get("thread_id")
+        == (
+            str(signal_triage.thread_id)
+            if getattr(signal_triage, "thread_id", None) is not None
+            else None
+        )
+        and selected.get("duplicate_of_signal_id")
+        == (
+            str(signal_triage.duplicate_of_signal_id)
+            if getattr(signal_triage, "duplicate_of_signal_id", None) is not None
+            else None
+        )
+        and selected.get("reason_code") == getattr(signal_triage, "reason_code", None)
+        and selected.get("signal_id", str(signal_triage.signal_id))
+        == str(signal_triage.signal_id)
+    )
+
+
+def _canonical_association(
+    session: Session, team: Team, signal: Signal
+) -> TeamCanonicalSignal:
+    canonical = session.scalar(
+        select(TeamCanonicalSignal).where(
+            TeamCanonicalSignal.team_id == team.id,
+            TeamCanonicalSignal.content_hash == signal.content_hash,
+        )
+    )
+    if canonical is None:
+        _not_finalizable("triage_team_canonical_signal_association_missing")
+    return canonical
+
+
+def _current_membership(
+    session: Session, *, team: Team, task_as_of: Any, incoming_signal_id: UUID
+) -> tuple[list[Thread], list[Hypothesis], list[EvidenceLink], list[UUID]]:
+    threads = _candidate_threads(session, team, task_as_of)
+    hypotheses = _discover_candidate_rows(
+        session, team=team, threads=threads, as_of=task_as_of
+    )
+    links = _discover_evidence_links(
+        session, team=team, hypotheses=hypotheses, as_of=task_as_of
+    )
+    eligible = [
+        link
+        for link in links
+        if link.snapshot_ref is not None
+        and link.snapshot_hash is not None
+        and link.signal_id is not None
+        and link.hypothesis_id is not None
+    ]
+    signal_ids = sorted(
+        {incoming_signal_id, *(link.signal_id for link in eligible)}
+    )
+    return threads, hypotheses, links, signal_ids
+
+
+def _recorded_membership(payload: Mapping[str, Any]) -> tuple[list[UUID], list[UUID]]:
+    try:
+        thread_ids = sorted(
+            UUID(item["thread_id"]) for item in payload["candidate_profiles"]
+        )
+        hypothesis_ids = sorted(
+            UUID(hypothesis["hypothesis_id"])
+            for profile in payload["candidate_profiles"]
+            for hypothesis in profile["hypotheses"]
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        _not_finalizable("triage_receipt_candidate_membership_corrupt")
+        raise AssertionError from error
+    if len(set(thread_ids)) != len(thread_ids) or len(set(hypothesis_ids)) != len(
+        hypothesis_ids
+    ):
+        _not_finalizable("triage_receipt_candidate_membership_corrupt")
+    return thread_ids, hypothesis_ids
+
+
+def _incomplete_overflow_still_holds(
+    session: Session,
+    *,
+    payload: Mapping[str, Any],
+    team: Team,
+    task_as_of: Any,
+    signal_id: UUID,
+) -> bool:
+    scan = payload.get("candidate_scan")
+    if not isinstance(scan, dict):
+        return False
+    selected = payload.get("selected_result")
+    if (
+        isinstance(selected, dict)
+        and selected.get("disposition") == "deferred"
+        and selected.get("reason_code") == "no_eligible_thread"
+    ):
+        return not _candidate_threads(session, team, task_as_of)
+    candidate_lower_bound = scan.get("candidate_count_lower_bound")
+    if (
+        type(candidate_lower_bound) is int
+        and candidate_lower_bound > MAX_CANDIDATE_THREADS
+    ):
+        current = _candidate_threads(session, team, task_as_of)
+        return len(current) > MAX_CANDIDATE_THREADS
+    reason = scan.get("reason")
+    if reason == "candidate_profile_payload_bound_exceeded":
+        try:
+            threads = _candidate_threads(session, team, task_as_of)
+            _discover_candidate_rows(
+                session, team=team, threads=threads, as_of=task_as_of
+            )
+        except TriageReceiptError:
+            return True
+        return False
+    if reason == "evidence_payload_bound_exceeded":
+        try:
+            threads = _candidate_threads(session, team, task_as_of)
+            hypotheses = _discover_candidate_rows(
+                session, team=team, threads=threads, as_of=task_as_of
+            )
+            _discover_evidence_links(
+                session, team=team, hypotheses=hypotheses, as_of=task_as_of
+            )
+        except TriageReceiptError:
+            return True
+        return False
+    if reason == "chunk_count_bound_exceeded":
+        ids = [UUID(value) for value in payload["consulted_signal_ids"]]
+        counts = session.execute(
+            select(KnowledgeChunk.signal_id, func.count(KnowledgeChunk.id))
+            .where(
+                KnowledgeChunk.signal_id.in_(ids),
+                KnowledgeChunk.embedding_space_key == payload["embedding_space_key"],
+                KnowledgeChunk.chunking_version == payload["chunking_version"],
+            )
+            .group_by(KnowledgeChunk.signal_id)
+        ).all()
+        return any(count > MAX_CHUNKS_PER_SIGNAL for _, count in counts)
+    evidence_lower_bound = scan.get("evidence_signal_count_lower_bound")
+    if type(evidence_lower_bound) is int:
+        threads = _candidate_threads(session, team, task_as_of)
+        hypotheses = _discover_candidate_rows(
+            session, team=team, threads=threads, as_of=task_as_of
+        )
+        exceeded, _ = _evidence_signal_bound_exceeded(
+            session, team=team, hypotheses=hypotheses, as_of=task_as_of
+        )
+        return exceeded
+    # A compacted receipt has no retained evidence from which its size cause
+    # can be reconstructed safely. Fail closed rather than bless an unknown
+    # incomplete assessment.
+    return False
+
+
+def finalize_triage_in_session(
+    session: Session,
+    *,
+    coordinator: CanonicalLockCoordinator,
+    task: Task,
+    observation: Any,
+) -> SignalDisposition:
+    """Validate a committed receipt and stage its disposition in Transaction 2."""
+    from core.task_runtime import TaskNotFinalizable
+
+    _validate_task(task, task.id, observation.attempt)
+    request, signal = _validate_request_event(session, task)
+    receipt_result = _existing_receipt(
+        session, task=task, signal=signal, request=request
+    )
+    if receipt_result is None or receipt_result.payload is None:
+        raise TaskNotFinalizable("triage_assessment_receipt_missing")
+    receipt = receipt_result.payload
+
+    team = coordinator.lock_team(task.team_id)
+    try:
+        _validate_team_policy(session, team, signal, task, request)
+    except TriageReceiptError as error:
+        if error.reason in {
+            "triage_team_not_active",
+            "triage_team_policy_missing",
+            "triage_team_policy_version_superseded",
+            "triage_signal_source_not_in_greatest_team_policy",
+            "triage_signal_team_domain_mismatch",
+        }:
+            _stale()
+        raise
+    _require_intake_witness(
+        session, team_id=team.id, signal=signal, as_of=request.task_as_of
+    )
+    canonical = _canonical_association(session, team, signal)
+    selected = receipt["selected_result"]
+    if (
+        observation.signal_triage.signal_id != signal.id
+        or not _selected_matches_observation(selected, observation.signal_triage)
+    ):
+        raise TaskNotFinalizable("triage_observation_receipt_mismatch")
+
+    if selected["disposition"] == "duplicate":
+        canonical_id = UUID(selected["duplicate_of_signal_id"])
+        if canonical.canonical_signal_id != canonical_id or canonical_id == signal.id:
+            _stale()
+        locked = _lock_signals(session, [signal.id, canonical_id])
+        incoming = locked[signal.id]
+        winner = locked[canonical_id]
+        for row in (incoming, winner):
+            if row.domain != team.domain or row.content_hash != signal.content_hash:
+                _stale()
+            _require_intake_witness(
+                session, team_id=team.id, signal=row, as_of=request.task_as_of
+            )
+        if (
+            incoming.snapshot_ref != signal.snapshot_ref
+            or incoming.content_hash != signal.content_hash
+        ):
+            _stale()
+    else:
+        if canonical.canonical_signal_id != signal.id:
+            _stale()
+        scan = receipt.get("candidate_scan")
+        if not isinstance(scan, dict):
+            raise TaskNotFinalizable("triage_receipt_candidate_scan_invalid")
+        if scan.get("complete") is False:
+            locked = _lock_signals(session, [signal.id])
+            incoming = locked[signal.id]
+            if (
+                incoming.snapshot_ref != signal.snapshot_ref
+                or incoming.content_hash != signal.content_hash
+                or incoming.domain != team.domain
+            ):
+                _stale()
+            _require_intake_witness(
+                session, team_id=team.id, signal=incoming, as_of=request.task_as_of
+            )
+            if not _incomplete_overflow_still_holds(
+                session,
+                payload=receipt,
+                team=team,
+                task_as_of=request.task_as_of,
+                signal_id=signal.id,
+            ):
+                _stale()
+        elif scan.get("complete") is True:
+            try:
+                threads, hypotheses, links, consulted_ids = _current_membership(
+                    session,
+                    team=team,
+                    task_as_of=request.task_as_of,
+                    incoming_signal_id=signal.id,
+                )
+            except TriageReceiptError:
+                _stale()
+            recorded_threads, recorded_hypotheses = _recorded_membership(receipt)
+            recorded_signals = [
+                UUID(value) for value in receipt["consulted_signal_ids"]
+            ]
+            if (
+                [row.id for row in threads] != recorded_threads
+                or [row.id for row in hypotheses] != recorded_hypotheses
+                or consulted_ids != recorded_signals
+            ):
+                _stale()
+
+            locked_threads = list(
+                coordinator.lock_threads(recorded_threads)
+            )
+            locked_hypotheses = list(
+                coordinator.lock_hypotheses(recorded_hypotheses)
+            )
+            # Re-read links after the child locks; a membership change here is
+            # still rejected before any parent Signal lock or projection read.
+            try:
+                links = _discover_evidence_links(
+                    session,
+                    team=team,
+                    hypotheses=locked_hypotheses,
+                    as_of=request.task_as_of,
+                )
+            except TriageReceiptError:
+                _stale()
+            eligible_links = [
+                link
+                for link in links
+                if link.snapshot_ref is not None
+                and link.snapshot_hash is not None
+                and link.signal_id is not None
+                and link.hypothesis_id is not None
+            ]
+            current_signal_ids = sorted(
+                {signal.id, *(link.signal_id for link in eligible_links)}
+            )
+            if current_signal_ids != recorded_signals:
+                _stale()
+
+            hypotheses_by_thread: dict[UUID, list[Hypothesis]] = {}
+            for hypothesis in locked_hypotheses:
+                hypotheses_by_thread.setdefault(hypothesis.thread_id, []).append(
+                    hypothesis
+                )
+            hypotheses_by_id = {row.id: row for row in locked_hypotheses}
+            links_by_thread: dict[UUID, list[EvidenceLink]] = {}
+            for link in links:
+                if link.hypothesis_id is None:
+                    _stale()
+                hypothesis = hypotheses_by_id.get(link.hypothesis_id)
+                if hypothesis is not None:
+                    links_by_thread.setdefault(hypothesis.thread_id, []).append(link)
+            profiles = [
+                _candidate_profile(
+                    thread,
+                    hypotheses_by_thread.get(thread.id, []),
+                    links_by_thread.get(thread.id, []),
+                )
+                for thread in locked_threads
+            ]
+            if (
+                candidate_profile_fingerprint(profiles)
+                != receipt["candidate_profile_fingerprint"]
+            ):
+                _stale()
+
+            locked_signals = _lock_signals(session, recorded_signals)
+            if signal.id not in locked_signals:
+                _stale()
+            for row in locked_signals.values():
+                if row.domain != team.domain:
+                    _stale()
+                _require_intake_witness(
+                    session,
+                    team_id=team.id,
+                    signal=row,
+                    as_of=request.task_as_of,
+                )
+            _validate_and_group_evidence(
+                session,
+                team=team,
+                request=request,
+                links=links,
+                locked_signals=locked_signals,
+            )
+            manifests: list[dict[str, Any]] = []
+            try:
+                for signal_id in recorded_signals:
+                    row = locked_signals[signal_id]
+                    _, manifest = _load_projection(
+                        session,
+                        signal=row,
+                        embedding_space_key=request.pins.embedding_space_key,
+                        incoming=signal_id == signal.id,
+                    )
+                    manifests.append(manifest)
+            except TriageReceiptError:
+                _stale()
+            manifests.sort(key=lambda item: item["signal_id"])
+            if (
+                signal_projection_fingerprint(manifests)
+                != receipt["signal_projection_fingerprint"]
+            ):
+                _stale()
+            if selected["disposition"] == "matched":
+                winner_id = UUID(selected["thread_id"])
+                winner = next(
+                    (row for row in locked_threads if row.id == winner_id), None
+                )
+                if (
+                    winner is None
+                    or winner.status != "active"
+                    or winner.team_id != team.id
+                    or winner.domain != team.domain
+                ):
+                    _stale()
+        else:
+            raise TaskNotFinalizable("triage_receipt_candidate_scan_invalid")
+
+    triage = observation.signal_triage
+    disposition = SignalDisposition(
+        id=uuid4(),
+        team_id=task.team_id,
+        signal_id=triage.signal_id,
+        disposition=triage.disposition,
+        thread_id=triage.thread_id,
+        duplicate_of_signal_id=triage.duplicate_of_signal_id,
+        reason_code=triage.reason_code,
+        decided_by_task_id=task.id,
+        identity_version=TRIAGE_IDENTITY_VERSION,
+    )
+    session.add(disposition)
+    session.flush()
+    return disposition
+
+
+def validate_triage_replay(
+    session: Session,
+    *,
+    task: Task,
+    prior: Outcome,
+    payload: dict[str, Any],
+    observation: Any,
+    snapshot_store: Any,
+) -> Any:
+    """Validate every immutable triage terminal record without re-running matching."""
+    from core.task_runtime import FinalizationResult
+
+    _validate_task_identity(task, observation.attempt, done=True)
+    if snapshot_store is None or prior.observation_snapshot_ref is None:
+        _not_finalizable("recorded_triage_outcome_corrupt")
+    stored = snapshot_store.read(prior.observation_snapshot_ref)
+    expected_bytes = _canonical_json(payload).encode("utf-8")
+    expected_ref, expected_hash = snapshot_store.put(expected_bytes)
+    if stored != expected_bytes or prior.observation_snapshot_ref != expected_ref:
+        _not_finalizable("task_outcome_conflict")
+    if prior.observation_hash != expected_hash:
+        _not_finalizable("recorded_triage_observation_hash_corrupt")
+
+    request, signal = _validate_request_event(session, task)
+    receipt = _existing_receipt(
+        session, task=task, signal=signal, request=request
+    )
+    if receipt is None or receipt.payload is None:
+        _not_finalizable("triage_assessment_receipt_missing")
+    selected = receipt.payload["selected_result"]
+    if (
+        observation.signal_triage.signal_id != signal.id
+        or not _selected_matches_observation(selected, observation.signal_triage)
+    ):
+        _not_finalizable("triage_observation_receipt_mismatch")
+    _require_intake_witness(
+        session, team_id=task.team_id, signal=signal, as_of=request.task_as_of
+    )
+    team = session.get(Team, task.team_id)
+    if team is None:
+        _not_finalizable("recorded_triage_team_missing")
+    canonical = _canonical_association(session, team, signal)
+    if selected["disposition"] == "duplicate":
+        if canonical.canonical_signal_id != UUID(selected["duplicate_of_signal_id"]):
+            _not_finalizable("recorded_triage_canonical_winner_mismatch")
+    elif canonical.canonical_signal_id != signal.id:
+        _not_finalizable("recorded_triage_canonical_winner_mismatch")
+
+    if (
+        prior.team_id != task.team_id
+        or prior.subject_kind != "task"
+        or prior.subject_id != task.id
+        or prior.outcome_type != "task_execution"
+        or prior.expected is not None
+        or prior.recorded_by_task_id != task.id
+        or prior.observation_snapshot_ref is None
+        or prior.observation_hash != expected_hash
+        or prior.observed_at is None
+        or observation.observed_at != prior.observed_at
+        or task.completed_at != prior.observed_at
+    ):
+        _not_finalizable("recorded_triage_outcome_corrupt")
+
+    dispositions = list(
+        session.scalars(
+            select(SignalDisposition).where(
+                SignalDisposition.decided_by_task_id == task.id
+            )
+        )
+    )
+    if len(dispositions) != 1:
+        _not_finalizable("recorded_triage_disposition_corrupt")
+    disposition = dispositions[0]
+    triage = observation.signal_triage
+    if (
+        disposition.team_id != task.team_id
+        or disposition.signal_id != triage.signal_id
+        or disposition.disposition != triage.disposition
+        or disposition.thread_id != triage.thread_id
+        or disposition.duplicate_of_signal_id != triage.duplicate_of_signal_id
+        or disposition.reason_code != triage.reason_code
+        or disposition.identity_version != TRIAGE_IDENTITY_VERSION
+    ):
+        _not_finalizable("recorded_triage_disposition_mismatch")
+
+    from core.state_assessment import _timestamp
+
+    completed_at = _timestamp(prior.observed_at)
+    expected_event_payload = {
+        "schema_version": 1,
+        "from_status": "running",
+        "to_status": "done",
+        "attempt_count": observation.attempt,
+        "result_category": "success_signal_triaged",
+        "failure_reason": None,
+        "outcome_id": str(prior.id),
+        "observation_snapshot_ref": prior.observation_snapshot_ref,
+        "observation_hash": prior.observation_hash,
+        "signal_id": str(triage.signal_id),
+        "disposition": triage.disposition,
+        "completed_at": completed_at,
+    }
+    events = list(
+        session.scalars(
+            select(Event).where(
+                Event.task_id == task.id,
+                Event.type == "task_completed",
+                Event.payload["attempt_count"].as_integer() == observation.attempt,
+            )
+        )
+    )
+    if (
+        len(events) != 1
+        or not isinstance(events[0].payload, dict)
+        or set(events[0].payload) != set(expected_event_payload)
+        or type(events[0].payload.get("schema_version")) is not int
+        or type(events[0].payload.get("attempt_count")) is not int
+        or events[0].payload != expected_event_payload
+    ):
+        _not_finalizable("recorded_triage_task_completed_event_corrupt")
+
+    return FinalizationResult(
+        task_id=task.id,
+        status=task.status,
+        attempt_count=task.attempt_count,
+        event_ids=(events[0].id,),
+        outcome_id=prior.id,
+        replayed=True,
+    )
