@@ -45,7 +45,7 @@ def decay_policy(rules: Any) -> DecayPolicy:
     if not valid_seconds:
         raise InvalidPolicyError("invalid_team_policy_decay_window")
     try:
-        window = timedelta(seconds=seconds)
+        window = timedelta(seconds=float(seconds))
     except OverflowError as error:
         raise InvalidPolicyError("invalid_team_policy_decay_window") from error
     if window.total_seconds() <= 0:
