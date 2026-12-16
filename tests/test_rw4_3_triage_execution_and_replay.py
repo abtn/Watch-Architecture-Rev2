@@ -16,14 +16,6 @@ from sqlalchemy import Engine, event, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
-from test_rw4_3_matcher_and_receipt import (
-    SPACE_KEY,
-    _FixedEmbeddingProvider,
-    _base_case,
-    _create_triage_task,
-    _seed_attested_signal,
-)
-
 from core.ingestion import IngestionService
 from core.knowledge_index import SignalIndexer
 from core.models import (
@@ -49,6 +41,16 @@ from core.task_runtime import (
 )
 from core.triage_receipt import record_triage_assessment_receipt
 pytestmark = pytest.mark.isolated_db
+
+
+def _load_matcher_helpers():
+    import test_rw4_3_matcher_and_receipt as helpers
+
+    return helpers
+
+
+_MATCHER_HELPERS = _load_matcher_helpers()
+SPACE_KEY = _MATCHER_HELPERS.SPACE_KEY
 
 _COMPLETED_KEYS = {
     "schema_version",
@@ -100,7 +102,7 @@ def _duplicate_case(session_factory, snapshot_store, prerequisites) -> UUID:
         make_proposal(prerequisites, content=content)
     )
     second_origin = f"https://example.test/duplicate/{uuid4()}"
-    second_signal = _seed_attested_signal(
+    second_signal = _MATCHER_HELPERS._seed_attested_signal(
         snapshot_store,
         session_factory,
         team_id=prerequisites.team_id,
@@ -125,7 +127,7 @@ def _duplicate_case(session_factory, snapshot_store, prerequisites) -> UUID:
                 },
             )
         )
-    return _create_triage_task(
+    return _MATCHER_HELPERS._create_triage_task(
         session_factory,
         team_id=prerequisites.team_id,
         signal_id=second_signal.id,
@@ -185,11 +187,11 @@ def test_all_dispositions_finalize_and_replay_exactly(
     prerequisites,
 ) -> None:
     if disposition == "matched":
-        task_id, _, thread_id, _ = _base_case(
+        task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
             session_factory, snapshot_store, prerequisites
         )
     elif disposition == "deferred":
-        task_id, _, thread_id, _ = _base_case(
+        task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
             session_factory,
             snapshot_store,
             prerequisites,
@@ -279,7 +281,7 @@ def test_all_dispositions_finalize_and_replay_exactly(
 def test_finalization_without_committed_receipt_fails_closed(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, thread_id, _ = _base_case(
+    task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert thread_id is not None
@@ -328,7 +330,7 @@ def _signal_id(session_factory: sessionmaker[Session], task_id: UUID) -> UUID:
 def test_matching_pins_superseded_is_terminal_and_writes_no_disposition(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, _, _ = _base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     result = runtime.execute_triage_signal(
         task_id, expected_embedding_space_key="sha256:" + "0" * 64
@@ -354,7 +356,7 @@ def test_matching_pins_superseded_is_terminal_and_writes_no_disposition(
 def test_incoming_projection_unavailable_is_technical_failure(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, _, _ = _base_case(
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(
         session_factory,
         snapshot_store,
         prerequisites,
@@ -378,7 +380,7 @@ def test_incoming_projection_unavailable_is_technical_failure(
 def test_interrupted_task_recovers_from_receipt_without_rescoring(
     session_factory, snapshot_store, prerequisites, monkeypatch
 ) -> None:
-    task_id, _, _, _ = _base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     _receipt(session_factory, task_id)
     with session_factory() as session:
@@ -416,7 +418,7 @@ def test_membership_drift_aborts_before_signal_lock_or_projection_read(
     database_engine: Engine,
     monkeypatch,
 ) -> None:
-    task_id, _, _, _ = _base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     original = __import__(
         "core.triage_receipt", fromlist=["record_triage_assessment_receipt"]
@@ -551,7 +553,7 @@ def test_membership_drift_aborts_before_signal_lock_or_projection_read(
 def test_confidence_only_decay_does_not_stale_receipt(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, thread_id, _ = _base_case(
+    task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert thread_id is not None
@@ -585,7 +587,7 @@ def test_confidence_only_decay_does_not_stale_receipt(
 def test_projection_vector_or_text_drift_maps_to_assessment_receipt_stale(
     projection_drift, session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, _, _ = _base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     _receipt(session_factory, task_id)
     with session_factory.begin() as session:
@@ -628,7 +630,7 @@ def test_projection_vector_or_text_drift_maps_to_assessment_receipt_stale(
 def test_snapshot_tampering_fails_closed_on_replay(
     session_factory, snapshot_store, prerequisites, monkeypatch
 ) -> None:
-    task_id, _, _, _ = _base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     result = runtime.execute_triage_signal(
         task_id, expected_embedding_space_key=SPACE_KEY
@@ -647,7 +649,7 @@ def test_snapshot_tampering_fails_closed_on_replay(
 def test_receipt_then_indexer_projection_rebuild_is_stale(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, _, evidence_id = _base_case(
+    task_id, _, _, evidence_id = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert evidence_id is not None
@@ -663,7 +665,7 @@ def test_receipt_then_indexer_projection_rebuild_is_stale(
             .values(chunking_version="old-fixture-version")
         )
     SignalIndexer(
-        session_factory, snapshot_store, _FixedEmbeddingProvider()
+        session_factory, snapshot_store, _MATCHER_HELPERS._FixedEmbeddingProvider()
     ).index_signal(evidence_id)
     result = runtime.execute_triage_signal(
         task_id, expected_embedding_space_key=SPACE_KEY
@@ -685,7 +687,7 @@ def test_finalizer_signal_share_blocks_indexer_until_commit(
     prerequisites,
     database_engine: Engine,
 ) -> None:
-    task_id, incoming_id, _, evidence_id = _base_case(
+    task_id, incoming_id, _, evidence_id = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert evidence_id is not None
@@ -733,7 +735,7 @@ def test_finalizer_signal_share_blocks_indexer_until_commit(
             ) as indexer_pool:
                 indexer_future = indexer_pool.submit(
                     SignalIndexer(
-                        session_factory, snapshot_store, _FixedEmbeddingProvider()
+                        session_factory, snapshot_store, _MATCHER_HELPERS._FixedEmbeddingProvider()
                     ).index_signal,
                     trailing_signal_id,
                 )
@@ -758,7 +760,7 @@ def test_thread_domain_update_before_finalizer_lock_refreshes_and_stales(
     prerequisites,
     database_engine: Engine,
 ) -> None:
-    task_id, _, thread_id, _ = _base_case(
+    task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert thread_id is not None
@@ -813,7 +815,7 @@ def test_thread_domain_update_after_finalizer_lock_fails_23514(
     prerequisites,
     database_engine: Engine,
 ) -> None:
-    task_id, _, thread_id, _ = _base_case(
+    task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert thread_id is not None
@@ -885,7 +887,7 @@ def test_thread_domain_update_after_finalizer_lock_fails_23514(
 def test_surrogate_chunk_id_rebuild_preserves_projection_fingerprint(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, _, evidence_id = _base_case(
+    task_id, _, _, evidence_id = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert evidence_id is not None
@@ -935,7 +937,7 @@ def test_replay_rejects_terminal_record_tampering(
     prerequisites,
     database_engine: Engine,
 ) -> None:
-    task_id, _, _, _ = _base_case(session_factory, snapshot_store, prerequisites)
+    task_id, _, _, _ = _MATCHER_HELPERS._base_case(session_factory, snapshot_store, prerequisites)
     runtime = _prepare_runtime(session_factory, snapshot_store, task_id)
     result = runtime.execute_triage_signal(
         task_id, expected_embedding_space_key=SPACE_KEY
@@ -1007,7 +1009,7 @@ def test_replay_rejects_terminal_record_tampering(
 def test_hypothesis_status_drift_stales_candidate_profile(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, thread_id, _ = _base_case(
+    task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert thread_id is not None
@@ -1049,7 +1051,7 @@ def test_hypothesis_status_drift_stales_candidate_profile(
 def test_thread_resolved_before_finalization_stales_receipt(
     session_factory, snapshot_store, prerequisites
 ) -> None:
-    task_id, _, thread_id, _ = _base_case(
+    task_id, _, thread_id, _ = _MATCHER_HELPERS._base_case(
         session_factory, snapshot_store, prerequisites
     )
     assert thread_id is not None
