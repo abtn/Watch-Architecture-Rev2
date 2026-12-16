@@ -16,6 +16,14 @@ from sqlalchemy import Engine, event, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+from test_rw4_3_matcher_and_receipt import (
+    SPACE_KEY,
+    _FixedEmbeddingProvider,
+    _base_case,
+    _create_triage_task,
+    _seed_attested_signal,
+)
+
 from core.ingestion import IngestionService
 from core.knowledge_index import SignalIndexer
 from core.models import (
@@ -40,14 +48,6 @@ from core.task_runtime import (
     TriageAssessmentStaleError,
 )
 from core.triage_receipt import record_triage_assessment_receipt
-from test_rw4_3_matcher_and_receipt import (
-    SPACE_KEY,
-    _FixedEmbeddingProvider,
-    _base_case,
-    _create_triage_task,
-    _seed_attested_signal,
-)
-
 pytestmark = pytest.mark.isolated_db
 
 _COMPLETED_KEYS = {
