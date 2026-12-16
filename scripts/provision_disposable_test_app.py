@@ -603,7 +603,10 @@ def main() -> int:
                         raise RuntimeError(
                             f"watch_runtime must retain SELECT on {table}"
                         )
-                    for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                    for privilege in (
+                        "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES",
+                        "TRIGGER",
+                    ):
                         cursor.execute(
                             "SELECT has_table_privilege('watch_runtime', %s, %s)",
                             (f"public.{table}", privilege),
