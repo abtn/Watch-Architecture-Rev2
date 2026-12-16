@@ -16,6 +16,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+import core.update_thread as update_thread_module
 import core.world_memory as world_memory_module
 from core.database_locking import CanonicalLockCoordinator
 from core.models import (
@@ -23,9 +24,11 @@ from core.models import (
     DecayEpoch,
     DecayEpochBaseline,
     DecayEvent,
+    Evaluation,
     Event,
     EvidenceLink,
     Hypothesis,
+    Outcome,
     Signal,
     Task,
     Team,
@@ -1143,6 +1146,98 @@ def test_pre_epoch_teams_allow_legacy_metadata_and_reject_partial_metadata(
     )
 
 
+def test_evaluation_subject_rejects_decay_metadata(
+    session_factory: sessionmaker[Session],
+) -> None:
+    team_id, task_id, outcome_id, evaluation_id = (
+        uuid4() for _ in range(4)
+    )
+    now = datetime.now(timezone.utc)
+    content_hash = "sha256:" + "c" * 64
+    snapshot_ref = "snap://sha256/" + "c" * 64
+    with session_factory.begin() as session:
+        session.add(Team(id=team_id, domain="rw5_evaluation", status="active"))
+        session.flush()
+        session.add(
+            Task(
+                id=task_id,
+                team_id=team_id,
+                task_type="evaluate_outcome",
+                status="done",
+                attempt_count=1,
+                policy_version=1,
+                objective_id=None,
+                plan_id=None,
+                plan_action_id=None,
+                allowed_writes=["Evaluation", "EvidenceLink"],
+                budget={"max_tool_calls": 0, "max_cost_usd": 0.0},
+                completed_at=now,
+                max_attempts=3,
+            )
+        )
+        session.flush()
+        session.add(
+            Outcome(
+                id=outcome_id,
+                team_id=team_id,
+                subject_kind="task",
+                subject_id=task_id,
+                outcome_type="task_execution",
+                expected=None,
+                observation_snapshot_ref=snapshot_ref,
+                observation_hash=content_hash,
+                observed_at=now,
+                recorded_by_task_id=task_id,
+            )
+        )
+        session.flush()
+        session.add(
+            Evaluation(
+                id=evaluation_id,
+                team_id=team_id,
+                outcome_id=outcome_id,
+                conclusion="worked",
+                findings={},
+                evaluator_kind="rule",
+                evaluator_identity="rw5-test",
+                evaluator_revision="1",
+                status="proposed",
+                idempotency_key="rw5-evaluation-decay-metadata",
+                proposal_hash=content_hash,
+                created_by_task_id=task_id,
+            )
+        )
+
+    with pytest.raises(DBAPIError) as error:
+        with session_factory.begin() as session:
+            session.add(
+                EvidenceLink(
+                    id=uuid4(),
+                    team_id=team_id,
+                    subject_kind="evaluation",
+                    evaluation_id=evaluation_id,
+                    hypothesis_id=None,
+                    originating_task_id=task_id,
+                    source_kind="outcome",
+                    outcome_id=outcome_id,
+                    signal_id=None,
+                    snapshot_ref=None,
+                    snapshot_hash=None,
+                    stance="mentions",
+                    quote_text=None,
+                    quote_start=None,
+                    quote_end=None,
+                    reference_key="rw5-evaluation-decay-metadata-invalid",
+                    created_at=now,
+                    team_revision=1,
+                    epoch_id=None,
+                    accepted_at=None,
+                )
+            )
+            session.flush()
+    assert getattr(error.value.orig, "sqlstate", None) == "23514"
+
+
 def test_world_memory_operator_writer_stamps_epoch_and_replay_is_noop(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
@@ -1430,6 +1525,33 @@ def test_update_thread_commit_model_and_in_session_routes_stamp_active_epoch(
             session, locked_task, 1, envelope_two
         )
     assert second.status == "committed"
+
+    monkeypatch.setattr(
+        update_thread_module,
+        "validate_update_thread_task_request",
+        lambda _session, _task: None,
+    )
+    monkeypatch.setattr(
+        update_thread_module,
+        "load_pinned_policy",
+        lambda _session, _team_id, _version: None,
+    )
+    monkeypatch.setattr(
+        world_memory_module,
+        "validate_model_update_thread_marker",
+        lambda _session, _task, _envelope, _marker, _store: first,
+    )
+    with session_factory.begin() as session:
+        replay_task = session.get(Task, task_id_one)
+        assert replay_task is not None
+        replay_observation = service.resume_update_thread_in_session(
+            session,
+            replay_task,
+            1,
+            recovery_at=datetime.now(timezone.utc),
+        )
+    assert replay_observation is not None
+    assert replay_observation.result_category == "success_update_thread_committed"
 
     with session_factory() as session:
         assert session.scalar(
