@@ -6278,8 +6278,8 @@ class TaskRuntime:
         if observation.signal_triage is not None:
             payload["signal_triage"] = {
                 "schema_version": observation.signal_triage.schema_version,
-                "signal_id": triage_signal_id,
-                "disposition": triage_disposition,
+                "signal_id": str(observation.signal_triage.signal_id),
+                "disposition": observation.signal_triage.disposition,
                 "thread_id": (
                     str(observation.signal_triage.thread_id)
                     if observation.signal_triage.thread_id is not None
