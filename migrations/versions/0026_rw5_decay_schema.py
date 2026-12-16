@@ -399,7 +399,7 @@ def _create_triggers(connection: Connection) -> None:
         FOR EACH STATEMENT EXECUTE FUNCTION public.protect_rw5_append_only()
         """,
         """
-        CREATE TRIGGER trg_evidence_links_rw5_insert_guard
+        CREATE TRIGGER guard_rw5_evidence_link_insert
         BEFORE INSERT ON public.evidence_links
         FOR EACH ROW EXECUTE FUNCTION public.guard_rw5_evidence_link_insert()
         """,
@@ -414,7 +414,7 @@ def _create_triggers(connection: Connection) -> None:
         FOR EACH STATEMENT EXECUTE FUNCTION public.protect_rw5_append_only()
         """,
         """
-        CREATE TRIGGER trg_confidence_changes_rw5_insert_guard
+        CREATE TRIGGER guard_rw5_confidence_change_insert
         BEFORE INSERT ON public.confidence_changes
         FOR EACH ROW EXECUTE FUNCTION public.guard_rw5_confidence_change_insert()
         """,
@@ -822,10 +822,10 @@ def downgrade() -> None:
     trigger_relations = (
         ("trg_confidence_changes_rw5_no_truncate", "confidence_changes"),
         ("trg_confidence_changes_rw5_immutable", "confidence_changes"),
-        ("trg_confidence_changes_rw5_insert_guard", "confidence_changes"),
+        ("guard_rw5_confidence_change_insert", "confidence_changes"),
         ("trg_evidence_links_rw5_no_truncate", "evidence_links"),
         ("trg_evidence_links_rw5_immutable", "evidence_links"),
-        ("trg_evidence_links_rw5_insert_guard", "evidence_links"),
+        ("guard_rw5_evidence_link_insert", "evidence_links"),
         ("trg_decay_events_no_truncate", "decay_events"),
         ("trg_decay_events_immutable", "decay_events"),
         ("trg_decay_epoch_baselines_no_truncate", "decay_epoch_baselines"),
