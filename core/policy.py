@@ -33,12 +33,16 @@ def decay_policy(rules: Any) -> DecayPolicy:
         raise InvalidPolicyError("unsupported_team_policy_decay_key")
 
     seconds = decay.get("decay_window_seconds")
-    if (
-        isinstance(seconds, bool)
-        or not isinstance(seconds, (int, float))
-        or not math.isfinite(seconds)
-        or seconds <= 0
-    ):
+    try:
+        valid_seconds = (
+            not isinstance(seconds, bool)
+            and isinstance(seconds, (int, float))
+            and math.isfinite(seconds)
+            and seconds > 0
+        )
+    except OverflowError:
+        valid_seconds = False
+    if not valid_seconds:
         raise InvalidPolicyError("invalid_team_policy_decay_window")
     try:
         window = timedelta(seconds=seconds)
