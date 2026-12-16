@@ -91,7 +91,9 @@ class DecayEpoch(Base):
             name="fk_decay_epochs_team_policy_version",
         ),
         UniqueConstraint("id", "team_id", name="uq_decay_epochs_id_team"),
-        UniqueConstraint("team_id", "epoch_ordinal", name="uq_decay_epochs_team_ordinal"),
+        UniqueConstraint(
+            "team_id", "epoch_ordinal", name="uq_decay_epochs_team_ordinal"
+        ),
         UniqueConstraint(
             "team_id", "transition_key", name="uq_decay_epochs_team_transition_key"
         ),
@@ -180,7 +182,9 @@ class DecayEpoch(Base):
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     created_by_actor: Mapped[str] = mapped_column(String(128), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
 
 
 class DecayEpochBaseline(Base):
@@ -266,7 +270,9 @@ class DecayEpochBaseline(Base):
     last_included_confidence_change_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
 
 
 class DecayEvent(Base):
@@ -304,7 +310,9 @@ class DecayEvent(Base):
     epoch_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     type: Mapped[str] = mapped_column(String(64), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
 
 
 class Objective(Base):

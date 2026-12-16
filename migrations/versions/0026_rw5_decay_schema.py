@@ -69,7 +69,7 @@ def _create_functions(connection: Connection) -> None:
                        OR v_predecessor_ordinal <> NEW.epoch_ordinal - 1
                        OR v_predecessor_status IS DISTINCT FROM 'superseded'
                     THEN
-                        RAISE EXCEPTION 'DecayEpoch predecessor is not the superseded prior epoch'
+                        RAISE EXCEPTION 'invalid DecayEpoch predecessor'
                             USING ERRCODE = '55000';
                     END IF;
                 END IF;
@@ -114,7 +114,7 @@ def _create_functions(connection: Connection) -> None:
                     )
                     OR NEW.clock_rebase_generation = OLD.clock_rebase_generation + 1
                 ) THEN
-                    RAISE EXCEPTION 'DecayEpoch clock must advance or use one rebase generation'
+                    RAISE EXCEPTION 'invalid DecayEpoch clock progression'
                         USING ERRCODE = '55000';
                 END IF;
             ELSE
@@ -168,7 +168,7 @@ def _create_functions(connection: Connection) -> None:
                    OR NEW.accepted_at IS NULL
                    OR NEW.team_revision IS DISTINCT FROM v_team_revision
                 THEN
-                    RAISE EXCEPTION 'hypothesis EvidenceLink must use the active epoch and current Team revision'
+                    RAISE EXCEPTION 'invalid hypothesis EvidenceLink epoch/revision'
                         USING ERRCODE = '23514';
                 END IF;
             ELSIF NEW.team_revision <> 0
@@ -239,7 +239,7 @@ def _create_functions(connection: Connection) -> None:
                    OR NEW.transition_ordinal <= 0
                    OR NEW.team_revision IS DISTINCT FROM v_team_revision
                 THEN
-                    RAISE EXCEPTION 'ConfidenceChange must use the active epoch and current Team revision'
+                    RAISE EXCEPTION 'invalid ConfidenceChange epoch/revision'
                         USING ERRCODE = '23514';
                 END IF;
 
@@ -250,7 +250,7 @@ def _create_functions(connection: Connection) -> None:
                    AND change.team_id = NEW.team_id
                    AND change.transition_ordinal IS NOT NULL;
                 IF NEW.transition_ordinal <> v_max_ordinal + 1 THEN
-                    RAISE EXCEPTION 'ConfidenceChange transition ordinal is not contiguous'
+                    RAISE EXCEPTION 'noncontiguous ConfidenceChange ordinal'
                         USING ERRCODE = '23514';
                 END IF;
 
@@ -261,8 +261,9 @@ def _create_functions(connection: Connection) -> None:
                      WHERE change.hypothesis_id = NEW.hypothesis_id
                        AND change.team_id = NEW.team_id
                        AND change.transition_ordinal = v_max_ordinal;
-                    IF NOT FOUND OR NEW.from_confidence IS DISTINCT FROM v_prior_confidence
-                    THEN
+                    IF NOT FOUND
+                        OR NEW.from_confidence IS DISTINCT FROM v_prior_confidence
+                     THEN
                         RAISE EXCEPTION 'ConfidenceChange confidence chain is broken'
                             USING ERRCODE = '23514';
                     END IF;
@@ -272,7 +273,7 @@ def _create_functions(connection: Connection) -> None:
                     IF NEW.policy_version IS DISTINCT FROM v_policy_version
                        OR NEW.algorithm_version IS DISTINCT FROM v_algorithm_version
                     THEN
-                        RAISE EXCEPTION 'decay ConfidenceChange policy pins do not match the active epoch'
+                        RAISE EXCEPTION 'decay ConfidenceChange policy pins mismatch'
                             USING ERRCODE = '23514';
                     END IF;
 
@@ -308,7 +309,7 @@ def _create_functions(connection: Connection) -> None:
                         ) INTO v_anchor_exists;
                     END IF;
                     IF NOT v_anchor_exists THEN
-                        RAISE EXCEPTION 'decay ConfidenceChange anchor is missing or mismatched'
+                        RAISE EXCEPTION 'decay ConfidenceChange anchor mismatch'
                             USING ERRCODE = '23514';
                     END IF;
                 END IF;
@@ -319,7 +320,7 @@ def _create_functions(connection: Connection) -> None:
                    OR NEW.accepted_at IS NOT NULL
                    OR NEW.transition_ordinal IS NOT NULL
                 THEN
-                    RAISE EXCEPTION 'pre-epoch ConfidenceChange must be untracked evidence history'
+                    RAISE EXCEPTION 'invalid pre-epoch ConfidenceChange metadata'
                         USING ERRCODE = '23514';
                 END IF;
             END IF;
@@ -501,7 +502,9 @@ def upgrade() -> None:
                 UNIQUE (team_id, transition_key),
             CONSTRAINT ck_decay_epochs_epoch_ordinal CHECK (epoch_ordinal >= 1),
             CONSTRAINT ck_decay_epochs_transition_kind
-                CHECK (transition_kind IN ('genesis', 'policy_change', 'algorithm_change')),
+                CHECK (
+                    transition_kind IN ('genesis', 'policy_change', 'algorithm_change')
+                ),
             CONSTRAINT ck_decay_epochs_transition_key
                 CHECK (length(btrim(transition_key)) > 0),
             CONSTRAINT ck_decay_epochs_policy_version CHECK (policy_version >= 1),

@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
@@ -473,9 +473,17 @@ def test_decay_policy_does_not_change_existing_policy_helpers() -> None:
 def test_0026_migration_roundtrips_from_0025(
     database_engine: Engine,
 ) -> None:
-    _migrate(database_engine, "downgrade", "0025_rw4_3_canonical_hash_and_receipt_index")
+    _migrate(
+        database_engine,
+        "downgrade",
+        "0025_rw4_3_canonical_hash_and_receipt_index",
+    )
     _migrate(database_engine, "upgrade", "0026_rw5_decay_schema")
-    _migrate(database_engine, "downgrade", "0025_rw4_3_canonical_hash_and_receipt_index")
+    _migrate(
+        database_engine,
+        "downgrade",
+        "0025_rw4_3_canonical_hash_and_receipt_index",
+    )
     _migrate(database_engine, "upgrade", "0026_rw5_decay_schema")
 
     with database_engine.connect() as connection:

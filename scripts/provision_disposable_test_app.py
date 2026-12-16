@@ -104,7 +104,8 @@ def main() -> int:
                       AND relation.relname IN (
                           'teams', 'team_policies', 'threads', 'objectives',
                           'events', 'tasks', 'plans', 'plan_actions', 'signals',
-                          'outcomes', 'hypotheses', 'evidence_links', 'confidence_changes',
+                          'outcomes', 'hypotheses', 'evidence_links',
+                          'confidence_changes',
                           'decay_epochs', 'decay_epoch_baselines', 'decay_events'
                       )
                       AND relation.relkind IN ('r', 'p')
