@@ -1684,13 +1684,54 @@ def test_protected_tables_have_expected_topology_and_effective_privileges(
                     ),
                     {"role": role, "privilege": privilege},
                 ), (role, privilege)
-            assert not connection.scalar(
-                text(
-                    "SELECT pg_catalog.has_any_column_privilege("
-                    ":role, 'public.signal_dispositions', 'INSERT')"
-                ),
-                {"role": role},
-            )
+            if role == "watch_runtime":
+                assert not connection.scalar(
+                    text(
+                        "SELECT pg_catalog.has_any_column_privilege("
+                        ":role, 'public.signal_dispositions', 'INSERT')"
+                    ),
+                    {"role": role},
+                )
+            else:
+                app_insert_columns = set(
+                    connection.scalars(
+                        text(
+                            """
+                            SELECT columns.column_name
+                            FROM information_schema.columns AS columns
+                            WHERE columns.table_schema = 'public'
+                              AND columns.table_name = 'signal_dispositions'
+                              AND pg_catalog.has_column_privilege(
+                                  :role,
+                                  'public.signal_dispositions',
+                                  columns.column_name,
+                                  'INSERT'
+                              )
+                            ORDER BY columns.ordinal_position
+                            """
+                        ),
+                        {"role": role},
+                    ).all()
+                )
+                assert app_insert_columns == {
+                    "id",
+                    "team_id",
+                    "signal_id",
+                    "disposition",
+                    "thread_id",
+                    "duplicate_of_signal_id",
+                    "reason_code",
+                    "decided_by_task_id",
+                    "identity_version",
+                }
+                assert not connection.scalar(
+                    text(
+                        "SELECT pg_catalog.has_column_privilege("
+                        ":role, 'public.signal_dispositions', "
+                        "'created_at', 'INSERT')"
+                    ),
+                    {"role": role},
+                )
             assert not connection.scalar(
                 text(
                     "SELECT pg_catalog.has_any_column_privilege("
