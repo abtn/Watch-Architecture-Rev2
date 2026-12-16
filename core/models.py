@@ -72,6 +72,241 @@ class TeamPolicy(Base):
     )
 
 
+class DecayEpoch(Base):
+    """One immutable decay-policy epoch and its monotonic database clock."""
+
+    __tablename__ = "decay_epochs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["team_id"], ["teams.id"], name="fk_decay_epochs_team"
+        ),
+        ForeignKeyConstraint(
+            ["predecessor_epoch_id", "team_id"],
+            ["decay_epochs.id", "decay_epochs.team_id"],
+            name="fk_decay_epochs_predecessor_team",
+        ),
+        ForeignKeyConstraint(
+            ["team_id", "policy_version"],
+            ["team_policies.team_id", "team_policies.version"],
+            name="fk_decay_epochs_team_policy_version",
+        ),
+        UniqueConstraint("id", "team_id", name="uq_decay_epochs_id_team"),
+        UniqueConstraint("team_id", "epoch_ordinal", name="uq_decay_epochs_team_ordinal"),
+        UniqueConstraint(
+            "team_id", "transition_key", name="uq_decay_epochs_team_transition_key"
+        ),
+        CheckConstraint("epoch_ordinal >= 1", name="ck_decay_epochs_epoch_ordinal"),
+        CheckConstraint(
+            "transition_kind IN ('genesis', 'policy_change', 'algorithm_change')",
+            name="ck_decay_epochs_transition_kind",
+        ),
+        CheckConstraint(
+            "length(btrim(transition_key)) > 0",
+            name="ck_decay_epochs_transition_key",
+        ),
+        CheckConstraint("policy_version >= 1", name="ck_decay_epochs_policy_version"),
+        CheckConstraint(
+            "length(btrim(algorithm_version)) > 0",
+            name="ck_decay_epochs_algorithm_version",
+        ),
+        CheckConstraint(
+            "baseline_team_revision >= 0",
+            name="ck_decay_epochs_baseline_team_revision",
+        ),
+        CheckConstraint(
+            "clock_rebase_generation >= 0",
+            name="ck_decay_epochs_clock_rebase_generation",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'superseded')",
+            name="ck_decay_epochs_status",
+        ),
+        CheckConstraint(
+            "length(btrim(created_by_actor)) > 0",
+            name="ck_decay_epochs_created_by_actor",
+        ),
+        CheckConstraint(
+            "(transition_kind = 'genesis' AND epoch_ordinal = 1 "
+            "AND predecessor_epoch_id IS NULL) OR "
+            "(transition_kind IN ('policy_change', 'algorithm_change') "
+            "AND epoch_ordinal > 1 AND predecessor_epoch_id IS NOT NULL)",
+            name="ck_decay_epochs_genesis_or_successor",
+        ),
+        CheckConstraint(
+            "clock_rebase_generation > 0 OR last_clock_at >= origin_at",
+            name="ck_decay_epochs_initial_clock",
+        ),
+        Index(
+            "uq_decay_epochs_genesis_team",
+            "team_id",
+            unique=True,
+            postgresql_where=sa.text("transition_kind = 'genesis'"),
+        ),
+        Index(
+            "uq_decay_epochs_active_team",
+            "team_id",
+            unique=True,
+            postgresql_where=sa.text("status = 'active'"),
+        ),
+        Index(
+            "uq_decay_epochs_successor_transition",
+            "team_id",
+            "predecessor_epoch_id",
+            "transition_kind",
+            "policy_version",
+            "algorithm_version",
+            unique=True,
+            postgresql_where=sa.text("predecessor_epoch_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    team_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    epoch_ordinal: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    predecessor_epoch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
+    transition_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    transition_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    policy_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    algorithm_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    baseline_team_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    origin_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_clock_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    clock_rebase_generation: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default="0"
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_by_actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class DecayEpochBaseline(Base):
+    """Immutable confidence anchor for one Hypothesis in one decay epoch."""
+
+    __tablename__ = "decay_epoch_baselines"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["team_id"], ["teams.id"], name="fk_decay_epoch_baselines_team"
+        ),
+        ForeignKeyConstraint(
+            ["epoch_id", "team_id"],
+            ["decay_epochs.id", "decay_epochs.team_id"],
+            name="fk_decay_epoch_baselines_epoch_team",
+        ),
+        ForeignKeyConstraint(
+            ["hypothesis_id", "team_id"],
+            ["hypotheses.id", "hypotheses.team_id"],
+            name="fk_decay_epoch_baselines_hypothesis_team",
+        ),
+        ForeignKeyConstraint(
+            ["last_included_evidence_link_id", "hypothesis_id", "team_id"],
+            [
+                "evidence_links.id",
+                "evidence_links.hypothesis_id",
+                "evidence_links.team_id",
+            ],
+            name="fk_decay_epoch_baselines_evidence_link",
+        ),
+        ForeignKeyConstraint(
+            [
+                "last_included_confidence_change_id",
+                "hypothesis_id",
+                "team_id",
+            ],
+            [
+                "confidence_changes.id",
+                "confidence_changes.hypothesis_id",
+                "confidence_changes.team_id",
+            ],
+            name="fk_decay_epoch_baselines_confidence_change",
+        ),
+        UniqueConstraint(
+            "epoch_id",
+            "hypothesis_id",
+            name="uq_decay_epoch_baselines_epoch_hypothesis",
+        ),
+        UniqueConstraint(
+            "id",
+            "hypothesis_id",
+            "team_id",
+            name="uq_decay_epoch_baselines_id_hypothesis_team",
+        ),
+        CheckConstraint(
+            "baseline_confidence IN ('low', 'moderate', 'high')",
+            name="ck_decay_epoch_baselines_confidence",
+        ),
+        CheckConstraint(
+            "baseline_team_revision >= 0",
+            name="ck_decay_epoch_baselines_team_revision",
+        ),
+        CheckConstraint(
+            "anchor_kind = 'epoch_baseline'",
+            name="ck_decay_epoch_baselines_anchor_kind",
+        ),
+        CheckConstraint("anchor_id = id", name="ck_decay_epoch_baselines_anchor_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    team_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    epoch_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    hypothesis_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    baseline_confidence: Mapped[str] = mapped_column(String(16), nullable=False)
+    baseline_team_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    baseline_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    anchor_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    anchor_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    last_included_evidence_link_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
+    last_included_confidence_change_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class DecayEvent(Base):
+    """Immutable operational event outside the Task-attributed Event ledger."""
+
+    __tablename__ = "decay_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["team_id"], ["teams.id"], name="fk_decay_events_team"
+        ),
+        ForeignKeyConstraint(
+            ["epoch_id", "team_id"],
+            ["decay_epochs.id", "decay_epochs.team_id"],
+            name="fk_decay_events_epoch_team",
+        ),
+        CheckConstraint(
+            "type IN ('decay_task_rejected', 'decay_epoch_created', "
+            "'decay_epoch_clock_rebased')",
+            name="ck_decay_events_type",
+        ),
+        CheckConstraint(
+            "type = 'decay_task_rejected' OR epoch_id IS NOT NULL",
+            name="ck_decay_events_epoch_required",
+        ),
+        Index(
+            "ix_decay_events_team_type_created",
+            "team_id",
+            "type",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    team_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    epoch_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Objective(Base):
     __tablename__ = "objectives"
     __table_args__ = (
@@ -1103,6 +1338,66 @@ class ConfidenceChange(Base):
             "(cause_kind = 'decay' AND evidence_link_id IS NULL)",
             name="ck_confidence_changes_cause",
         ),
+        UniqueConstraint(
+            "id",
+            "hypothesis_id",
+            "team_id",
+            name="uq_confidence_changes_id_hypothesis_team",
+        ),
+        ForeignKeyConstraint(
+            ["epoch_id", "team_id"],
+            ["decay_epochs.id", "decay_epochs.team_id"],
+            name="fk_confidence_changes_epoch_team",
+        ),
+        CheckConstraint(
+            "(team_revision = 0 AND epoch_id IS NULL AND accepted_at IS NULL "
+            "AND transition_ordinal IS NULL) OR "
+            "(team_revision > 0 AND epoch_id IS NOT NULL AND accepted_at IS NOT NULL "
+            "AND transition_ordinal IS NOT NULL AND transition_ordinal > 0)",
+            name="ck_confidence_changes_revision_metadata",
+        ),
+        CheckConstraint(
+            "(cause_kind = 'evidence' AND policy_version IS NULL "
+            "AND algorithm_version IS NULL AND anchor_kind IS NULL "
+            "AND anchor_id IS NULL AND window_ordinal IS NULL) OR "
+            "(cause_kind = 'decay' AND team_revision > 0 AND epoch_id IS NOT NULL "
+            "AND accepted_at IS NOT NULL AND transition_ordinal IS NOT NULL "
+            "AND transition_ordinal > 0 AND policy_version IS NOT NULL "
+            "AND policy_version > 0 AND algorithm_version IS NOT NULL "
+            "AND length(btrim(algorithm_version)) > 0 "
+            "AND anchor_kind IN ('evidence_link', 'hypothesis_created_event', "
+            "'epoch_baseline') AND anchor_id IS NOT NULL "
+            "AND window_ordinal IS NOT NULL AND window_ordinal > 0)",
+            name="ck_confidence_changes_decay_fields",
+        ),
+        Index(
+            "uq_confidence_changes_hyp_rev_ordinal",
+            "hypothesis_id",
+            "team_revision",
+            "transition_ordinal",
+            unique=True,
+            postgresql_where=sa.text("transition_ordinal IS NOT NULL"),
+        ),
+        Index(
+            "uq_confidence_changes_hyp_ordinal",
+            "hypothesis_id",
+            "transition_ordinal",
+            unique=True,
+            postgresql_where=sa.text("transition_ordinal IS NOT NULL"),
+        ),
+        Index(
+            "uq_confidence_changes_decay_step",
+            "team_id",
+            "hypothesis_id",
+            "epoch_id",
+            "policy_version",
+            "algorithm_version",
+            "anchor_kind",
+            "anchor_id",
+            "window_ordinal",
+            unique=True,
+            postgresql_where=sa.text("cause_kind = 'decay'"),
+        ),
         Index(
             "ix_confidence_changes_team_hypothesis_created",
             "team_id",
@@ -1124,6 +1419,19 @@ class ConfidenceChange(Base):
     )
     created_by_task_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    team_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    epoch_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    transition_ordinal: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    policy_version: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    algorithm_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    anchor_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    anchor_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    window_ordinal: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -1221,6 +1529,11 @@ class EvidenceLink(Base):
             ["outcomes.id", "outcomes.team_id"],
             name="fk_evidence_links_outcome_team",
         ),
+        ForeignKeyConstraint(
+            ["epoch_id", "team_id"],
+            ["decay_epochs.id", "decay_epochs.team_id"],
+            name="fk_evidence_links_epoch_team",
+        ),
         UniqueConstraint("id", "team_id", name="uq_evidence_links_id_team"),
         UniqueConstraint(
             "id",
@@ -1276,6 +1589,22 @@ class EvidenceLink(Base):
             "length(reference_key) > 0",
             name="ck_evidence_links_reference_key",
         ),
+        CheckConstraint(
+            "((team_revision = 0 AND epoch_id IS NULL AND accepted_at IS NULL) OR "
+            "(subject_kind = 'hypothesis' AND team_revision > 0 "
+            "AND epoch_id IS NOT NULL AND accepted_at IS NOT NULL))",
+            name="ck_evidence_links_revision_metadata",
+        ),
+        Index(
+            "ix_evidence_links_team_epoch_hyp_rev",
+            "team_id",
+            "epoch_id",
+            "hypothesis_id",
+            "team_revision",
+            postgresql_where=sa.text(
+                "subject_kind = 'hypothesis' AND epoch_id IS NOT NULL"
+            ),
+        ),
         Index(
             "ix_evidence_links_team_source",
             "team_id",
@@ -1311,6 +1640,13 @@ class EvidenceLink(Base):
     reference_key: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    team_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    epoch_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     @hybrid_property
