@@ -2682,6 +2682,10 @@ class WorldMemoryCommitService:
                         created_at=committed_at,
                     )
                 )
+                if active_epoch is not None:
+                    # Insert each transition before checking the next ordinal;
+                    # the database trigger validates the durable chain.
+                    session.flush()
 
             for proposal, hypothesis, successor in valid_transitions:
                 if proposal.key not in valid_proposal_keys:
