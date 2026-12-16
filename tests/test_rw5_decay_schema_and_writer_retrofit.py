@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 from uuid import UUID, uuid4
 
 import pytest
@@ -261,7 +261,7 @@ def _migrate(engine: Engine, operation: str, revision: str) -> None:
 def _make_operator_task(
     session_factory: sessionmaker[Session],
     context: DecayWriterContext,
-    proposals: list[object],
+    proposals: list[Any],
 ) -> tuple[UUID, str]:
     operator_id = canonical_operator_identity(
         "https://host.example/identity",
@@ -546,11 +546,13 @@ def test_0026_migration_roundtrips_from_0025(
                       ON namespace.oid = relation.relnamespace
                     WHERE namespace.nspname = 'public'
                       AND NOT trigger_row.tgisinternal
-                      AND trigger_row.tgname LIKE '%rw5%'
-                       OR trigger_row.tgname IN (
-                           'guard_rw5_evidence_link_insert',
-                           'guard_rw5_confidence_change_insert'
-                       )
+                      AND (
+                          trigger_row.tgname LIKE '%rw5%'
+                          OR trigger_row.tgname IN (
+                              'guard_rw5_evidence_link_insert',
+                              'guard_rw5_confidence_change_insert'
+                          )
+                      )
                     """
                 )
             )
@@ -683,6 +685,7 @@ def test_epoch_history_tables_and_tracked_rows_are_immutable(
         team = session.get(Team, context.team_id)
         assert team is not None
         team.world_memory_revision = 1
+        session.flush()
         session.add(
             Task(
                 id=task_id,
@@ -696,6 +699,7 @@ def test_epoch_history_tables_and_tracked_rows_are_immutable(
                 max_attempts=3,
             )
         )
+        session.flush()
         session.add(
             DecayEpochBaseline(
                 id=baseline_id,
@@ -818,6 +822,7 @@ def test_active_epoch_evidence_and_confidence_guards_reject_stale_metadata(
         team = session.get(Team, context.team_id)
         assert team is not None
         team.world_memory_revision = 1
+        session.flush()
         session.add(
             EvidenceLink(
                 id=valid_link_id,
@@ -1180,12 +1185,10 @@ def test_world_memory_operator_writer_stamps_epoch_and_replay_is_noop(
         )
         confidence_events = list(
             session.scalars(
-                select(Event)
-                .where(
+                select(Event).where(
                     Event.task_id == task_id,
                     Event.type == "confidence_changed",
                 )
-                .order_by(Event.created_at, Event.id)
             )
         )
         marker = session.scalar(
@@ -1219,7 +1222,15 @@ def test_world_memory_operator_writer_stamps_epoch_and_replay_is_noop(
         assert evidence_event.payload["epoch_id"] == str(context.epoch_id)
         assert evidence_event.payload["accepted_at"] == _timestamp(accepted_at)
         assert marker.created_at == accepted_at
-        for change, event in zip(changes, confidence_events, strict=True):
+        confidence_events_by_change = {
+            UUID(event.payload["confidence_change_id"]): event
+            for event in confidence_events
+        }
+        assert set(confidence_events_by_change) == {
+            change.id for change in changes
+        }
+        for change in changes:
+            event = confidence_events_by_change[change.id]
             assert change.team_revision == 1
             assert change.epoch_id == context.epoch_id
             assert change.accepted_at == accepted_at
@@ -1326,7 +1337,7 @@ def test_update_thread_commit_model_and_in_session_routes_stamp_active_epoch(
 ) -> None:
     context = decay_writer_context
     envelopes: dict[UUID, ModelUpdateThreadEnvelope] = {}
-    commit_contexts: dict[UUID, object] = {}
+    commit_contexts: dict[UUID, Any] = {}
 
     def prepare_task() -> tuple[UUID, ModelUpdateThreadEnvelope, object]:
         task_id = uuid4()
@@ -1546,8 +1557,8 @@ def test_watch_test_app_can_write_epoch_tracked_history_with_narrow_grants(
     ).commit(task_id, 1, operator_id)
     assert result.status == "committed"
 
-    with application_session_factory.begin() as session:
-        with pytest.raises(DBAPIError):
+    with pytest.raises(DBAPIError):
+        with application_session_factory.begin() as session:
             session.execute(
                 text(
                     "UPDATE public.decay_epochs SET origin_at = origin_at "
@@ -1555,22 +1566,24 @@ def test_watch_test_app_can_write_epoch_tracked_history_with_narrow_grants(
                 ),
                 {"id": context.epoch_id},
             )
-    with application_session_factory.begin() as session:
-        with pytest.raises(DBAPIError):
+    with pytest.raises(DBAPIError):
+        with application_session_factory.begin() as session:
             session.execute(
                 text("DELETE FROM public.decay_epoch_baselines WHERE team_id = :id"),
                 {"id": context.team_id},
             )
-    with application_session_factory.begin() as session:
-        with pytest.raises(DBAPIError):
+    with pytest.raises(DBAPIError):
+        with application_session_factory.begin() as session:
             session.execute(
                 text("DELETE FROM public.decay_events WHERE team_id = :id"),
                 {"id": context.team_id},
             )
-    with application_session_factory.begin() as session:
-        with pytest.raises(DBAPIError):
+    with pytest.raises(DBAPIError):
+        with application_session_factory.begin() as session:
             session.execute(
-                text("UPDATE public.confidence_changes SET to_confidence = 'low' "
-                     "WHERE created_by_task_id = :id"),
+                text(
+                    "UPDATE public.confidence_changes SET to_confidence = 'low' "
+                    "WHERE created_by_task_id = :id"
+                ),
                 {"id": task_id},
             )
