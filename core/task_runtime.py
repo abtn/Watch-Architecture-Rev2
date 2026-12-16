@@ -639,11 +639,11 @@ class TaskRuntime:
 
     def admit(self, task_id: UUID) -> AdmissionResult:
         with self._session_factory.begin() as session:
-            candidate = session.get(Task, task_id)
-            if candidate is None:
+            task_type = session.scalar(select(Task.task_type).where(Task.id == task_id))
+            if task_type is None:
                 raise TaskNotFound(f"Task {task_id} does not exist")
             task: Task | None
-            if candidate.task_type == "triage_signal":
+            if task_type == "triage_signal":
                 task = CanonicalLockCoordinator(session).lock_task(task_id)
             else:
                 task = ObjectiveService._lock_task(session, task_id)
