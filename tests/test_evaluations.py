@@ -296,7 +296,7 @@ def test_evaluation_evidence_originating_task_is_immutable(
     _assert_evidence_link_update_rejected(
         session_factory,
         "UPDATE public.evidence_links "
-        "SET originating_task_id = :task_id WHERE subject_id = :subject_id",
+        "SET originating_task_id = :task_id WHERE evaluation_id = :subject_id",
         {
             "task_id": evaluation_context["source_task_id"],
             "subject_id": proposed.evaluation_id,
@@ -320,7 +320,7 @@ def test_evaluation_evidence_stance_is_immutable(
     _assert_evidence_link_update_rejected(
         session_factory,
         "UPDATE public.evidence_links "
-        "SET stance = 'challenges' WHERE subject_id = :subject_id",
+        "SET stance = 'challenges' WHERE evaluation_id = :subject_id",
         {"subject_id": proposed.evaluation_id},
     )
     with session_factory() as session:
