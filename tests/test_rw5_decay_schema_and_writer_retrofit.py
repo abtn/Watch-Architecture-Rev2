@@ -906,6 +906,73 @@ def test_active_epoch_evidence_and_confidence_guards_reject_stale_metadata(
                 transition_ordinal=1,
             )
         )
+        hypothesis_created_event_id = uuid4()
+        session.add(
+            Event(
+                id=hypothesis_created_event_id,
+                task_id=context.source_task_id,
+                type="hypothesis_created",
+                payload={
+                    "hypothesis_id": str(context.hypothesis_id),
+                    "team_id": str(context.team_id),
+                    "epoch_id": str(context.epoch_id),
+                },
+                created_at=accepted_at,
+            )
+        )
+        session.flush()
+        session.add(
+            ConfidenceChange(
+                id=uuid4(),
+                team_id=context.team_id,
+                hypothesis_id=context.hypothesis_id,
+                from_confidence="moderate",
+                to_confidence="high",
+                cause_kind="decay",
+                evidence_link_id=None,
+                created_by_task_id=context.source_task_id,
+                idempotency_key="rw5-valid-hypothesis-created-anchor",
+                created_at=accepted_at,
+                team_revision=1,
+                epoch_id=context.epoch_id,
+                accepted_at=accepted_at,
+                transition_ordinal=2,
+                policy_version=1,
+                algorithm_version="rw5-decay-v1",
+                anchor_kind="hypothesis_created_event",
+                anchor_id=hypothesis_created_event_id,
+                window_ordinal=1,
+            )
+        )
+        session.flush()
+
+    _assert_sqlstate(
+        session_factory,
+        """
+        INSERT INTO public.confidence_changes (
+            id, team_id, hypothesis_id, from_confidence, to_confidence,
+            cause_kind, evidence_link_id, created_by_task_id, idempotency_key,
+            created_at, team_revision, epoch_id, accepted_at, transition_ordinal,
+            policy_version, algorithm_version, anchor_kind, anchor_id, window_ordinal
+        ) VALUES (
+            :id, :team_id, :hypothesis_id, 'high', 'moderate',
+            'decay', NULL, :task_id, 'rw5-mismatched-hypothesis-created-anchor',
+            :created_at, 1, :epoch_id, :accepted_at, 3, 1, 'rw5-decay-v1',
+            'hypothesis_created_event', :anchor_id, 1
+        )
+        """,
+        {
+            "id": uuid4(),
+            "team_id": context.team_id,
+            "hypothesis_id": context.hypothesis_id,
+            "task_id": context.source_task_id,
+            "created_at": accepted_at,
+            "epoch_id": context.epoch_id,
+            "accepted_at": accepted_at,
+            "anchor_id": uuid4(),
+        },
+        "23514",
+    )
 
     stale_link_id = uuid4()
     _assert_sqlstate(
@@ -999,7 +1066,7 @@ def test_active_epoch_evidence_and_confidence_guards_reject_stale_metadata(
         ) VALUES (
             :id, :team_id, :hypothesis_id, 'low', 'high',
             'evidence', :link_id, :task_id, 'rw5-gapped-confidence',
-            :created_at, 1, :epoch_id, :accepted_at, 3
+            :created_at, 1, :epoch_id, :accepted_at, 4
         )
         """,
         {
@@ -1024,7 +1091,7 @@ def test_active_epoch_evidence_and_confidence_guards_reject_stale_metadata(
         ) VALUES (
             :id, :team_id, :hypothesis_id, 'low', 'high',
             'evidence', :link_id, :task_id, 'rw5-broken-confidence-chain',
-            :created_at, 1, :epoch_id, :accepted_at, 2
+            :created_at, 1, :epoch_id, :accepted_at, 3
         )
         """,
         {

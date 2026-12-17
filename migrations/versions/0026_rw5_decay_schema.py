@@ -298,7 +298,8 @@ def _create_functions(connection: Connection) -> None:
                         SELECT EXISTS (
                             SELECT 1
                             FROM public.events AS event
-                            WHERE event.type = 'hypothesis_created'
+                            WHERE event.id = NEW.anchor_id
+                              AND event.type = 'hypothesis_created'
                               AND event.payload ->> 'hypothesis_id'
                                   = NEW.hypothesis_id::text
                               AND event.payload ->> 'team_id' = NEW.team_id::text
@@ -459,7 +460,8 @@ def upgrade() -> None:
     connection = op.get_bind()
     _assert_watch_owner(connection)
     connection.exec_driver_sql(
-        "LOCK TABLE public.evidence_links, public.confidence_changes "
+        "LOCK TABLE public.teams, public.team_policies, public.hypotheses, "
+        "public.evidence_links, public.confidence_changes "
         "IN ACCESS EXCLUSIVE MODE NOWAIT;"
     )
 
@@ -786,7 +788,9 @@ def downgrade() -> None:
     connection = op.get_bind()
     _assert_watch_owner(connection)
     connection.exec_driver_sql(
-        "LOCK TABLE public.evidence_links, public.confidence_changes "
+        "LOCK TABLE public.teams, public.team_policies, public.hypotheses, "
+        "public.evidence_links, public.confidence_changes, "
+        "public.decay_events, public.decay_epoch_baselines, public.decay_epochs "
         "IN ACCESS EXCLUSIVE MODE NOWAIT;"
     )
 
