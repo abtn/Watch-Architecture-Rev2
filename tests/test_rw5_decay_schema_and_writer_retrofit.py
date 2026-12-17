@@ -1186,12 +1186,12 @@ def test_pre_epoch_teams_allow_legacy_metadata_and_reject_partial_metadata(
     )
     with session_factory.begin() as session:
         assert session.execute(
-            text("DELETE FROM public.evidence_links WHERE id = :id"),
-            {"id": link_id},
-        ).rowcount == 1
-        assert session.execute(
             text("DELETE FROM public.confidence_changes WHERE id = :id"),
             {"id": confidence_change_id},
+        ).rowcount == 1
+        assert session.execute(
+            text("DELETE FROM public.evidence_links WHERE id = :id"),
+            {"id": link_id},
         ).rowcount == 1
 
 
