@@ -239,6 +239,9 @@ def _seed_hypothesis_and_link(
     hypothesis_id: UUID | None = None,
     evidence_id: UUID | None = None,
     created_at: datetime | None = None,
+    signal_id: UUID | None = None,
+    quote_start: int | None = None,
+    quote_end: int | None = None,
 ) -> tuple[UUID, UUID]:
     hypothesis_id = hypothesis_id or uuid4()
     evidence_id = evidence_id or uuid4()
@@ -267,13 +270,21 @@ def _seed_hypothesis_and_link(
                 originating_task_id=fixture.source_task_id,
                 source_kind="signal",
                 outcome_id=None,
-                signal_id=fixture.signal_id,
+                signal_id=signal_id if signal_id is not None else fixture.signal_id,
                 snapshot_ref=fixture.snapshot_ref,
                 snapshot_hash=fixture.snapshot_hash,
                 stance="supports",
                 quote_text=_QUOTE,
-                quote_start=_CONTENT.decode("utf-8").index(_QUOTE),
-                quote_end=_CONTENT.decode("utf-8").index(_QUOTE) + len(_QUOTE),
+                quote_start=(
+                    quote_start
+                    if quote_start is not None
+                    else _CONTENT.decode("utf-8").index(_QUOTE)
+                ),
+                quote_end=(
+                    quote_end
+                    if quote_end is not None
+                    else _CONTENT.decode("utf-8").index(_QUOTE) + len(_QUOTE)
+                ),
                 reference_key=f"rw3:{evidence_id}",
                 created_at=now,
             )
@@ -914,12 +925,13 @@ def test_context_rejects_quote_offsets_outside_source_snapshot(
 ) -> None:
     _, created = _create_task(session_factory, rw3_fixture)
     _admit_fixture_task(session_factory, created.task_id)
-    _, evidence_id = _seed_hypothesis_and_link(session_factory, rw3_fixture)
-    with session_factory.begin() as session:
-        link = session.get(EvidenceLink, evidence_id)
-        assert link is not None
-        link.quote_start = len(_CONTENT) + 10
-        link.quote_end = link.quote_start + len(_QUOTE)
+    invalid_quote_start = len(_CONTENT) + 10
+    _seed_hypothesis_and_link(
+        session_factory,
+        rw3_fixture,
+        quote_start=invalid_quote_start,
+        quote_end=invalid_quote_start + len(_QUOTE),
+    )
 
     with pytest.raises(
         UpdateThreadContextError,
@@ -4808,9 +4820,6 @@ def test_context_rejects_evidence_signal_from_another_team_domain(
 ) -> None:
     _, created = _create_task(session_factory, rw3_fixture)
     _admit_fixture_task(session_factory, created.task_id)
-    hypothesis_id, evidence_id = _seed_hypothesis_and_link(
-        session_factory, rw3_fixture
-    )
     foreign_signal_id = uuid4()
     with session_factory.begin() as session:
         session.add(
@@ -4825,10 +4834,11 @@ def test_context_rejects_evidence_signal_from_another_team_domain(
             )
         )
         session.flush()
-        link = session.get(EvidenceLink, evidence_id)
-        assert link is not None
-        assert link.hypothesis_id == hypothesis_id
-        link.signal_id = foreign_signal_id
+    _seed_hypothesis_and_link(
+        session_factory,
+        rw3_fixture,
+        signal_id=foreign_signal_id,
+    )
 
     assembler = UpdateThreadContextAssembler(session_factory, snapshot_store)
     with pytest.raises(

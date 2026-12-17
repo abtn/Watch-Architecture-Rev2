@@ -16,12 +16,13 @@ from typing import TYPE_CHECKING, Annotated, Literal, Union
 from uuid import UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.database_locking import CanonicalLockCoordinator, LockAcquisitionError
 from core.models import (
     ConfidenceChange,
+    DecayEpoch,
     Event,
     EvidenceLink,
     Hypothesis,
@@ -1851,6 +1852,16 @@ def validate_model_update_thread_terminal(
         raise WorldMemoryError("update_thread_rejection_result_invalid")
 
 
+def _database_clock_timestamp(session: Session) -> datetime:
+    """Return PostgreSQL clock_timestamp normalized to an aware UTC datetime."""
+    value = session.scalar(select(func.clock_timestamp()))
+    if not isinstance(value, datetime):
+        raise WorldMemoryError("database_clock_timestamp_unavailable")
+    if value.tzinfo is None or value.utcoffset() is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 class WorldMemoryCommitService:
     """Validate and commit one complete trusted proposal set atomically."""
 
@@ -2091,7 +2102,7 @@ class WorldMemoryCommitService:
                 from_status: Literal["active", "dormant"] = (
                     "active" if thread.status == "active" else "dormant"
                 )
-                committed_at = datetime.now(timezone.utc)
+                committed_at = _database_clock_timestamp(session)
                 resolved_event_id = uuid4()
                 thread.status = "resolved"
                 session.add(
@@ -2435,8 +2446,6 @@ class WorldMemoryCommitService:
                 for proposal in proposals
                 if proposal.key in valid_proposal_keys
             ]
-            committed_at = datetime.now(timezone.utc)
-
             if not valid_proposal_keys:
                 return _record_rejected_for_actor(
                     session,
@@ -2447,6 +2456,30 @@ class WorldMemoryCommitService:
                     rejected,
                     operator_envelope=operator_envelope,
                 )
+
+            # Allocate the one accepted Team revision before staging any of the
+            # immutable world-memory history rows. Replays and rejected-only
+            # requests returned above without touching the revision.
+            team_revision = coordinator.allocate_world_memory_revision(team.id)
+            accepted_at = _database_clock_timestamp(session)
+            committed_at = accepted_at
+            active_epoch = session.scalar(
+                select(DecayEpoch).where(
+                    DecayEpoch.team_id == task.team_id,
+                    DecayEpoch.status == "active",
+                )
+            )
+            from core.state_assessment import _timestamp
+
+            epoch_event_metadata: dict[str, object] = (
+                {
+                    "team_revision": team_revision,
+                    "epoch_id": str(active_epoch.id),
+                    "accepted_at": _timestamp(accepted_at),
+                }
+                if active_epoch is not None
+                else {}
+            )
 
             for proposal in proposals:
                 if proposal.key in rejected:
@@ -2527,6 +2560,16 @@ class WorldMemoryCommitService:
                                 "hypothesis_id": str(proposal.hypothesis_id),
                                 "thread_id": str(commit_context.thread_id),
                                 "confidence": "low",
+                                **(
+                                    {
+                                        "team_revision": team_revision,
+                                        "epoch_id": str(active_epoch.id),
+                                        "epoch_ordinal": active_epoch.epoch_ordinal,
+                                        "accepted_at": _timestamp(accepted_at),
+                                    }
+                                    if active_epoch is not None
+                                    else {}
+                                ),
                             },
                             created_at=committed_at,
                         )
@@ -2540,6 +2583,11 @@ class WorldMemoryCommitService:
                 if proposal.key not in valid_evidence:
                     continue
                 link, _ = valid_evidence[proposal.key]
+                link.created_at = accepted_at
+                if active_epoch is not None:
+                    link.team_revision = team_revision
+                    link.epoch_id = active_epoch.id
+                    link.accepted_at = accepted_at
                 session.add(link)
                 evidence_link_ids.append(str(link.id))
                 if link.stance in {"supports", "challenges"}:
@@ -2556,6 +2604,7 @@ class WorldMemoryCommitService:
                             **_actor_provenance_fields(
                                 actor, commit_context.request_fingerprint
                             ),
+                            **epoch_event_metadata,
                             "proposal_key": proposal.key,
                             "evidence_link_id": str(link.id),
                             "hypothesis_id": str(link.hypothesis_id),
@@ -2567,9 +2616,31 @@ class WorldMemoryCommitService:
                     )
                 )
 
+            next_transition_ordinals: dict[UUID, int] = {}
+            if active_epoch is not None:
+                for _, hypothesis, _, _ in valid_confidence:
+                    if hypothesis.id not in next_transition_ordinals:
+                        latest_ordinal = session.scalar(
+                            select(
+                                func.coalesce(
+                                    func.max(ConfidenceChange.transition_ordinal), 0
+                                )
+                            ).where(
+                                ConfidenceChange.team_id == task.team_id,
+                                ConfidenceChange.hypothesis_id == hypothesis.id,
+                            )
+                        )
+                        next_transition_ordinals[hypothesis.id] = (
+                            int(latest_ordinal or 0) + 1
+                        )
+
             for proposal, hypothesis, evidence, from_band in valid_confidence:
                 if proposal.key not in valid_proposal_keys:
                     continue
+                transition_ordinal = None
+                if active_epoch is not None:
+                    transition_ordinal = next_transition_ordinals[hypothesis.id]
+                    next_transition_ordinals[hypothesis.id] += 1
                 change = ConfidenceChange(
                     id=uuid4(),
                     team_id=task.team_id,
@@ -2580,7 +2651,11 @@ class WorldMemoryCommitService:
                     evidence_link_id=evidence.id,
                     created_by_task_id=task.id,
                     idempotency_key=proposal.key,
-                    created_at=committed_at,
+                    team_revision=team_revision if active_epoch is not None else 0,
+                    epoch_id=active_epoch.id if active_epoch is not None else None,
+                    accepted_at=accepted_at if active_epoch is not None else None,
+                    transition_ordinal=transition_ordinal,
+                    created_at=accepted_at,
                 )
                 session.add(change)
                 confidence_change_ids.append(str(change.id))
@@ -2596,6 +2671,7 @@ class WorldMemoryCommitService:
                             **_actor_provenance_fields(
                                 actor, commit_context.request_fingerprint
                             ),
+                            **epoch_event_metadata,
                             "proposal_key": proposal.key,
                             "hypothesis_id": str(hypothesis.id),
                             "confidence_change_id": str(change.id),
@@ -2606,6 +2682,10 @@ class WorldMemoryCommitService:
                         created_at=committed_at,
                     )
                 )
+                if active_epoch is not None:
+                    # Insert each transition before checking the next ordinal;
+                    # the database trigger validates the durable chain.
+                    session.flush()
 
             for proposal, hypothesis, successor in valid_transitions:
                 if proposal.key not in valid_proposal_keys:
@@ -2718,12 +2798,6 @@ class WorldMemoryCommitService:
                     "evidence_link_ids": evidence_link_ids,
                     "confidence_change_ids": confidence_change_ids,
                 }
-            # Operator and model-worker commits share this path. Allocate only
-            # after at least one durable world-memory mutation has been staged;
-            # replay and all-rejected paths returned before reaching this point.
-            if valid_proposal_keys:
-                coordinator.allocate_world_memory_revision(team.id)
-
             marker = Event(
                 id=uuid4(),
                 task_id=task.id,

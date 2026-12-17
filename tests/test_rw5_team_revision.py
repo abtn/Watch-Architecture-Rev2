@@ -75,6 +75,15 @@ def _has_team_revision_column(engine: Engine) -> bool:
         )
 
 
+def _current_alembic_revision(engine: Engine) -> str:
+    with engine.connect() as connection:
+        revision = connection.scalar(
+            text("SELECT version_num FROM public.alembic_version")
+        )
+    assert revision is not None
+    return revision
+
+
 @pytest.mark.isolated_db
 def test_0024_team_revision_upgrade_downgrade_and_nonnegative_check(
     database_engine: Engine,
@@ -130,8 +139,11 @@ def test_0024_team_revision_nowait_lock_conflict(
     target_revision: str,
     column_remains: bool,
 ) -> None:
-    if starting_revision.startswith("0023"):
-        _migrate(database_engine, "downgrade", starting_revision)
+    # Isolated databases are cloned from the current migration head, not
+    # from the historical revision this test case is intended to exercise.
+    # Move to that exact starting point before acquiring the deliberate lock.
+    _migrate(database_engine, "downgrade", starting_revision)
+    assert _current_alembic_revision(database_engine) == starting_revision
     assert _has_team_revision_column(database_engine) is column_remains
 
     blocker = database_engine.connect()

@@ -1,10 +1,57 @@
-"""Shared TeamPolicy budget and review-rule parsing."""
+"""Shared TeamPolicy budget, review, and decay-rule parsing."""
 
+import math
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 
 class InvalidPolicyError(ValueError):
     """Raised when a TeamPolicy rule group is not validly configured."""
+
+
+
+DECAY_ACTION_LOWER_ONE_BAND = "lower_one_band_per_window"
+
+
+@dataclass(frozen=True)
+class DecayPolicy:
+    decay_window: timedelta
+    decay_action: str
+
+
+def decay_policy(rules: Any) -> DecayPolicy:
+    """Parse the narrow, pinned RW-5 decay policy from TeamPolicy rules."""
+    if not isinstance(rules, dict):
+        raise InvalidPolicyError("invalid_team_policy_rules")
+    decay = rules.get("decay")
+    if not isinstance(decay, dict):
+        raise InvalidPolicyError("invalid_team_policy_decay")
+
+    allowed_keys = {"decay_window_seconds", "decay_action"}
+    if set(decay) - allowed_keys:
+        raise InvalidPolicyError("unsupported_team_policy_decay_key")
+
+    seconds = decay.get("decay_window_seconds")
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        raise InvalidPolicyError("invalid_team_policy_decay_window")
+    try:
+        finite_seconds = math.isfinite(seconds)
+    except OverflowError as error:
+        raise InvalidPolicyError("invalid_team_policy_decay_window") from error
+    if not finite_seconds or seconds <= 0:
+        raise InvalidPolicyError("invalid_team_policy_decay_window")
+    try:
+        window = timedelta(seconds=float(seconds))
+    except OverflowError as error:
+        raise InvalidPolicyError("invalid_team_policy_decay_window") from error
+    if window.total_seconds() <= 0:
+        raise InvalidPolicyError("invalid_team_policy_decay_window")
+
+    action = decay.get("decay_action", DECAY_ACTION_LOWER_ONE_BAND)
+    if action != DECAY_ACTION_LOWER_ONE_BAND:
+        raise InvalidPolicyError("unsupported_team_policy_decay_action")
+    return DecayPolicy(decay_window=window, decay_action=action)
 
 
 def daily_task_quota(rules: Any) -> int | None:

@@ -104,12 +104,14 @@ def main() -> int:
                       AND relation.relname IN (
                           'teams', 'team_policies', 'threads', 'objectives',
                           'events', 'tasks', 'plans', 'plan_actions', 'signals',
-                          'outcomes', 'hypotheses', 'evidence_links'
+                          'outcomes', 'hypotheses', 'evidence_links',
+                          'confidence_changes',
+                          'decay_epochs', 'decay_epoch_baselines', 'decay_events'
                       )
                       AND relation.relkind IN ('r', 'p')
                     """
                 )
-                if cursor.fetchone()[0] != 12:
+                if cursor.fetchone()[0] != 16:
                     raise RuntimeError(
                         "Expected all frozen CG-01/C-01 tables after Alembic migrations"
                     )
@@ -188,7 +190,8 @@ def main() -> int:
                         "id, team_id, subject_kind, evaluation_id, hypothesis_id, "
                         "originating_task_id, source_kind, outcome_id, signal_id, "
                         "snapshot_ref, snapshot_hash, stance, quote_text, quote_start, "
-                        "quote_end, reference_key",
+                        "quote_end, reference_key, created_at, team_revision, "
+                        "epoch_id, accepted_at",
                     ),
                     (
                         "hypotheses",
@@ -200,6 +203,42 @@ def main() -> int:
                         "hypotheses",
                         "UPDATE",
                         "confidence, status, last_touched_at",
+                    ),
+                    (
+                        "confidence_changes",
+                        "INSERT",
+                        "id, team_id, hypothesis_id, from_confidence, to_confidence, "
+                        "cause_kind, evidence_link_id, created_by_task_id, "
+                        "idempotency_key, created_at, team_revision, epoch_id, "
+                        "accepted_at, transition_ordinal, policy_version, "
+                        "algorithm_version, anchor_kind, anchor_id, window_ordinal",
+                    ),
+                    (
+                        "decay_epochs",
+                        "INSERT",
+                        "id, team_id, epoch_ordinal, predecessor_epoch_id, "
+                        "transition_kind, transition_key, policy_version, "
+                        "algorithm_version, baseline_team_revision, origin_at, "
+                        "last_clock_at, clock_rebase_generation, status, "
+                        "created_by_actor, created_at",
+                    ),
+                    (
+                        "decay_epochs",
+                        "UPDATE",
+                        "status, last_clock_at, clock_rebase_generation",
+                    ),
+                    (
+                        "decay_epoch_baselines",
+                        "INSERT",
+                        "id, team_id, epoch_id, hypothesis_id, baseline_confidence, "
+                        "baseline_team_revision, baseline_at, anchor_kind, anchor_id, "
+                        "last_included_evidence_link_id, "
+                        "last_included_confidence_change_id, created_at",
+                    ),
+                    (
+                        "decay_events",
+                        "INSERT",
+                        "id, team_id, epoch_id, type, payload, created_at",
                     ),
                 )
                 for table, privilege, columns in grants:
@@ -452,6 +491,143 @@ def main() -> int:
                         "watch_runtime has column-level signal_dispositions REFERENCES"
                     )
                 print("SIGNAL_DISPOSITIONS_INSERT_PRIVILEGE_PREFLIGHT=PASS")
+
+
+                rw5_insert_columns = {
+                    "evidence_links": {
+                        "id", "team_id", "subject_kind", "evaluation_id",
+                        "hypothesis_id", "originating_task_id", "source_kind",
+                        "outcome_id", "signal_id", "snapshot_ref", "snapshot_hash",
+                        "stance", "quote_text", "quote_start", "quote_end",
+                        "reference_key", "created_at", "team_revision", "epoch_id",
+                        "accepted_at",
+                    },
+                    "confidence_changes": {
+                        "id", "team_id", "hypothesis_id", "from_confidence",
+                        "to_confidence", "cause_kind", "evidence_link_id",
+                        "created_by_task_id", "idempotency_key", "created_at",
+                        "team_revision", "epoch_id", "accepted_at",
+                        "transition_ordinal", "policy_version", "algorithm_version",
+                        "anchor_kind", "anchor_id", "window_ordinal",
+                    },
+                    "decay_epochs": {
+                        "id", "team_id", "epoch_ordinal", "predecessor_epoch_id",
+                        "transition_kind", "transition_key", "policy_version",
+                        "algorithm_version", "baseline_team_revision", "origin_at",
+                        "last_clock_at", "clock_rebase_generation", "status",
+                        "created_by_actor", "created_at",
+                    },
+                    "decay_epoch_baselines": {
+                        "id", "team_id", "epoch_id", "hypothesis_id",
+                        "baseline_confidence", "baseline_team_revision", "baseline_at",
+                        "anchor_kind", "anchor_id", "last_included_evidence_link_id",
+                        "last_included_confidence_change_id", "created_at",
+                    },
+                    "decay_events": {
+                        "id", "team_id", "epoch_id", "type", "payload", "created_at",
+                    },
+                }
+                for table, expected_columns in rw5_insert_columns.items():
+                    cursor.execute(
+                        """
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = %s
+                          AND has_column_privilege(
+                              'watch_test_app',
+                              'public.' || table_name,
+                              column_name,
+                              'INSERT'
+                          )
+                        ORDER BY column_name
+                        """,
+                        (table,),
+                    )
+                    actual_columns = {row[0] for row in cursor.fetchall()}
+                    if actual_columns != expected_columns:
+                        missing = sorted(expected_columns - actual_columns)
+                        unexpected = sorted(actual_columns - expected_columns)
+                        raise RuntimeError(
+                            f"watch_test_app {table} INSERT privilege mismatch: "
+                            f"missing={missing}; unexpected={unexpected}"
+                        )
+
+                cursor.execute(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'decay_epochs'
+                      AND has_column_privilege(
+                          'watch_test_app', 'public.decay_epochs',
+                          column_name, 'UPDATE'
+                      )
+                    ORDER BY column_name
+                    """
+                )
+                actual_epoch_updates = {row[0] for row in cursor.fetchall()}
+                expected_epoch_updates = {
+                    "status", "last_clock_at", "clock_rebase_generation"
+                }
+                if actual_epoch_updates != expected_epoch_updates:
+                    raise RuntimeError(
+                        "watch_test_app decay_epochs UPDATE privilege mismatch: "
+                        f"expected={sorted(expected_epoch_updates)}; "
+                        f"actual={sorted(actual_epoch_updates)}"
+                    )
+
+                for table in (
+                    "decay_epochs", "decay_epoch_baselines",
+                    "decay_events", "confidence_changes",
+                ):
+                    for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                        cursor.execute(
+                            "SELECT has_table_privilege('watch_test_app', %s, %s)",
+                            (f"public.{table}", privilege),
+                        )
+                        if cursor.fetchone()[0]:
+                            raise RuntimeError(
+                                f"watch_test_app has table-level {privilege} "
+                                f"on {table}"
+                            )
+
+                for table in (
+                    "decay_epochs", "decay_epoch_baselines", "decay_events"
+                ):
+                    cursor.execute(
+                        "SELECT has_table_privilege("
+                        "'watch_runtime', %s, 'SELECT')",
+                        (f"public.{table}",),
+                    )
+                    if not cursor.fetchone()[0]:
+                        raise RuntimeError(
+                            f"watch_runtime must retain SELECT on {table}"
+                        )
+                    for privilege in (
+                        "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES",
+                        "TRIGGER",
+                    ):
+                        cursor.execute(
+                            "SELECT has_table_privilege('watch_runtime', %s, %s)",
+                            (f"public.{table}", privilege),
+                        )
+                        if cursor.fetchone()[0]:
+                            raise RuntimeError(
+                                f"watch_runtime has unexpected {privilege} on {table}"
+                            )
+                    for privilege in ("INSERT", "UPDATE", "REFERENCES"):
+                        cursor.execute(
+                            "SELECT has_any_column_privilege("
+                            "'watch_runtime', %s, %s)",
+                            (f"public.{table}", privilege),
+                        )
+                        if cursor.fetchone()[0]:
+                            raise RuntimeError(
+                                f"watch_runtime has column-level {privilege} "
+                                f"on {table}"
+                            )
+                print("RW5_DECAY_PRIVILEGE_PREFLIGHT=PASS")
 
                 cursor.execute(
                     "CREATE SCHEMA watch_test_locks AUTHORIZATION watch_owner"

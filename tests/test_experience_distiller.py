@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, event, func, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
@@ -113,6 +113,19 @@ from core.task_runtime import (
     TaskRuntime,
     TerminalObservation,
 )
+
+
+def _assert_evidence_link_update_rejected(
+    session_factory, statement: str, parameters: dict[str, object]
+) -> None:
+    with pytest.raises(DBAPIError) as error:
+        with session_factory.begin() as session:
+            session.execute(text(statement), parameters)
+    sqlstate = getattr(error.value.orig, "sqlstate", None) or getattr(
+        error.value.orig, "pgcode", None
+    )
+    assert sqlstate == "55000"
+
 
 _FAKE_PROVIDER = "watch_test_fake"
 _FAKE_MODEL = "watch-r6f-distillation-fake"
@@ -978,40 +991,43 @@ def test_mention_evidence_is_retained_as_context_reference(
         assert reference not in state["contrary_evidence_refs"]
 
 
-def test_changed_evidence_during_provider_call_invalidates_proposal(
+def test_evidence_link_update_during_provider_call_is_rejected(
     session_factory, snapshot_store, distillation_fixture
 ):
     fixture = distillation_fixture(1, False)
+    with session_factory() as session:
+        link = session.scalar(
+            select(EvidenceLink).where(
+                EvidenceLink.subject_id == fixture.cases[0].evaluation_id
+            )
+        )
+        assert link is not None
+        link_id = link.id
 
     def mutate_evidence() -> None:
-        with session_factory.begin() as session:
-            link = session.scalar(
-                select(EvidenceLink).where(
-                    EvidenceLink.subject_id == fixture.cases[0].evaluation_id
-                )
-            )
-            assert link is not None
-            link.stance = "challenges"
+        _assert_evidence_link_update_rejected(
+            session_factory,
+            "UPDATE public.evidence_links "
+            "SET stance = 'challenges' WHERE id = :id",
+            {"id": link_id},
+        )
 
     provider = _provider(on_call=mutate_evidence)
-    with pytest.raises(
-        ExperienceDistillerError, match="evidence_link_integrity_mismatch"
-    ):
-        _distiller(session_factory, snapshot_store, provider).propose(
-            fixture.distillation_task_id, [fixture.cases[0].evaluation_id]
-        )
+    result = _distiller(session_factory, snapshot_store, provider).propose(
+        fixture.distillation_task_id, [fixture.cases[0].evaluation_id]
+    )
+    assert result.learning_change_id is not None
     with session_factory() as session:
         charge = session.scalar(
             select(TaskGenerationCharge).where(
                 TaskGenerationCharge.task_id == fixture.distillation_task_id
             )
         )
+        link = session.get(EvidenceLink, link_id)
+        change = session.get(LearningChange, result.learning_change_id)
         assert charge is not None and charge.status == "reconciled"
-        assert session.scalar(
-            select(LearningChange.id).where(
-                LearningChange.proposed_by_task_id == fixture.distillation_task_id
-            )
-        ) is None
+        assert link is not None and link.stance == "supports"
+        assert change is not None and change.status == "proposed"
 
 
 def test_provider_model_mismatch_marks_cost_unknown_and_blocks_proposal(
@@ -1039,25 +1055,31 @@ def test_provider_model_mismatch_marks_cost_unknown_and_blocks_proposal(
         ) is None
 
 
-def test_tampered_evidence_link_is_rejected(
+def test_evidence_link_stance_update_is_rejected_by_storage_guard(
     session_factory, snapshot_store, distillation_fixture
 ):
     fixture = distillation_fixture(1, False)
-    with session_factory.begin() as session:
+    with session_factory() as session:
         link = session.scalar(
             select(EvidenceLink).where(
                 EvidenceLink.subject_id == fixture.cases[0].evaluation_id
             )
         )
         assert link is not None
-        link.stance = "challenges"
-    distiller = _distiller(session_factory, snapshot_store, _provider())
-    with pytest.raises(
-        ExperienceDistillerError, match="evidence_link_integrity_mismatch"
-    ):
-        distiller.build_evidence_pack(
-            fixture.distillation_task_id, [fixture.cases[0].evaluation_id]
-        )
+        link_id = link.id
+
+    _assert_evidence_link_update_rejected(
+        session_factory,
+        "UPDATE public.evidence_links "
+        "SET stance = 'challenges' WHERE id = :id",
+        {"id": link_id},
+    )
+    _distiller(session_factory, snapshot_store, _provider()).build_evidence_pack(
+        fixture.distillation_task_id, [fixture.cases[0].evaluation_id]
+    )
+    with session_factory() as session:
+        link = session.get(EvidenceLink, link_id)
+        assert link is not None and link.stance == "supports"
 
 
 def test_provider_failure_marks_cost_unknown_and_creates_no_proposal(
@@ -4464,18 +4486,14 @@ def test_revalidation_rejects_untrusted_provider_draft_without_record_and_recove
 
 
 @pytest.mark.parametrize(
-    ("drift_case", "expected_failure_reason"),
-    [
-        ("evidence_link_stance", "evaluation_proposal_hash_mismatch"),
-        ("source_outcome_hash", "source_task_outcome_event_mismatch"),
-    ],
+    "expected_failure_reason",
+    ["source_task_outcome_event_mismatch"],
 )
 def test_revalidation_rebuild_rejects_changed_canonical_evidence_before_admission(
     session_factory,
     snapshot_store,
     distillation_fixture,
     request,
-    drift_case: str,
     expected_failure_reason: str,
 ):
     fixture = distillation_fixture(
@@ -4533,20 +4551,12 @@ def test_revalidation_rebuild_rejects_changed_canonical_evidence_before_admissio
     )
     from core.task_runtime import TaskNotEligible
 
-    link_id: UUID | None = None
-    original_stance: str | None = None
-    original_reference_key: str | None = None
     outcome_id: UUID | None = None
     original_outcome_hash: str | None = None
     original_outcome_snapshot_ref: str | None = None
 
     def cleanup_revalidation_source_drift() -> None:
         with session_factory.begin() as session:
-            if link_id is not None:
-                link = session.get(EvidenceLink, link_id)
-                if link is not None and original_stance is not None:
-                    link.stance = original_stance
-                    link.reference_key = original_reference_key
             if (
                 outcome_id is not None
                 and original_outcome_hash is not None
@@ -4596,63 +4606,31 @@ def test_revalidation_rebuild_rejects_changed_canonical_evidence_before_admissio
 
     request.addfinalizer(cleanup_revalidation_source_drift)
 
-    if drift_case == "evidence_link_stance":
-        with session_factory() as session:
-            link = session.scalar(
-                select(EvidenceLink)
-                .where(
-                    EvidenceLink.subject_id == fixture.cases[0].evaluation_id,
-                    EvidenceLink.team_id == fixture.team_id,
-                )
-                .order_by(EvidenceLink.reference_key)
-            )
-            assert link is not None
-            assert link.source_kind == "outcome"
-            assert link.stance == "supports"
-            link_id = link.id
-            original_stance = link.stance
-            original_reference_key = link.reference_key
-    else:
-        with session_factory() as session:
-            source_outcome = session.get(Outcome, fixture.cases[0].outcome_id)
-            assert source_outcome is not None
-            outcome_id = source_outcome.id
-            original_outcome_hash = source_outcome.observation_hash
-            original_outcome_snapshot_ref = source_outcome.observation_snapshot_ref
+    with session_factory() as session:
+        source_outcome = session.get(Outcome, fixture.cases[0].outcome_id)
+        assert source_outcome is not None
+        outcome_id = source_outcome.id
+        original_outcome_hash = source_outcome.observation_hash
+        original_outcome_snapshot_ref = source_outcome.observation_snapshot_ref
 
     with session_factory.begin() as session:
-        if drift_case == "evidence_link_stance":
-            link = session.get(EvidenceLink, link_id)
-            assert link is not None
-            link.stance = "mentions"
-            link.reference_key = EvaluationService._link_payload(link)[
-                "reference_key"
-            ]
-            assert link.reference_key != original_reference_key
-        else:
-            source_outcome = session.get(Outcome, outcome_id)
-            assert source_outcome is not None
-            tampered_hash = "sha256:" + "0" * 64
-            source_outcome.observation_hash = tampered_hash
-            source_outcome.observation_snapshot_ref = (
-                "snap://sha256/" + tampered_hash.removeprefix("sha256:")
-            )
+        source_outcome = session.get(Outcome, outcome_id)
+        assert source_outcome is not None
+        tampered_hash = "sha256:" + "0" * 64
+        source_outcome.observation_hash = tampered_hash
+        source_outcome.observation_snapshot_ref = (
+            "snap://sha256/" + tampered_hash.removeprefix("sha256:")
+        )
 
     with pytest.raises(TaskNotEligible) as drift_error:
         runner.run(task_id)
     assert str(drift_error.value) == expected_failure_reason
 
     with session_factory.begin() as session:
-        if drift_case == "evidence_link_stance":
-            link = session.get(EvidenceLink, link_id)
-            assert link is not None
-            link.stance = original_stance
-            link.reference_key = original_reference_key
-        else:
-            source_outcome = session.get(Outcome, outcome_id)
-            assert source_outcome is not None
-            source_outcome.observation_hash = original_outcome_hash
-            source_outcome.observation_snapshot_ref = original_outcome_snapshot_ref
+        source_outcome = session.get(Outcome, outcome_id)
+        assert source_outcome is not None
+        source_outcome.observation_hash = original_outcome_hash
+        source_outcome.observation_snapshot_ref = original_outcome_snapshot_ref
 
     with session_factory() as session:
         task = session.get(Task, task_id)
@@ -7470,7 +7448,7 @@ def test_learning_commit_rejection_is_durable_without_knowledge_item(
             session.execute(delete(Task).where(Task.id == task_id))
 
 
-def test_learning_commit_rejects_stale_or_tampered_evidence_without_partial_state(
+def test_learning_commit_uses_evidence_after_mutation_attempt_is_rejected(
     session_factory, snapshot_store, distillation_fixture
 ):
     fixture = distillation_fixture(1, False)
@@ -7489,39 +7467,38 @@ def test_learning_commit_rejects_stale_or_tampered_evidence_without_partial_stat
     task_id, attempt, principal = _create_admitted_approval_task(
         session_factory, snapshot_store, fixture.team_id, proposal.learning_change_id
     )
-    try:
-        with session_factory.begin() as session:
-            link = session.scalar(
-                select(EvidenceLink).where(
-                    EvidenceLink.subject_id == fixture.cases[0].evaluation_id
-                )
+    with session_factory() as session:
+        link = session.scalar(
+            select(EvidenceLink).where(
+                EvidenceLink.subject_id == fixture.cases[0].evaluation_id
             )
-            assert link is not None
-            link.stance = "challenges"
+        )
+        assert link is not None
+        link_id = link.id
 
-        with pytest.raises(
-            LearningCommitError, match="evidence_link_integrity_mismatch"
-        ):
-            LearningCommitService(session_factory, snapshot_store).decide(
-                task_id, attempt, principal
-            )
+    _assert_evidence_link_update_rejected(
+        session_factory,
+        "UPDATE public.evidence_links "
+        "SET stance = 'challenges' WHERE id = :id",
+        {"id": link_id},
+    )
+    try:
+        result = LearningCommitService(session_factory, snapshot_store).decide(
+            task_id, attempt, principal
+        )
+        assert result.knowledge_item_id is not None
         with session_factory() as session:
             change = session.get(LearningChange, proposal.learning_change_id)
-            assert change is not None and change.status == "proposed"
-            assert change.committed_by_task_id is None
-            assert session.scalar(
-                select(KnowledgeItem.id).where(
-                    KnowledgeItem.origin_learning_change_id == change.id
-                )
-            ) is None
+            link = session.get(EvidenceLink, link_id)
+            assert change is not None and change.status == "accepted"
+            assert change.committed_by_task_id == task_id
+            assert link is not None and link.stance == "supports"
             assert session.scalar(
                 select(Event.id).where(
                     Event.task_id == task_id,
-                    Event.type.in_(
-                        ("learning_change_accepted", "learning_change_rejected")
-                    ),
+                    Event.type == "learning_change_accepted",
                 )
-            ) is None
+            ) is not None
     finally:
         with session_factory.begin() as session:
             committed_change_ids = list(

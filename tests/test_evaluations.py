@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.evaluations import (
@@ -276,44 +276,61 @@ def test_evaluation_task_cannot_finalize_as_no_change(
         assert task is not None and task.status == "running"
 
 
-def test_evaluation_record_rejects_changed_originating_task(
+def _assert_evidence_link_update_rejected(
+    session_factory, statement: str, parameters: dict[str, object]
+) -> None:
+    with pytest.raises(DBAPIError) as error:
+        with session_factory.begin() as session:
+            session.execute(text(statement), parameters)
+    sqlstate = getattr(error.value.orig, "sqlstate", None) or getattr(
+        error.value.orig, "pgcode", None
+    )
+    assert sqlstate == "55000"
+
+
+def test_evaluation_evidence_originating_task_is_immutable(
     session_factory, snapshot_store, evaluation_context
 ):
     service = EvaluationService(session_factory, snapshot_store)
     proposed = _propose(service, evaluation_context)
-    with session_factory.begin() as session:
+    _assert_evidence_link_update_rejected(
+        session_factory,
+        "UPDATE public.evidence_links "
+        "SET originating_task_id = :task_id WHERE evaluation_id = :subject_id",
+        {
+            "task_id": evaluation_context["source_task_id"],
+            "subject_id": proposed.evaluation_id,
+        },
+    )
+    with session_factory() as session:
         link = session.scalar(
             select(EvidenceLink).where(
                 EvidenceLink.subject_id == proposed.evaluation_id
             )
         )
         assert link is not None
-        link.originating_task_id = evaluation_context["source_task_id"]
-    with pytest.raises(
-        EvaluationValidationError,
-        match="evidence_link_originating_task_mismatch",
-    ):
-        service.record(evaluation_context["task_id"], proposed.evaluation_id)
+        assert link.originating_task_id == evaluation_context["task_id"]
 
 
-def test_changed_evidence_link_is_rejected_before_recording(
+def test_evaluation_evidence_stance_is_immutable(
     session_factory, snapshot_store, evaluation_context
 ):
     service = EvaluationService(session_factory, snapshot_store)
     proposed = _propose(service, evaluation_context)
-    with session_factory.begin() as session:
+    _assert_evidence_link_update_rejected(
+        session_factory,
+        "UPDATE public.evidence_links "
+        "SET stance = 'challenges' WHERE evaluation_id = :subject_id",
+        {"subject_id": proposed.evaluation_id},
+    )
+    with session_factory() as session:
         link = session.scalar(
             select(EvidenceLink).where(
                 EvidenceLink.subject_id == proposed.evaluation_id
             )
         )
         assert link is not None
-        link.stance = "challenges"
-    with pytest.raises(
-        EvaluationValidationError,
-        match="evidence_link_integrity_mismatch",
-    ):
-        service.record(evaluation_context["task_id"], proposed.evaluation_id)
+        assert link.stance == "supports"
 
 
 def test_signal_evidence_from_another_domain_is_rejected(
@@ -827,17 +844,28 @@ def test_rw1_confidence_change_cause_check_rejects_invalid_cause_shapes(
     session_factory, rw1_schema_records, cause_kind, evidence_link_id
 ):
     context = rw1_schema_records
-    _assert_pg_constraint(
-        session_factory,
-        _rw1_confidence_change(
-            context,
-            cause_kind=cause_kind,
-            evidence_link_id=(
-                context["hypothesis_link_id"] if evidence_link_id == "link" else None
-            ),
+    change = _rw1_confidence_change(
+        context,
+        cause_kind=cause_kind,
+        evidence_link_id=(
+            context["hypothesis_link_id"] if evidence_link_id == "link" else None
         ),
-        "ck_confidence_changes_cause",
     )
+    if cause_kind == "decay":
+        # The RW-5 pre-epoch guard rejects decay writes before legacy CHECKs run.
+        with session_factory() as session:
+            with pytest.raises(IntegrityError) as error:
+                with session.begin_nested():
+                    session.add(change)
+                    session.flush()
+        assert getattr(error.value.orig, "sqlstate", None) == "23514"
+        assert "invalid pre-epoch ConfidenceChange metadata" in str(error.value.orig)
+    else:
+        _assert_pg_constraint(
+            session_factory,
+            change,
+            "ck_confidence_changes_cause",
+        )
 
 
 def test_rw1_confidence_change_checks_reject_unknown_cause_kind(
@@ -851,13 +879,8 @@ def test_rw1_confidence_change_checks_reject_unknown_cause_kind(
                     _rw1_confidence_change(context, cause_kind="unsupported")
                 )
                 session.flush()
-    assert any(
-        name in str(error.value.orig)
-        for name in (
-            "ck_confidence_changes_cause",
-            "ck_confidence_changes_cause_kind",
-        )
-    )
+    assert getattr(error.value.orig, "sqlstate", None) == "23514"
+    assert "invalid pre-epoch ConfidenceChange metadata" in str(error.value.orig)
 
 
 @pytest.mark.parametrize(

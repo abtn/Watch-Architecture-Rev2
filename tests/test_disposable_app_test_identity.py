@@ -498,6 +498,115 @@ def test_disposable_application_identity_is_narrow_and_non_superuser(
             )
         ) is False
 
+        rw5_insert_columns = {
+            "decay_epochs": {
+                "id", "team_id", "epoch_ordinal", "predecessor_epoch_id",
+                "transition_kind", "transition_key", "policy_version",
+                "algorithm_version", "baseline_team_revision", "origin_at",
+                "last_clock_at", "clock_rebase_generation", "status",
+                "created_by_actor", "created_at",
+            },
+            "decay_epoch_baselines": {
+                "id", "team_id", "epoch_id", "hypothesis_id",
+                "baseline_confidence", "baseline_team_revision", "baseline_at",
+                "anchor_kind", "anchor_id", "last_included_evidence_link_id",
+                "last_included_confidence_change_id", "created_at",
+            },
+            "decay_events": {
+                "id", "team_id", "epoch_id", "type", "payload", "created_at",
+            },
+            "confidence_changes": {
+                "id", "team_id", "hypothesis_id", "from_confidence",
+                "to_confidence", "cause_kind", "evidence_link_id",
+                "created_by_task_id", "idempotency_key", "created_at",
+                "team_revision", "epoch_id", "accepted_at", "transition_ordinal",
+                "policy_version", "algorithm_version", "anchor_kind", "anchor_id",
+                "window_ordinal",
+            },
+        }
+        for table, expected_columns in rw5_insert_columns.items():
+            actual_columns = set(
+                connection.scalars(
+                    text(
+                        """
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = :table
+                          AND has_column_privilege(
+                              current_user, 'public.' || table_name,
+                              column_name, 'INSERT'
+                          )
+                        ORDER BY column_name
+                        """
+                    ),
+                    {"table": table},
+                )
+            )
+            assert actual_columns == expected_columns, table
+            for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                assert connection.scalar(
+                    text(
+                        "SELECT has_table_privilege("
+                        "current_user, :table, :privilege)"
+                    ),
+                    {"table": f"public.{table}", "privilege": privilege},
+                ) is False, (table, privilege)
+
+        expected_rw5_update_columns = {
+            "decay_epochs": {"status", "last_clock_at", "clock_rebase_generation"},
+            "decay_epoch_baselines": set(),
+            "decay_events": set(),
+            "confidence_changes": set(),
+        }
+        for table, expected_columns in expected_rw5_update_columns.items():
+            actual_columns = set(
+                connection.scalars(
+                    text(
+                        """
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = :table
+                          AND has_column_privilege(
+                              current_user, 'public.' || table_name,
+                              column_name, 'UPDATE'
+                          )
+                        ORDER BY column_name
+                        """
+                    ),
+                    {"table": table},
+                )
+            )
+            assert actual_columns == expected_columns, table
+
+        for table in rw5_insert_columns:
+            assert connection.scalar(
+                text(
+                    "SELECT has_table_privilege("
+                    "'watch_runtime', :table, 'SELECT')"
+                ),
+                {"table": f"public.{table}"},
+            )
+            for privilege in (
+                "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"
+            ):
+                assert connection.scalar(
+                    text(
+                        "SELECT has_table_privilege("
+                        "'watch_runtime', :table, :privilege)"
+                    ),
+                    {"table": f"public.{table}", "privilege": privilege},
+                ) is False, (table, privilege)
+            for privilege in ("INSERT", "UPDATE", "REFERENCES"):
+                assert connection.scalar(
+                    text(
+                        "SELECT has_any_column_privilege("
+                        "'watch_runtime', :table, :privilege)"
+                    ),
+                    {"table": f"public.{table}", "privilege": privilege},
+                ) is False, (table, privilege)
+
         assert connection.scalar(
             text(
                 "SELECT has_function_privilege("

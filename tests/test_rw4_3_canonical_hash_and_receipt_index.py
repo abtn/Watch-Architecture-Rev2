@@ -404,6 +404,12 @@ def test_downgrade_refuses_canonical_or_assessment_history(
     existing_record: str,
 ) -> None:
     assert isolated_db is not None
+    # This is an RW4-3 downgrade proof, so start at the revision it targets.
+    # Isolated DBs are provisioned at current head (0026) by default.
+    baseline = _run_alembic(isolated_db, "downgrade", _REVISION)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    assert _alembic_version(database_engine) == _REVISION
+
     if existing_record == "canonical":
         IngestionService(session_factory, snapshot_store).ingest(
             make_proposal(prerequisites)
