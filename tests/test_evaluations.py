@@ -844,17 +844,28 @@ def test_rw1_confidence_change_cause_check_rejects_invalid_cause_shapes(
     session_factory, rw1_schema_records, cause_kind, evidence_link_id
 ):
     context = rw1_schema_records
-    _assert_pg_constraint(
-        session_factory,
-        _rw1_confidence_change(
-            context,
-            cause_kind=cause_kind,
-            evidence_link_id=(
-                context["hypothesis_link_id"] if evidence_link_id == "link" else None
-            ),
+    change = _rw1_confidence_change(
+        context,
+        cause_kind=cause_kind,
+        evidence_link_id=(
+            context["hypothesis_link_id"] if evidence_link_id == "link" else None
         ),
-        "ck_confidence_changes_cause",
     )
+    if cause_kind == "decay":
+        # The RW-5 pre-epoch guard rejects decay writes before legacy CHECKs run.
+        with session_factory() as session:
+            with pytest.raises(IntegrityError) as error:
+                with session.begin_nested():
+                    session.add(change)
+                    session.flush()
+        assert getattr(error.value.orig, "sqlstate", None) == "23514"
+        assert "invalid pre-epoch ConfidenceChange metadata" in str(error.value.orig)
+    else:
+        _assert_pg_constraint(
+            session_factory,
+            change,
+            "ck_confidence_changes_cause",
+        )
 
 
 def test_rw1_confidence_change_checks_reject_unknown_cause_kind(
@@ -868,13 +879,8 @@ def test_rw1_confidence_change_checks_reject_unknown_cause_kind(
                     _rw1_confidence_change(context, cause_kind="unsupported")
                 )
                 session.flush()
-    assert any(
-        name in str(error.value.orig)
-        for name in (
-            "ck_confidence_changes_cause",
-            "ck_confidence_changes_cause_kind",
-        )
-    )
+    assert getattr(error.value.orig, "sqlstate", None) == "23514"
+    assert "invalid pre-epoch ConfidenceChange metadata" in str(error.value.orig)
 
 
 @pytest.mark.parametrize(
