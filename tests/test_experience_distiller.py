@@ -4494,7 +4494,6 @@ def test_revalidation_rebuild_rejects_changed_canonical_evidence_before_admissio
     snapshot_store,
     distillation_fixture,
     request,
-    drift_case: str,
     expected_failure_reason: str,
 ):
     fixture = distillation_fixture(
