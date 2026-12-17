@@ -126,6 +126,7 @@ def _assert_evidence_link_update_rejected(
     )
     assert sqlstate == "55000"
 
+
 _FAKE_PROVIDER = "watch_test_fake"
 _FAKE_MODEL = "watch-r6f-distillation-fake"
 _FAKE_PRICING_REVISION = "watch-r6f-fake-price-v1"
