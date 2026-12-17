@@ -112,6 +112,8 @@ def decay_writer_context(
                 rules={"decay": {"decay_window_seconds": 3600}},
             )
         )
+        # Persist the composite policy key before creating dependent Tasks.
+        session.flush()
         session.add(
             Thread(
                 id=thread_id,
@@ -557,12 +559,12 @@ def test_0026_migration_roundtrips_from_0025(
                       ON namespace.oid = relation.relnamespace
                     WHERE namespace.nspname = 'public'
                       AND NOT trigger_row.tgisinternal
-                      AND (
-                          trigger_row.tgname LIKE '%rw5%'
-                          OR trigger_row.tgname IN (
-                              'guard_rw5_evidence_link_insert',
-                              'guard_rw5_confidence_change_insert'
-                          )
+                      AND relation.relname IN (
+                          'decay_epochs',
+                          'decay_epoch_baselines',
+                          'decay_events',
+                          'evidence_links',
+                          'confidence_changes'
                       )
                     """
                 )
@@ -596,6 +598,7 @@ def test_decay_epoch_clock_and_lifecycle_guards(
         session.add(
             TeamPolicy(id=policy_id, team_id=team_id, version=1, rules={})
         )
+        session.flush()
         epoch = _create_epoch(
             session,
             team_id=team_id,
@@ -1053,6 +1056,7 @@ def test_pre_epoch_teams_allow_legacy_metadata_and_reject_partial_metadata(
         session.add(
             TeamPolicy(id=policy_id, team_id=team_id, version=1, rules={})
         )
+        session.flush()
         session.add(
             Thread(
                 id=thread_id,
@@ -1198,14 +1202,16 @@ def test_pre_epoch_teams_allow_legacy_metadata_and_reject_partial_metadata(
 def test_evaluation_subject_rejects_decay_metadata(
     session_factory: sessionmaker[Session],
 ) -> None:
-    team_id, task_id, outcome_id, evaluation_id = (
-        uuid4() for _ in range(4)
+    team_id, policy_id, task_id, outcome_id, evaluation_id = (
+        uuid4() for _ in range(5)
     )
     now = datetime.now(timezone.utc)
     content_hash = "sha256:" + "c" * 64
     snapshot_ref = "snap://sha256/" + "c" * 64
     with session_factory.begin() as session:
         session.add(Team(id=team_id, domain="rw5_evaluation", status="active"))
+        session.flush()
+        session.add(TeamPolicy(id=policy_id, team_id=team_id, version=1, rules={}))
         session.flush()
         session.add(
             Task(
