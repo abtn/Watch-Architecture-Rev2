@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.evaluations import (
@@ -276,44 +276,61 @@ def test_evaluation_task_cannot_finalize_as_no_change(
         assert task is not None and task.status == "running"
 
 
-def test_evaluation_record_rejects_changed_originating_task(
+def _assert_evidence_link_update_rejected(
+    session_factory, statement: str, parameters: dict[str, object]
+) -> None:
+    with pytest.raises(DBAPIError) as error:
+        with session_factory.begin() as session:
+            session.execute(text(statement), parameters)
+    sqlstate = getattr(error.value.orig, "sqlstate", None) or getattr(
+        error.value.orig, "pgcode", None
+    )
+    assert sqlstate == "55000"
+
+
+def test_evaluation_evidence_originating_task_is_immutable(
     session_factory, snapshot_store, evaluation_context
 ):
     service = EvaluationService(session_factory, snapshot_store)
     proposed = _propose(service, evaluation_context)
-    with session_factory.begin() as session:
+    _assert_evidence_link_update_rejected(
+        session_factory,
+        "UPDATE public.evidence_links "
+        "SET originating_task_id = :task_id WHERE subject_id = :subject_id",
+        {
+            "task_id": evaluation_context["source_task_id"],
+            "subject_id": proposed.evaluation_id,
+        },
+    )
+    with session_factory() as session:
         link = session.scalar(
             select(EvidenceLink).where(
                 EvidenceLink.subject_id == proposed.evaluation_id
             )
         )
         assert link is not None
-        link.originating_task_id = evaluation_context["source_task_id"]
-    with pytest.raises(
-        EvaluationValidationError,
-        match="evidence_link_originating_task_mismatch",
-    ):
-        service.record(evaluation_context["task_id"], proposed.evaluation_id)
+        assert link.originating_task_id == evaluation_context["task_id"]
 
 
-def test_changed_evidence_link_is_rejected_before_recording(
+def test_evaluation_evidence_stance_is_immutable(
     session_factory, snapshot_store, evaluation_context
 ):
     service = EvaluationService(session_factory, snapshot_store)
     proposed = _propose(service, evaluation_context)
-    with session_factory.begin() as session:
+    _assert_evidence_link_update_rejected(
+        session_factory,
+        "UPDATE public.evidence_links "
+        "SET stance = 'challenges' WHERE subject_id = :subject_id",
+        {"subject_id": proposed.evaluation_id},
+    )
+    with session_factory() as session:
         link = session.scalar(
             select(EvidenceLink).where(
                 EvidenceLink.subject_id == proposed.evaluation_id
             )
         )
         assert link is not None
-        link.stance = "challenges"
-    with pytest.raises(
-        EvaluationValidationError,
-        match="evidence_link_integrity_mismatch",
-    ):
-        service.record(evaluation_context["task_id"], proposed.evaluation_id)
+        assert link.stance == "supports"
 
 
 def test_signal_evidence_from_another_domain_is_rejected(
