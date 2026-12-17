@@ -802,22 +802,48 @@ def test_epoch_history_tables_and_tracked_rows_are_immutable(
     )
     _assert_sqlstate(
         session_factory,
+        "DELETE FROM public.evidence_links WHERE id = :id",
+        {"id": active_link_id},
+        "55000",
+    )
+    _assert_sqlstate(
+        session_factory,
+        "UPDATE public.confidence_changes SET to_confidence = 'high' WHERE id = :id",
+        {"id": confidence_change_id},
+        "55000",
+    )
+    _assert_sqlstate(
+        session_factory,
         "DELETE FROM public.confidence_changes WHERE id = :id",
         {"id": confidence_change_id},
         "55000",
     )
     _assert_sqlstate(
         session_factory,
-        "TRUNCATE public.decay_epochs CASCADE",
-        {},
+        "DELETE FROM public.decay_epoch_baselines WHERE id = :id",
+        {"id": baseline_id},
         "55000",
     )
     _assert_sqlstate(
         session_factory,
-        "TRUNCATE public.evidence_links CASCADE",
-        {},
+        "UPDATE public.decay_events SET type = 'decay_epoch_clock_rebased' "
+        "WHERE id = :id",
+        {"id": decay_event_id},
         "55000",
     )
+    for table in (
+        "decay_epochs",
+        "decay_epoch_baselines",
+        "decay_events",
+        "evidence_links",
+        "confidence_changes",
+    ):
+        _assert_sqlstate(
+            session_factory,
+            f"TRUNCATE public.{table} CASCADE",
+            {},
+            "55000",
+        )
     _assert_sqlstate(session_factory, "TRUNCATE public.teams", {}, "0A000")
 
 
@@ -1019,6 +1045,7 @@ def test_pre_epoch_teams_allow_legacy_metadata_and_reject_partial_metadata(
         uuid4() for _ in range(6)
     )
     link_id = uuid4()
+    confidence_change_id = uuid4()
     now = datetime.now(timezone.utc)
     with session_factory.begin() as session:
         session.add(Team(id=team_id, domain="rw5_pre_epoch", status="active"))
@@ -1101,7 +1128,7 @@ def test_pre_epoch_teams_allow_legacy_metadata_and_reject_partial_metadata(
         session.flush()
         session.add(
             ConfidenceChange(
-                id=uuid4(),
+                id=confidence_change_id,
                 team_id=team_id,
                 hypothesis_id=hypothesis_id,
                 from_confidence="low",
@@ -1144,6 +1171,28 @@ def test_pre_epoch_teams_allow_legacy_metadata_and_reject_partial_metadata(
         },
         "23514",
     )
+
+    _assert_sqlstate(
+        session_factory,
+        "UPDATE public.evidence_links SET stance = 'challenges' WHERE id = :id",
+        {"id": link_id},
+        "55000",
+    )
+    _assert_sqlstate(
+        session_factory,
+        "UPDATE public.confidence_changes SET to_confidence = 'high' WHERE id = :id",
+        {"id": confidence_change_id},
+        "55000",
+    )
+    with session_factory.begin() as session:
+        assert session.execute(
+            text("DELETE FROM public.evidence_links WHERE id = :id"),
+            {"id": link_id},
+        ).rowcount == 1
+        assert session.execute(
+            text("DELETE FROM public.confidence_changes WHERE id = :id"),
+            {"id": confidence_change_id},
+        ).rowcount == 1
 
 
 def test_evaluation_subject_rejects_decay_metadata(

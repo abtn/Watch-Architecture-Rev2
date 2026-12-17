@@ -197,11 +197,8 @@ def _create_functions(connection: Connection) -> None:
                 RETURN OLD;
             END IF;
 
-            IF OLD.epoch_id IS NOT NULL OR NEW.epoch_id IS NOT NULL THEN
-                RAISE EXCEPTION 'epoch-tracked EvidenceLink is immutable'
-                    USING ERRCODE = '55000';
-            END IF;
-            RETURN NEW;
+            RAISE EXCEPTION 'EvidenceLink history is immutable'
+                USING ERRCODE = '55000';
         END;
         $function$
         """,
@@ -343,11 +340,8 @@ def _create_functions(connection: Connection) -> None:
                 RETURN OLD;
             END IF;
 
-            IF OLD.epoch_id IS NOT NULL OR NEW.epoch_id IS NOT NULL THEN
-                RAISE EXCEPTION 'epoch-tracked ConfidenceChange is immutable'
-                    USING ERRCODE = '55000';
-            END IF;
-            RETURN NEW;
+            RAISE EXCEPTION 'ConfidenceChange history is immutable'
+                USING ERRCODE = '55000';
         END;
         $function$
         """,
