@@ -29,7 +29,6 @@ from core.models import (
     Hypothesis,
     Team,
     TeamPolicy,
-    Thread,
 )
 from core.policy import DecayPolicy, InvalidPolicyError, decay_policy
 
