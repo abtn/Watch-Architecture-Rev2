@@ -305,6 +305,7 @@ def _load_manifest(
         payload = parse_request_event_payload(events[0].payload)
         if payload.task_id != task.id or payload.team_id != task.team_id:
             raise DecayIntegrityError("decay_request_event_identity_mismatch")
+        request: ScheduleSlotDecayTaskRequest | ManualDecayTaskRequest
         if payload.identity_kind == "schedule_slot":
             request = ScheduleSlotDecayTaskRequest(
                 team_id=payload.team_id,
@@ -425,10 +426,12 @@ def _eligible_evidence(
     )
     latest: dict[UUID, EvidenceLink] = {}
     for link in eligible:
-        latest.setdefault(link.hypothesis_id, link)
+        if link.hypothesis_id is not None:
+            latest.setdefault(link.hypothesis_id, link)
 
-    newer_ids = set(
-        session.scalars(
+    newer_ids: set[UUID] = {
+        identifier
+        for identifier in session.scalars(
             select(EvidenceLink.hypothesis_id)
             .where(
                 EvidenceLink.team_id == team_id,
@@ -440,7 +443,8 @@ def _eligible_evidence(
             )
             .distinct()
         )
-    )
+        if identifier is not None
+    }
     return latest, newer_ids
 
 

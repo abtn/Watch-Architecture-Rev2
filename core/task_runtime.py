@@ -954,7 +954,7 @@ class TaskRuntime:
         from core.decay_identity import (
             ManualDecayTaskRequest,
             ScheduleSlotDecayTaskRequest,
-            parse_decay_request_event_payload,
+            parse_request_event_payload,
         )
         from core.policy import decay_policy
 
@@ -976,7 +976,8 @@ class TaskRuntime:
             )
             if len(events) != 1 or not isinstance(events[0].payload, dict):
                 raise TaskNotEligible("decay_request_event_invalid")
-            payload = parse_decay_request_event_payload(events[0].payload)
+            payload = parse_request_event_payload(events[0].payload)
+            request: ScheduleSlotDecayTaskRequest | ManualDecayTaskRequest
             if payload.identity_kind == "schedule_slot":
                 request = ScheduleSlotDecayTaskRequest(
                     team_id=payload.team_id,
@@ -2121,6 +2122,8 @@ class TaskRuntime:
                             stopped_reason=stop_result,
                         )
                     )
+                if execution is None:
+                    raise TaskNotFinalizable("decay_execution_observation_missing")
                 return self.finalize(
                     TerminalObservation(
                         task_id=task_id,
