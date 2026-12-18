@@ -117,6 +117,7 @@ def _seed(
                 rules={"decay": {"decay_window_seconds": 60}},
             )
         )
+        session.flush()
         session.add(
             Thread(
                 id=thread_id,
@@ -1334,6 +1335,21 @@ def test_decay_commits_before_triage_and_triage_observes_lowered_confidence(
             )
         )
         assert latest_policy is not None and hypothesis is not None
+        hypothesis.confidence = "high"
+        session.add(
+            Event(
+                id=uuid4(),
+                task_id=prerequisites.task_id,
+                type="hypothesis_created",
+                payload={
+                    "team_id": str(prerequisites.team_id),
+                    "hypothesis_id": str(hypothesis.id),
+                    "thread_id": str(hypothesis.thread_id),
+                    "confidence": "high",
+                },
+                created_at=datetime.now(timezone.utc),
+            )
+        )
         rules = dict(latest_policy.rules)
         rules["decay"] = {"decay_window_seconds": 60}
         decay_policy_row = TeamPolicy(
