@@ -1107,7 +1107,7 @@ def _validate_decay_task_envelope(
         or not isinstance(task.attempt_count, int)
         or task.attempt_count < 0
         or task.attempt_count > task.max_attempts
-        or task.status not in {"pending", "running", "done", "failed"}
+        or task.status not in {"pending", "running", "done", "failed", "stopped"}
         or isinstance(task.policy_version, bool)
         or not isinstance(task.policy_version, int)
         or task.policy_version <= 0
