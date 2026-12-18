@@ -1014,7 +1014,6 @@ def rebase_decay_epoch_clock(
         not isinstance(reason, str)
         or not reason
         or reason != reason.strip()
-        or len(reason) > 255
     ):
         raise DecayEpochProtocolError("decay_clock_rebase_reason_invalid")
     team = _locked_team(CanonicalLockCoordinator(session), team_id)
