@@ -41,13 +41,17 @@ from core.decay_identity import (
     ScheduleSlotDecayTaskRequest,
     build_decay_envelope_integrity_hash,
     build_decay_semantic_request_fingerprint,
-    build_request_event_payload as build_decay_request_event_payload,
     canonical_decay_task_id,
     decay_request_identity,
     parse_decay_manifest_bytes,
-    parse_request_event_payload as parse_decay_request_event_payload,
     semantic_manifest_hash,
     serialize_decay_manifest,
+)
+from core.decay_identity import (
+    build_request_event_payload as build_decay_request_event_payload,
+)
+from core.decay_identity import (
+    parse_request_event_payload as parse_decay_request_event_payload,
 )
 from core.models import (
     ConfidenceChange,

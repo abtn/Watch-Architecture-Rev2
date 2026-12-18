@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from core.control_room import (
     DecayTaskConflictError,
     DecayTaskCorruptError,
+    DecayTaskCreationResult,
     create_apply_decay_task,
     create_apply_decay_task_with_retry,
 )
