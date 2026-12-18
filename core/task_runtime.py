@@ -64,9 +64,9 @@ from core.policy import InvalidPolicyError, daily_task_quota
 from core.snapshot_store import SnapshotStore
 from core.state_assessment import _canonical_json, _timestamp
 
-_TERMINAL_EVENTS = ("task_completed", "task_failed")
+_TERMINAL_EVENTS = ("task_completed", "task_failed", "task_stopped")
 _RETRY_EVENTS = ("task_attempt_failed", "task_retry_scheduled")
-_TERMINAL_STATUSES = frozenset({"done", "failed"})
+_TERMINAL_STATUSES = frozenset({"done", "failed", "stopped"})
 _EVALUATION_SUCCESS_CATEGORIES = frozenset({
     "success_evaluation_recorded",
     "success_evaluation_rejected",
@@ -146,8 +146,9 @@ _SUCCESS_CATEGORIES = (
     | frozenset({"success_update_thread_committed"})
     | frozenset({"success_signal_triaged"})
     | _CONTROL_TASK_SUCCESS_CATEGORIES
+    | frozenset({"success_decay_applied"})
 )
-_RESULT_CATEGORIES = _SUCCESS_CATEGORIES | {"terminal_failure"}
+_RESULT_CATEGORIES = _SUCCESS_CATEGORIES | {"terminal_failure", "terminal_stopped"}
 
 # ADR-0030 §2: a `running` Task whose latest `task_started` Event is older than
 # this is interrupted. The comparison is strict, so a start exactly at the
@@ -229,6 +230,17 @@ class ThreadResolutionObservation:
 
 
 @dataclass(frozen=True)
+class DecayExecutionObservation:
+    manifest_snapshot_ref: str
+    manifest_content_hash: str
+    envelope_integrity_hash: str
+    plan_hash: str
+    as_of: str
+    semantic_request_fingerprint: str
+    clock_rebase_generation: int
+
+
+@dataclass(frozen=True)
 class TerminalObservation:
     """A deterministic terminal observation for a `task_execution` Outcome."""
 
@@ -246,7 +258,8 @@ class TerminalObservation:
         "success_operator_update_committed",
         "success_update_thread_committed",
         "success_strategy_accepted",
-        "success_strategy_rejected", "success_plan_created", "terminal_failure"
+        "success_strategy_rejected", "success_plan_created",
+        "success_decay_applied", "terminal_failure", "terminal_stopped"
     ]
     observed_at: datetime
     signals: tuple[SignalEvidence, ...] = ()
@@ -261,6 +274,8 @@ class TerminalObservation:
     knowledge_lifecycle_assessment_id: UUID | None = None
     resolution: ThreadResolutionObservation | None = None
     signal_triage: SignalTriageObservation | None = None
+    decay_execution: DecayExecutionObservation | None = None
+    stopped_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -643,7 +658,7 @@ class TaskRuntime:
             if task_type is None:
                 raise TaskNotFound(f"Task {task_id} does not exist")
             task: Task | None
-            if task_type == "triage_signal":
+            if task_type in {"triage_signal", "apply_decay"}:
                 task = CanonicalLockCoordinator(session).lock_task(task_id)
             else:
                 task = ObjectiveService._lock_task(session, task_id)
@@ -664,6 +679,10 @@ class TaskRuntime:
             if task.task_type == "triage_signal":
                 operator_team = self._validate_triage_task_admission(
                     session, task
+                )
+            elif task.task_type == "apply_decay":
+                operator_team = self._validate_decay_task_admission(
+                    session, task, snapshot_store=self._snapshot_store
                 )
             elif task.task_type == _OPERATOR_TASK_TYPE:
                 operator_team = self._validate_operator_admission(
@@ -917,6 +936,101 @@ class TaskRuntime:
                 admission_time,
                 admitted_monotonic,
             )
+
+    @staticmethod
+    def _validate_decay_task_admission(
+        session: Session,
+        task: Task,
+        *,
+        snapshot_store: SnapshotStore | None,
+    ) -> Team:
+        """Validate the immutable decay request before consuming a Task start."""
+        if snapshot_store is None:
+            raise TaskNotEligible("decay_snapshot_store_required")
+        from core.control_room import (
+            _validate_decay_task_envelope,
+            _validate_decay_task_replay,
+        )
+        from core.decay_identity import (
+            ManualDecayTaskRequest,
+            ScheduleSlotDecayTaskRequest,
+            parse_request_event_payload,
+        )
+        from core.policy import decay_policy
+
+        try:
+            _validate_decay_task_envelope(
+                task, task_id=task.id, team_id=task.team_id
+            )
+            coordinator = CanonicalLockCoordinator(session)
+            team = coordinator.lock_team(task.team_id)
+            if team.status != "active":
+                raise TaskNotEligible("decay_team_not_active")
+            events = list(
+                session.scalars(
+                    select(Event).where(
+                        Event.task_id == task.id,
+                        Event.type == "apply_decay_requested",
+                    )
+                )
+            )
+            if len(events) != 1 or not isinstance(events[0].payload, dict):
+                raise TaskNotEligible("decay_request_event_invalid")
+            payload = parse_request_event_payload(events[0].payload)
+            request: ScheduleSlotDecayTaskRequest | ManualDecayTaskRequest
+            if payload.identity_kind == "schedule_slot":
+                request = ScheduleSlotDecayTaskRequest(
+                    team_id=payload.team_id,
+                    schedule_slot=payload.identity_key,
+                    algorithm_version=payload.algorithm_version,
+                    limit_profile_version=payload.limit_profile_version,
+                )
+            else:
+                request = ManualDecayTaskRequest(
+                    team_id=payload.team_id,
+                    idempotency_token=payload.identity_key,
+                    algorithm_version=payload.algorithm_version,
+                    limit_profile_version=payload.limit_profile_version,
+                )
+            result = _validate_decay_task_replay(
+                session,
+                task=task,
+                team=team,
+                request=request,
+                snapshot_store=snapshot_store,
+            )
+            envelope = result.envelope
+            if envelope is None or envelope.task_id != task.id:
+                raise TaskNotEligible("decay_manifest_invalid")
+            policy = scalar_for_update(
+                session,
+                select(TeamPolicy).where(
+                    TeamPolicy.team_id == task.team_id,
+                    TeamPolicy.version == task.policy_version,
+                ),
+                model=TeamPolicy,
+                read=True,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, :version, false)"
+                ),
+                params={"team_id": task.team_id, "version": task.policy_version},
+            )
+            if policy is None:
+                raise TaskNotEligible("decay_pinned_policy_missing")
+            parsed_policy = decay_policy(policy.rules)
+            if (
+                envelope.policy_version != task.policy_version
+                or parsed_policy.decay_action != envelope.decay_action
+                or parsed_policy.decay_window.total_seconds()
+                != float(envelope.decay_window_seconds)
+            ):
+                raise TaskNotEligible("decay_pinned_policy_mismatch")
+            return team
+        except TaskNotEligible:
+            raise
+        except Exception as error:
+            raise TaskNotEligible("decay_task_admission_invalid") from error
 
     @staticmethod
     def _validate_triage_task_admission(session: Session, task: Task) -> Team:
@@ -1237,17 +1351,21 @@ class TaskRuntime:
         # before the transaction is safe: a failed commit may leave an
         # unreferenced object, and a retry reuses it (ADR-0030 §4).
         snapshot_ref, observation_hash = self._store_snapshot(content)
+        finalization_transaction_started = time.monotonic()
 
         with self._session_factory.begin() as session:
             triage_success = (
                 observation.result_category == "success_signal_triaged"
             )
+            requested_task_type = session.scalar(
+                select(Task.task_type).where(Task.id == observation.task_id)
+            )
+            coordinator: CanonicalLockCoordinator | None = None
             task: Task | None
-            if triage_success:
+            if triage_success or requested_task_type == "apply_decay":
+                coordinator = CanonicalLockCoordinator(session)
                 try:
-                    task = CanonicalLockCoordinator(session).lock_task(
-                        observation.task_id
-                    )
+                    task = coordinator.lock_task(observation.task_id)
                 except LockAcquisitionError as error:
                     if str(error) == "task_not_found":
                         raise TaskNotFound(
@@ -1426,6 +1544,37 @@ class TaskRuntime:
                 raise TaskNotFinalizable("task_not_running")
             if observation.attempt != task.attempt_count:
                 raise TaskNotFinalizable("stale_attempt")
+
+            decay_commit = None
+            if task.task_type == "apply_decay":
+                if observation.result_category == "success_decay_applied":
+                    if (
+                        coordinator is None
+                        or self._snapshot_store is None
+                        or observation.decay_execution is None
+                    ):
+                        raise TaskNotFinalizable(
+                            "decay_finalization_prerequisite_missing"
+                        )
+                    from core.decay_executor import finalize_decay_in_session
+
+                    decay_commit = finalize_decay_in_session(
+                        session,
+                        coordinator=coordinator,
+                        task=task,
+                        observation=observation.decay_execution,
+                        snapshot_store=self._snapshot_store,
+                        transaction_started=finalization_transaction_started,
+                    )
+                elif observation.result_category not in {
+                    "terminal_failure", "terminal_stopped"
+                }:
+                    raise TaskNotFinalizable("apply_decay_result_category_invalid")
+            elif observation.result_category in {
+                "success_decay_applied", "terminal_stopped"
+            }:
+                raise TaskNotFinalizable("decay_result_wrong_task_type")
+
             if triage_success:
                 from core.triage_finalizer import finalize_triage_in_session
 
@@ -1544,10 +1693,13 @@ class TaskRuntime:
             event_types = (
                 ("task_completed",)
                 if observation.result_category in _SUCCESS_CATEGORIES
+                else ("task_stopped",)
+                if observation.result_category == "terminal_stopped"
                 else ("task_attempt_failed", "task_failed")
             )
             events = (
-                [review_event] if review_event is not None else []
+                ([decay_commit.event] if decay_commit is not None else [])
+                + ([review_event] if review_event is not None else [])
             ) + [
                 ObjectiveService._add_event(
                     session,
@@ -1574,11 +1726,21 @@ class TaskRuntime:
                             "to_status": (
                                 "done"
                                 if observation.result_category in _SUCCESS_CATEGORIES
+                                else "stopped"
+                                if observation.result_category == "terminal_stopped"
                                 else "failed"
                             ),
                             "attempt_count": task.attempt_count,
                             "result_category": observation.result_category,
                             "failure_reason": observation.failure_reason,
+                            **(
+                                {
+                                    "stopped_reason": observation.stopped_reason,
+                                    "completed_at": _timestamp(observation.observed_at),
+                                }
+                                if observation.result_category == "terminal_stopped"
+                                else {}
+                            ),
                             "outcome_id": str(outcome.id),
                             "observation_snapshot_ref": snapshot_ref,
                             "observation_hash": observation_hash,
@@ -1646,10 +1808,16 @@ class TaskRuntime:
             if observation.result_category in _SUCCESS_CATEGORIES:
                 task.status = "done"
                 task.completed_at = observation.observed_at
+            elif observation.result_category == "terminal_stopped":
+                task.status = "stopped"
+                task.completed_at = observation.observed_at
             else:
                 task.status = "failed"
                 task.completed_at = None
 
+            if task.task_type == "apply_decay":
+                from core.decay_executor import maybe_inject_decay_fault
+                maybe_inject_decay_fault("before_outcome_task_update")
             session.flush()
 
             if task.task_type == "ingest_source" and task.plan_id is not None:
@@ -1681,6 +1849,14 @@ class TaskRuntime:
                         session, task, learning_change
                     )
                 session.flush()
+
+            if (
+                task.task_type == "apply_decay"
+                and observation.result_category == "success_decay_applied"
+            ):
+                from core.decay_executor import check_decay_transaction_duration
+
+                check_decay_transaction_duration(finalization_transaction_started)
 
             return FinalizationResult(
                 task_id=task.id,
@@ -1793,6 +1969,213 @@ class TaskRuntime:
             },
             created_at=now_utc,
         )
+
+    def execute_apply_decay(self, task_id: UUID) -> FinalizationResult:
+        """Execute one immutable apply_decay Task through atomic
+        TaskRuntime finalization.
+        """
+        snapshot_store = self._snapshot_store
+        if snapshot_store is None:
+            raise TaskNotEligible("decay_snapshot_store_required")
+        from core.decay_executor import (
+            DecayConfidenceStaleError,
+            DecayEpochSupersededError,
+            DecayExecutionLimitExceededError,
+            DecayExecutionStaleError,
+            DecayIntegrityError,
+            DecayTaskSupersededError,
+            classify_postgres_error,
+            plan_decay_execution,
+        )
+
+        def prior_observation(task: Task, outcome: Outcome) -> TerminalObservation:
+            if (
+                outcome.observation_snapshot_ref is None
+                or outcome.observation_hash is None
+            ):
+                raise TaskNotFinalizable("recorded_terminal_outcome_corrupt")
+            try:
+                content = snapshot_store.read(outcome.observation_snapshot_ref)
+                if (
+                    "sha256:" + hashlib.sha256(content).hexdigest()
+                    != outcome.observation_hash
+                ):
+                    raise TaskNotFinalizable("recorded_terminal_outcome_corrupt")
+                stored = json.loads(content.decode("utf-8"))
+                category = stored["result_category"]
+                execution_payload = stored.get("decay_execution")
+                execution = (
+                    DecayExecutionObservation(**execution_payload)
+                    if isinstance(execution_payload, dict)
+                    else None
+                )
+                observed_at = datetime.fromisoformat(
+                    stored["observed_at"].replace("Z", "+00:00")
+                )
+                return TerminalObservation(
+                    task_id=task.id,
+                    attempt=stored["attempt"],
+                    result_category=category,
+                    observed_at=observed_at,
+                    failure_reason=stored.get("failure_reason"),
+                    decay_execution=execution,
+                    stopped_reason=stored.get("stopped_reason"),
+                )
+            except TaskNotFinalizable:
+                raise
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                UnicodeDecodeError,
+                json.JSONDecodeError,
+            ) as error:
+                raise TaskNotFinalizable("recorded_terminal_outcome_corrupt") from error
+
+        def terminal_failure(attempt: int, reason: str) -> FinalizationResult:
+            result = self.report_failure(
+                FailureObservation(
+                    task_id=task_id,
+                    attempt=attempt,
+                    observed_at=datetime.now(timezone.utc),
+                    reason=reason,
+                    retryable=False,
+                )
+            )
+            if result.terminal is None:
+                raise TaskNotFinalizable("decay_failure_finalization_missing")
+            return result.terminal
+
+        with self._session_factory() as session:
+            task = session.get(Task, task_id)
+            if task is None:
+                raise TaskNotFound(f"Task {task_id} does not exist")
+            if task.task_type != "apply_decay":
+                raise TaskNotEligible("unsupported_task_type")
+            current_status = task.status
+            attempt = task.attempt_count
+            if current_status in _TERMINAL_STATUSES:
+                prior = self._prior_terminal(session, task.id)
+                if prior is None:
+                    raise TaskNotFinalizable("recorded_terminal_outcome_corrupt")
+                replay = prior_observation(task, prior)
+            else:
+                replay = None
+
+        if replay is not None:
+            return self.finalize(replay)
+        if current_status == "pending":
+            try:
+                attempt = self.admit(task_id).attempt_count
+            except TaskNotEligible as error:
+                if str(error) != "task_not_pending":
+                    raise
+                with self._session_factory() as session:
+                    task = session.get(Task, task_id)
+                    if task is None:
+                        raise TaskNotFound(f"Task {task_id} does not exist")
+                    if task.status == "running":
+                        attempt = task.attempt_count
+                    elif task.status in _TERMINAL_STATUSES:
+                        prior = self._prior_terminal(session, task.id)
+                        if prior is None:
+                            raise TaskNotFinalizable(
+                                "recorded_terminal_outcome_corrupt"
+                            )
+                        replay = prior_observation(task, prior)
+                    else:
+                        raise TaskNotEligible(
+                            "decay_task_not_pending_or_running"
+                        ) from error
+                if replay is not None:
+                    return self.finalize(replay)
+        elif current_status != "running":
+            raise TaskNotEligible("decay_task_not_pending_or_running")
+
+        for _ in range(3):
+            try:
+                with self._session_factory() as session:
+                    task = session.get(Task, task_id)
+                    if task is None:
+                        raise TaskNotFound(f"Task {task_id} does not exist")
+                    if task.status in _TERMINAL_STATUSES:
+                        prior = self._prior_terminal(session, task.id)
+                        if prior is None:
+                            raise TaskNotFinalizable(
+                                "recorded_terminal_outcome_corrupt"
+                            )
+                        replay = prior_observation(task, prior)
+                    else:
+                        replay = None
+                        stop_result, execution = plan_decay_execution(
+                            session, task, snapshot_store
+                        )
+                if replay is not None:
+                    return self.finalize(replay)
+                if stop_result is not None:
+                    return self.finalize(
+                        TerminalObservation(
+                            task_id=task_id,
+                            attempt=attempt,
+                            result_category="terminal_stopped",
+                            observed_at=datetime.now(timezone.utc),
+                            stopped_reason=stop_result,
+                        )
+                    )
+                if execution is None:
+                    raise TaskNotFinalizable("decay_execution_observation_missing")
+                return self.finalize(
+                    TerminalObservation(
+                        task_id=task_id,
+                        attempt=attempt,
+                        result_category="success_decay_applied",
+                        observed_at=datetime.fromisoformat(
+                            execution.as_of.replace("Z", "+00:00")
+                        ),
+                        decay_execution=execution,
+                    )
+                )
+            except DecayTaskSupersededError:
+                return self.finalize(
+                    TerminalObservation(
+                        task_id=task_id,
+                        attempt=attempt,
+                        result_category="terminal_stopped",
+                        observed_at=datetime.now(timezone.utc),
+                        stopped_reason="decay_task_superseded",
+                    )
+                )
+            except DecayExecutionStaleError:
+                continue
+            except DecayExecutionLimitExceededError:
+                return self.finalize(
+                    TerminalObservation(
+                        task_id=task_id,
+                        attempt=attempt,
+                        result_category="terminal_stopped",
+                        observed_at=datetime.now(timezone.utc),
+                        stopped_reason="decay_execution_limit_exceeded",
+                    )
+                )
+            except DecayEpochSupersededError as error:
+                return terminal_failure(attempt, str(error))
+            except (DecayConfidenceStaleError, DecayIntegrityError) as error:
+                return terminal_failure(attempt, str(error))
+            except DBAPIError as error:
+                with self._session_factory() as probe:
+                    isolation = str(
+                        probe.execute(
+                            select(func.current_setting("transaction_isolation"))
+                        ).scalar_one()
+                    )
+                classification = classify_postgres_error(
+                    error, transaction_isolation=isolation
+                )
+                if classification in {"retryable_lock", "retryable_serialization"}:
+                    continue
+                return terminal_failure(attempt, classification)
+
+        return terminal_failure(attempt, "decay_execution_stale_retry_exhausted")
 
     def report_failure(self, failure: FailureObservation) -> FailureResult:
         """Record one worker-reported attempt failure.
@@ -1913,6 +2296,7 @@ class TaskRuntime:
         skipped: list[UUID] = []
         inconsistent: list[UUID] = []
         completed: list[UUID] = []
+        self._validate_terminal_decay_recovery_state()
 
         for candidate in self._interrupted_candidates(reference):
             if candidate.started_at is None:
@@ -1947,6 +2331,41 @@ class TaskRuntime:
             inconsistent=tuple(inconsistent),
             completed=tuple(completed),
         )
+
+    def _validate_terminal_decay_recovery_state(self) -> None:
+        """Resolve unknown apply_decay commits from Task status and Outcome only."""
+        with self._session_factory() as session:
+            tasks = list(
+                session.scalars(
+                    select(Task).where(Task.task_type == "apply_decay")
+                )
+            )
+            for task in tasks:
+                outcome = self._prior_terminal(session, task.id)
+                if task.status in _TERMINAL_STATUSES:
+                    if (
+                        outcome is None
+                        or outcome.team_id != task.team_id
+                        or outcome.subject_kind != "task"
+                        or outcome.subject_id != task.id
+                        or outcome.observed_at is None
+                        or (
+                            task.status in {"done", "stopped"}
+                            and task.completed_at != outcome.observed_at
+                        )
+                        or (
+                            task.status == "failed"
+                            and task.completed_at is not None
+                        )
+                    ):
+                        raise TaskNotFinalizable(
+                            "recorded_terminal_outcome_corrupt"
+                        )
+                elif outcome is not None:
+                    raise TaskNotFinalizable(
+                        "recorded_terminal_outcome_corrupt"
+                    )
+
 
     def _interrupted_candidates(self, reference: datetime) -> list[InterruptedTask]:
         """Read-only discovery of `running` Tasks with a stale current attempt.
@@ -2012,6 +2431,23 @@ class TaskRuntime:
 
             # Recheck under the lock: another caller may have completed,
             # re-admitted, or already recovered this Task since discovery.
+            if task.task_type == "apply_decay":
+                prior = self._prior_terminal(session, task.id)
+                if prior is not None:
+                    if (
+                        task.status not in _TERMINAL_STATUSES
+                        or prior.team_id != task.team_id
+                        or prior.observed_at is None
+                        or (
+                            task.status in {"done", "stopped"}
+                            and task.completed_at != prior.observed_at
+                        )
+                        or (task.status == "failed" and task.completed_at is not None)
+                    ):
+                        raise TaskNotFinalizable("recorded_terminal_outcome_corrupt")
+                    return "skipped"
+                if task.status in _TERMINAL_STATUSES:
+                    raise TaskNotFinalizable("recorded_terminal_outcome_corrupt")
             if task.status != "running":
                 return "skipped"
             if task.attempt_count != candidate.attempt:
@@ -6007,6 +6443,84 @@ class TaskRuntime:
     def _validate_observation(observation: TerminalObservation) -> None:
         if observation.result_category not in _RESULT_CATEGORIES:
             raise TaskNotFinalizable("invalid_result_category")
+        if observation.observed_at.tzinfo is None or (
+            observation.observed_at.utcoffset() is None
+        ):
+            raise TaskNotFinalizable("observed_at_not_timezone_aware")
+        if isinstance(observation.attempt, bool) or observation.attempt < 1:
+            raise TaskNotFinalizable("invalid_attempt")
+        if observation.result_category == "terminal_stopped":
+            if (
+                observation.stopped_reason not in {
+                    "decay_task_superseded",
+                    "decay_execution_limit_exceeded",
+                }
+                or observation.failure_reason is not None
+                or observation.decay_execution is not None
+                or observation.signals
+                or observation.evaluation_id is not None
+                or observation.learning_change_id is not None
+                or observation.strategy_event_id is not None
+                or observation.plan_id is not None
+                or observation.plan_event_id is not None
+                or observation.knowledge_quality_assessment_id is not None
+                or observation.knowledge_revalidation_assessment_id is not None
+                or observation.knowledge_lifecycle_assessment_id is not None
+                or observation.resolution is not None
+                or observation.signal_triage is not None
+            ):
+                raise TaskNotFinalizable("invalid_terminal_stopped_observation")
+            return
+        if observation.result_category == "success_decay_applied":
+            from core.decay_identity import is_canonical_decay_timestamp
+
+            execution = observation.decay_execution
+            if (
+                not isinstance(execution, DecayExecutionObservation)
+                or observation.failure_reason is not None
+                or observation.stopped_reason is not None
+                or observation.signals
+                or observation.evaluation_id is not None
+                or observation.learning_change_id is not None
+                or observation.strategy_event_id is not None
+                or observation.plan_id is not None
+                or observation.plan_event_id is not None
+                or observation.knowledge_quality_assessment_id is not None
+                or observation.knowledge_revalidation_assessment_id is not None
+                or observation.knowledge_lifecycle_assessment_id is not None
+                or observation.resolution is not None
+                or observation.signal_triage is not None
+                or any(
+                    not isinstance(value, str)
+                    or len(value) != 71
+                    or not value.startswith("sha256:")
+                    or any(char not in "0123456789abcdef" for char in value[7:])
+                    for value in (
+                        execution.manifest_content_hash,
+                        execution.envelope_integrity_hash,
+                        execution.plan_hash,
+                        execution.semantic_request_fingerprint,
+                    )
+                )
+                or not isinstance(execution.manifest_snapshot_ref, str)
+                or len(execution.manifest_snapshot_ref) != 78
+                or not execution.manifest_snapshot_ref.startswith("snap://sha256/")
+                or any(
+                    char not in "0123456789abcdef"
+                    for char in execution.manifest_snapshot_ref[14:]
+                )
+                or type(execution.clock_rebase_generation) is not int
+                or execution.clock_rebase_generation < 0
+                or not isinstance(execution.as_of, str)
+                or not is_canonical_decay_timestamp(execution.as_of)
+            ):
+                raise TaskNotFinalizable("invalid_decay_execution_observation")
+            return
+        if (
+            observation.decay_execution is not None
+            or observation.stopped_reason is not None
+        ):
+            raise TaskNotFinalizable("decay_observation_fields_not_allowed")
         triage = observation.signal_triage
         if observation.result_category == "success_signal_triaged":
             deferred_reasons = {
@@ -6253,6 +6767,28 @@ class TaskRuntime:
                 for evidence in observation.signals
             ],
         }
+        if observation.stopped_reason is not None:
+            payload["stopped_reason"] = observation.stopped_reason
+        if observation.decay_execution is not None:
+            payload["decay_execution"] = {
+                "manifest_snapshot_ref": (
+                    observation.decay_execution.manifest_snapshot_ref
+                ),
+                "manifest_content_hash": (
+                    observation.decay_execution.manifest_content_hash
+                ),
+                "envelope_integrity_hash": (
+                    observation.decay_execution.envelope_integrity_hash
+                ),
+                "plan_hash": observation.decay_execution.plan_hash,
+                "as_of": observation.decay_execution.as_of,
+                "semantic_request_fingerprint": (
+                    observation.decay_execution.semantic_request_fingerprint
+                ),
+                "clock_rebase_generation": (
+                    observation.decay_execution.clock_rebase_generation
+                ),
+            }
         if observation.evaluation_id is not None:
             payload["evaluation_id"] = str(observation.evaluation_id)
         if observation.learning_change_id is not None:
@@ -6370,6 +6906,17 @@ class TaskRuntime:
             )
         if prior.observation_snapshot_ref is None:
             raise TaskNotFinalizable("recorded_terminal_outcome_corrupt")
+        if task.task_type == "apply_decay":
+            if self._snapshot_store is None:
+                raise TaskNotFinalizable("decay_snapshot_store_required")
+            from core.decay_executor import validate_decay_replay
+
+            validate_decay_replay(
+                session,
+                task=task,
+                outcome=prior,
+                snapshot_store=self._snapshot_store,
+            )
         stored = self._snapshot_store.read(prior.observation_snapshot_ref)  # type: ignore[union-attr]  # noqa: E501
         if _canonical_json(payload).encode("utf-8") != stored:
             raise TaskNotFinalizable("task_outcome_conflict")
@@ -6377,6 +6924,8 @@ class TaskRuntime:
         expected_status = (
             "done"
             if observation.result_category in _SUCCESS_CATEGORIES
+            else "stopped"
+            if observation.result_category == "terminal_stopped"
             else "failed"
         )
         if task.status != expected_status:
@@ -6385,6 +6934,8 @@ class TaskRuntime:
         expected_types = (
             ("task_completed",)
             if expected_status == "done"
+            else ("task_stopped",)
+            if expected_status == "stopped"
             else ("task_attempt_failed", "task_failed")
         )
         # Both failure Events may share a timestamp, so match by type rather
