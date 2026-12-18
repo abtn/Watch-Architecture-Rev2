@@ -354,6 +354,7 @@ def test_bootstrap_creates_only_active_hypothesis_baselines_and_replays(
     context = _seed_decay_team(
         session_factory,
         snapshot_store,
+        hypothesis_count=3,
         statuses=("active", "superseded", "rejected"),
     )
     first = _bootstrap(session_factory, context.team_id)

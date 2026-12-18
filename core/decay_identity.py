@@ -345,9 +345,8 @@ def serialize_decay_manifest(envelope: DecayManifestEnvelope) -> bytes:
 
 def parse_decay_manifest_bytes(content: bytes) -> DecayManifestEnvelope:
     try:
-        raw = json.loads(content.decode("utf-8"))
-        envelope = DecayManifestEnvelope.model_validate(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as error:
+        envelope = DecayManifestEnvelope.model_validate_json(content)
+    except (ValueError, ValidationError) as error:
         raise DecayIdentityError("decay_manifest_snapshot_invalid") from error
     if serialize_decay_manifest(envelope) != content:
         raise DecayIdentityError("decay_manifest_snapshot_not_canonical")
@@ -497,6 +496,6 @@ def parse_request_event_payload(
 ) -> DecayRequestEventPayload:
     """Validate a stored request Event without accepting extensions or coercions."""
     try:
-        return DecayRequestEventPayload.model_validate(payload)
+        return DecayRequestEventPayload.model_validate_json(canonical_json(payload))
     except ValidationError as error:
         raise DecayIdentityError("decay_request_event_payload_invalid") from error
