@@ -29,10 +29,10 @@ from core.decay_identity import (
     DECAY_ALGORITHM_VERSION,
     DECAY_ALLOWED_WRITES,
     DECAY_LIMIT_PROFILE_VERSION,
+    DECAY_MANIFEST_SCHEMA_VERSION,
     DECAY_MAX_HISTORY_ROWS,
     DECAY_MAX_HYPOTHESES,
     DECAY_MAX_TRANSACTION_DURATION_MS,
-    DECAY_MANIFEST_SCHEMA_VERSION,
     DECAY_REQUEST_EVENT_TYPE,
     DECAY_TASK_TYPE,
     DecayIdentityError,
@@ -1131,6 +1131,8 @@ def canonical_decay_task_id_from_envelope(
 ) -> UUID:
     from core.decay_identity import (
         ManualDecayTaskRequest as _ManualRequest,
+    )
+    from core.decay_identity import (
         ScheduleSlotDecayTaskRequest as _ScheduleRequest,
     )
 
