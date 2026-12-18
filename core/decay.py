@@ -32,7 +32,6 @@ from core.models import (
 )
 from core.policy import DecayPolicy, InvalidPolicyError, decay_policy
 
-
 ConfidenceBand = Literal["low", "moderate", "high"]
 
 
