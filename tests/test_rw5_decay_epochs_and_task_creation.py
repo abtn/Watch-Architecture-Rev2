@@ -1544,3 +1544,71 @@ def test_clock_rebase_decay_event_is_immutable(
                 ),
                 {"team_id": context.team_id},
             )
+
+
+def test_evidence_anchor_still_requires_hypothesis_created_confidence_origin(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    context = _seed_decay_team(session_factory, snapshot_store)
+    _bootstrap(session_factory, context.team_id)
+    hypothesis_id = uuid4()
+    evidence_id = uuid4()
+    accepted_at = context.now + timedelta(seconds=5)
+    with session_factory.begin() as session:
+        epoch = _active_epoch(session, context.team_id)
+        session.execute(
+            text("UPDATE public.teams SET world_memory_revision = 1 WHERE id = :id"),
+            {"id": context.team_id},
+        )
+        session.add(
+            Hypothesis(
+                id=hypothesis_id,
+                team_id=context.team_id,
+                thread_id=context.thread_id,
+                statement="Evidence exists but the creation event is missing.",
+                status="active",
+                confidence="low",
+                created_at=accepted_at,
+                last_touched_at=accepted_at,
+            )
+        )
+        session.flush()
+        session.add(
+            EvidenceLink(
+                id=evidence_id,
+                team_id=context.team_id,
+                subject_kind="hypothesis",
+                evaluation_id=None,
+                hypothesis_id=hypothesis_id,
+                originating_task_id=context.source_task_id,
+                source_kind="signal",
+                outcome_id=None,
+                signal_id=context.signal_id,
+                snapshot_ref=None,
+                snapshot_hash=None,
+                stance="supports",
+                quote_text=None,
+                quote_start=None,
+                quote_end=None,
+                reference_key=f"rw5-missing-created-event-{evidence_id}",
+                created_at=accepted_at,
+                team_revision=1,
+                epoch_id=epoch.id,
+                accepted_at=accepted_at,
+            )
+        )
+    with session_factory() as session:
+        team = session.get(Team, context.team_id)
+        hypothesis = session.get(Hypothesis, hypothesis_id)
+        epoch = _active_epoch(session, context.team_id)
+        assert team is not None and hypothesis is not None
+        with pytest.raises(DecayManifestIncompleteError) as error:
+            reconstruct_hypothesis_history_and_anchor(
+                session,
+                team=team,
+                epoch=epoch,
+                hypothesis=hypothesis,
+                revision_watermark=team.world_memory_revision,
+            )
+    assert str(error.value) == "decay_manifest_incomplete"

@@ -466,6 +466,42 @@ def reconstruct_hypothesis_history_and_anchor(
     if anchor_at.tzinfo is None or anchor_at.utcoffset() is None:
         raise DecayAnchorUnavailableError("decay_anchor_unavailable")
 
+    if baseline is None:
+        if len(created_events) != 1:
+            raise DecayManifestIncompleteError("decay_manifest_incomplete")
+        created_payload = created_events[0].payload
+        if not isinstance(created_payload, dict):
+            raise DecayManifestIncompleteError("decay_manifest_incomplete")
+        created_team_revision = created_payload.get("team_revision")
+        origin_is_valid = (
+            created_payload.get("hypothesis_id") == str(hypothesis.id)
+            and created_payload.get("team_id") == str(team.id)
+            and created_payload.get("thread_id") == str(hypothesis.thread_id)
+            and created_payload.get("epoch_id") == str(epoch.id)
+            and created_payload.get("epoch_ordinal") == epoch.epoch_ordinal
+            and created_payload.get("confidence") == "low"
+            and isinstance(created_team_revision, int)
+            and not isinstance(created_team_revision, bool)
+            and 0 < created_team_revision <= revision_watermark
+        )
+        if not origin_is_valid:
+            if anchor_kind == "hypothesis_created_event":
+                raise DecayAnchorUnavailableError("decay_anchor_unavailable")
+            raise DecayManifestIncompleteError("decay_manifest_incomplete")
+        try:
+            origin_at = _event_anchor_time(created_events[0])
+        except DecayAnchorUnavailableError:
+            if anchor_kind == "hypothesis_created_event":
+                raise
+            raise DecayManifestIncompleteError(
+                "decay_manifest_incomplete"
+            ) from None
+        if (
+            anchor_kind == "hypothesis_created_event"
+            and origin_at != anchor_at
+        ):
+            raise DecayAnchorUnavailableError("decay_anchor_unavailable")
+
     if baseline is not None:
         if not _valid_band(baseline.baseline_confidence):
             raise DecayManifestIncompleteError("decay_manifest_incomplete")
