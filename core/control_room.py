@@ -1137,20 +1137,22 @@ def canonical_decay_task_id_from_envelope(
     )
 
     if envelope.identity_kind == "schedule_slot":
-        request = _ScheduleRequest(
-            team_id=envelope.team_id,
-            schedule_slot=envelope.identity_key,
-            algorithm_version=envelope.algorithm_version,
-            limit_profile_version=envelope.limit_profile_version,
+        return canonical_decay_task_id(
+            _ScheduleRequest(
+                team_id=envelope.team_id,
+                schedule_slot=envelope.identity_key,
+                algorithm_version=envelope.algorithm_version,
+                limit_profile_version=envelope.limit_profile_version,
+            )
         )
-    else:
-        request = _ManualRequest(
+    return canonical_decay_task_id(
+        _ManualRequest(
             team_id=envelope.team_id,
             idempotency_token=envelope.identity_key,
             algorithm_version=envelope.algorithm_version,
             limit_profile_version=envelope.limit_profile_version,
         )
-    return canonical_decay_task_id(request)
+    )
 
 
 def _validate_decay_task_replay(
@@ -1334,7 +1336,9 @@ def create_apply_decay_task(
     """Create or replay one immutable apply_decay Task in the caller transaction."""
     if not session.in_transaction():
         raise DecayTaskProtocolError("decay_creator_requires_active_transaction")
-    isolation = session.execute(text("SHOW transaction_isolation")).scalar_one()
+    isolation: str = session.execute(
+        text("SHOW transaction_isolation")
+    ).scalar_one()
     if isolation != "read committed":
         raise DecayTaskProtocolError("decay_creator_requires_read_committed")
     request = _validate_decay_task_request(request)
@@ -1466,7 +1470,7 @@ def create_apply_decay_task(
     entries.sort(key=lambda entry: str(entry.hypothesis_id))
 
     envelope = DecayManifestEnvelope(
-        schema_version=DECAY_MANIFEST_SCHEMA_VERSION,
+        schema_version=1,
         task_id=task_id,
         team_id=team.id,
         identity_kind=identity_kind,

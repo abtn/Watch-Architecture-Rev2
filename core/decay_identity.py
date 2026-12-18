@@ -194,7 +194,7 @@ class DecayManifestEnvelope(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    schema_version: Literal[1] = DECAY_MANIFEST_SCHEMA_VERSION
+    schema_version: Literal[1] = 1
     task_id: UUID
     team_id: UUID
     identity_kind: DecayIdentityKind
@@ -249,11 +249,14 @@ class DecayManifestEnvelope(BaseModel):
     def _validate_limit_profile(
         cls, value: int, info: ValidationInfo
     ) -> int:
+        field_name = info.field_name
+        if field_name is None:
+            raise ValueError("decay_limit_profile_field_name_missing")
         expected = {
             "max_hypotheses": DECAY_MAX_HYPOTHESES,
             "max_history_rows": DECAY_MAX_HISTORY_ROWS,
             "max_transaction_duration_ms": DECAY_MAX_TRANSACTION_DURATION_MS,
-        }[info.field_name]
+        }[field_name]
         if isinstance(value, bool) or value != expected:
             raise ValueError("decay_limit_profile_value_mismatch")
         return value
@@ -295,20 +298,22 @@ def _canonical_task_id_for_identity(
     limit_profile_version: str,
 ) -> UUID:
     if identity_kind == "schedule_slot":
-        request = ScheduleSlotDecayTaskRequest(
-            team_id=team_id,
-            schedule_slot=identity_key,
-            algorithm_version=algorithm_version,
-            limit_profile_version=limit_profile_version,
+        return canonical_decay_task_id(
+            ScheduleSlotDecayTaskRequest(
+                team_id=team_id,
+                schedule_slot=identity_key,
+                algorithm_version=algorithm_version,
+                limit_profile_version=limit_profile_version,
+            )
         )
-    else:
-        request = ManualDecayTaskRequest(
+    return canonical_decay_task_id(
+        ManualDecayTaskRequest(
             team_id=team_id,
             idempotency_token=identity_key,
             algorithm_version=algorithm_version,
             limit_profile_version=limit_profile_version,
         )
-    return canonical_decay_task_id(request)
+    )
 
 
 _SEMANTIC_EXCLUDED_FIELDS = frozenset(
@@ -319,7 +324,13 @@ _SEMANTIC_EXCLUDED_FIELDS = frozenset(
 def build_decay_semantic_request_fingerprint(
     envelope: DecayManifestEnvelope,
 ) -> str:
-    semantic = envelope.model_dump(mode="json", exclude=_SEMANTIC_EXCLUDED_FIELDS)
+    semantic = envelope.model_dump(
+        mode="json",
+        exclude={
+            "observed_last_clock_at": True,
+            "clock_rebase_generation": True,
+        },
+    )
     return _sha256_json(semantic)
 
 

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Iterator, Literal
+from typing import Iterator, Literal, TypeGuard
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, text
@@ -29,8 +29,12 @@ from core.models import (
     Hypothesis,
     Team,
     TeamPolicy,
+    Thread,
 )
 from core.policy import DecayPolicy, InvalidPolicyError, decay_policy
+
+
+ConfidenceBand = Literal["low", "moderate", "high"]
 
 
 class DecayError(RuntimeError):
@@ -117,7 +121,9 @@ def _database_clock_timestamp(session: Session) -> datetime:
 def _require_active_read_committed_transaction(session: Session) -> None:
     if not session.in_transaction():
         raise DecayEpochProtocolError("decay_requires_active_transaction")
-    isolation = session.execute(text("SHOW transaction_isolation")).scalar_one()
+    isolation: str = session.execute(
+        text("SHOW transaction_isolation")
+    ).scalar_one()
     if isolation != "read committed":
         raise DecayEpochProtocolError("decay_requires_read_committed")
 
@@ -268,7 +274,7 @@ def _event_anchor_time(event: Event) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def _valid_band(value: object) -> bool:
+def _valid_band(value: object) -> TypeGuard[ConfidenceBand]:
     return value in {"low", "moderate", "high"}
 
 
@@ -463,7 +469,9 @@ def reconstruct_hypothesis_history_and_anchor(
         raise DecayAnchorUnavailableError("decay_anchor_unavailable")
 
     if baseline is not None:
-        current_band = baseline.baseline_confidence
+        if not _valid_band(baseline.baseline_confidence):
+            raise DecayManifestIncompleteError("decay_manifest_incomplete")
+        current_band: ConfidenceBand = baseline.baseline_confidence
         previous_ordinal = 0
         last_change_id = baseline.last_included_confidence_change_id
         if last_change_id is not None:
