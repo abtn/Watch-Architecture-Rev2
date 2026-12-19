@@ -9,11 +9,11 @@ import pytest
 
 from research.experiment_a import runner
 from research.experiment_a.canonical_fixtures import (
+    RW3_ARRAYS,
     assert_representation_invariant_7,
     canonical_fixture_hash,
     canonical_json,
     presentation_hash,
-    RW3_ARRAYS,
     render_flat,
     render_structured,
     sample_fixtures,
