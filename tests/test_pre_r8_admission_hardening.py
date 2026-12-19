@@ -1,12 +1,14 @@
 """Pre-R8 admission checks for linked Plans and Objectives."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event as ThreadEvent, get_ident
+from threading import Event as ThreadEvent
+from threading import get_ident
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import Engine, event as sa_event, func, select
+from sqlalchemy import Engine, func, select
+from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.models import Event, Objective, Plan, PlanAction, Task, Team, TeamPolicy
