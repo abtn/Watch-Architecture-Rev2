@@ -97,25 +97,30 @@ class DecayScheduleConfig:
             ("creator_max_attempts", self.creator_max_attempts, 1, 3),
             ("max_team_retries", self.max_team_retries, 0, 3),
         )
-        for name, value, minimum, maximum in int_bounds:
-            if type(value) is not int or not minimum <= value <= maximum:
+        for name, int_value, minimum, maximum in int_bounds:
+            if (
+                type(int_value) is not int
+                or not minimum <= int_value <= maximum
+            ):
                 raise DecayScheduleConfigError(f"invalid_{name}")
 
-        for name, value in (
+        for name, bool_value in (
             ("enabled", self.enabled),
             ("dry_run", self.dry_run),
         ):
-            if type(value) is not bool:
+            if type(bool_value) is not bool:
                 raise DecayScheduleConfigError(f"invalid_{name}")
 
         backoffs: list[float] = []
-        for name, value in (
+        for name, backoff_value in (
             ("backoff_base_seconds", self.backoff_base_seconds),
             ("backoff_cap_seconds", self.backoff_cap_seconds),
         ):
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            if isinstance(backoff_value, bool) or not isinstance(
+                backoff_value, (int, float)
+            ):
                 raise DecayScheduleConfigError(f"invalid_{name}")
-            parsed = float(value)
+            parsed = float(backoff_value)
             if not math.isfinite(parsed) or parsed < 0:
                 raise DecayScheduleConfigError(f"invalid_{name}")
             backoffs.append(parsed)
@@ -136,17 +141,17 @@ class DecayScheduleConfig:
         ):
             raise DecayScheduleConfigError("invalid_paused_team_ids")
         if self.last_slot_start_utc is not None:
-            value = self.last_slot_start_utc
+            slot_value = self.last_slot_start_utc
             if (
-                not isinstance(value, datetime)
-                or value.tzinfo is None
-                or value.utcoffset() != timedelta(0)
+                not isinstance(slot_value, datetime)
+                or slot_value.tzinfo is None
+                or slot_value.utcoffset() != timedelta(0)
             ):
                 raise DecayScheduleConfigError(
                     "last_slot_start_utc_must_be_utc_aware"
                 )
             object.__setattr__(
-                self, "last_slot_start_utc", value.astimezone(timezone.utc)
+                self, "last_slot_start_utc", slot_value.astimezone(timezone.utc)
             )
 
 
@@ -480,10 +485,12 @@ def _create_for_team(
                 attempts=attempts,
                 task_id=getattr(result, "task_id", None),
             )
-        error = DecaySchedulerError("decay_schedule_creator_outcome_invalid")
+        protocol_error = DecaySchedulerError(
+            "decay_schedule_creator_outcome_invalid"
+        )
         return _team_result(
             team_id, "error", started_at=started_at,
-            attempts=attempts, error=error,
+            attempts=attempts, error=protocol_error,
         )
 
 
@@ -499,7 +506,9 @@ def _build_report(
     elapsed_ms: float,
 ) -> DecayScheduleTickReport:
     counts = Counter(item.outcome for item in team_results)
-    outcome_counts = {name: int(counts.get(name, 0)) for name in _OUTCOMES}
+    outcome_counts: dict[str, int] = {
+        name: int(counts.get(name, 0)) for name in _OUTCOMES
+    }
     return DecayScheduleTickReport(
         status=status,
         schedule_slot=schedule_slot,
