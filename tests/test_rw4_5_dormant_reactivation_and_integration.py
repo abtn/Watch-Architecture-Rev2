@@ -483,11 +483,28 @@ def test_active_candidate_outscores_dormant_without_reactivation(
     snapshot_store,
     prerequisites,
 ) -> None:
+    active_ingest_task_id = uuid4()
+    with session_factory.begin() as session:
+        session.add(
+            Task(
+                id=active_ingest_task_id,
+                team_id=prerequisites.team_id,
+                task_type="ingest_source",
+                status="running",
+                policy_version=1,
+                allowed_writes=["Signal"],
+                budget={
+                    "max_tool_calls": 0,
+                    "max_cost_usd": 0.0,
+                    "deadline_seconds": 60,
+                },
+            )
+        )
     active_evidence = matcher_helpers._seed_attested_signal(
         snapshot_store,
         session_factory,
         team_id=prerequisites.team_id,
-        ingest_task_id=prerequisites.task_id,
+        ingest_task_id=active_ingest_task_id,
         content=b"RW4-5 stronger active evidence",
         origin_url=f"https://example.test/rw4-5-active/{uuid4()}",
     )
