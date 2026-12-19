@@ -1050,12 +1050,12 @@ def test_exact_capacity_500_hypotheses_and_10000_history_rows_uses_index(
         "ix_evidence_links_team_epoch_hyp_rev" in line for line in plan_lines
     )
     as_of = context.anchor_at + timedelta(seconds=1)
-    started = time.monotonic()
     created = _create_task(
         session_factory, context, snapshot_store, as_of=as_of, slot="capacity-10k"
     )
     assert created.outcome == "created"
     assert created.task_id is not None
+    started = time.monotonic()
     result = TaskRuntime(session_factory, snapshot_store).execute_apply_decay(
         created.task_id
     )

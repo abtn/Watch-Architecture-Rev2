@@ -45,6 +45,7 @@ from core.models import (
     KnowledgeRevalidationAssessment,
     LearningChange,
     LearningChangeOperatorProvenance,
+    Objective,
     Outcome,
     Plan,
     PlanAction,
@@ -165,6 +166,9 @@ _SKIPPED_FINALIZATION_REASONS = frozenset({"stale_attempt", "task_not_running"})
 _OPERATOR_TASK_TYPE = "approve_learning_change"
 _OPERATOR_UPDATE_TASK_TYPE = "operator_update"
 _OPERATOR_TASK_TYPES = frozenset({_OPERATOR_TASK_TYPE, _OPERATOR_UPDATE_TASK_TYPE})
+_OBJECTIVE_LIFECYCLE_TASK_TYPES = frozenset(
+    {"transition_objective", "transition_plan"}
+)
 _OPERATOR_REQUEST_EVENT_TYPE = "operator_task_requested"
 _OPERATOR_ALLOWED_WRITES = ["LearningChange", "KnowledgeItem"]
 _OPERATOR_MAX_ATTEMPTS = 3
@@ -844,6 +848,42 @@ class TaskRuntime:
             )
             if policy is None:
                 raise TaskNotEligible("team_policy_missing")
+
+            if task.objective_id is not None:
+                objective = session.scalar(
+                    select(Objective)
+                    .where(Objective.id == task.objective_id)
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+                if objective is None:
+                    raise TaskNotEligible("objective_not_found")
+                if objective.team_id != task.team_id:
+                    raise TaskNotEligible("objective_team_mismatch")
+                if (
+                    task.task_type not in _OBJECTIVE_LIFECYCLE_TASK_TYPES
+                    and objective.status != "active"
+                ):
+                    raise TaskNotEligible("objective_not_active")
+
+            if task.plan_id is not None:
+                plan = session.scalar(
+                    select(Plan)
+                    .where(Plan.id == task.plan_id)
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+                if plan is None:
+                    raise TaskNotEligible("plan_not_found")
+                if plan.team_id != task.team_id:
+                    raise TaskNotEligible("plan_team_mismatch")
+                if (
+                    task.objective_id is not None
+                    and plan.objective_id != task.objective_id
+                ):
+                    raise TaskNotEligible("plan_objective_mismatch")
+                if plan.status != "active":
+                    raise TaskNotEligible("plan_not_active")
 
             if not isinstance(task.budget, dict):
                 raise TaskNotEligible("invalid_task_budget")
