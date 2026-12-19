@@ -26,7 +26,6 @@ from urllib.request import Request, urlopen
 from jsonschema import Draft202012Validator
 
 from research.experiment_a.canonical_fixtures import (
-    RW3_ARRAYS,
     assert_representation_invariant_7,
     canonical_fixture_hash,
     canonical_json,

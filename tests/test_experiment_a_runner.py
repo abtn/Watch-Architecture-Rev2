@@ -13,6 +13,7 @@ from research.experiment_a.canonical_fixtures import (
     canonical_fixture_hash,
     canonical_json,
     presentation_hash,
+    RW3_ARRAYS,
     render_flat,
     render_structured,
     sample_fixtures,
@@ -207,7 +208,7 @@ def test_allowlist_preserves_all_current_primary_fixture_fields(fixtures):
         assert projected["case_id"] == source["case_id"]
         assert projected["role"] == source["role"] == "update_thread"
         assert projected["hypothesis"] == source["hypothesis"]
-        for name in runner.RW3_ARRAYS:
+        for name in RW3_ARRAYS:
             assert projected[name] == source[name]
         assert "evaluator_metadata" not in projected
         assert_representation_invariant_7(projected)
