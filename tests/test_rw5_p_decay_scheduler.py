@@ -435,9 +435,14 @@ def test_sqlstate_transient_error_retries_with_injected_sleeper(
 ) -> None:
     team_id = _seed_team(session_factory)
     _fixed_clock(monkeypatch)
-    original = Exception("serialization failure")
-    original.sqlstate = sqlstate
-    transient = DBAPIError.instance("statement", {}, original, None)
+    class FakeDriverError(Exception):
+        def __init__(self, state: str) -> None:
+            super().__init__("serialization failure")
+            self.sqlstate = state
+
+    transient = DBAPIError(
+        "statement", {}, FakeDriverError(sqlstate)
+    )
     outcomes = iter([transient, SimpleNamespace(outcome="created", task_id=uuid4())])
     calls = 0
 
