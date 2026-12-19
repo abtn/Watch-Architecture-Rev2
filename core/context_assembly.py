@@ -36,16 +36,20 @@ from core.knowledge_index import (
 from core.learning_history import KNOWLEDGE_CONTENT_HASH_SCHEME
 from core.models import (
     Event,
+    EvidenceLink,
+    Hypothesis,
     KnowledgeChunk,
     KnowledgeItem,
     LearningChange,
     Objective,
+    Outcome,
     Signal,
     Task,
     Team,
     TeamExperienceChunk,
     TeamExperienceIndexState,
     TeamPolicy,
+    Thread,
 )
 from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
 from core.state_assessment import (
@@ -54,11 +58,20 @@ from core.state_assessment import (
     _canonical_json,
 )
 
-CONTEXT_SCHEMA_VERSION = "r6e-task-context-v2"
-CONTEXT_MANIFEST_VERSION = "r6e-context-manifest-v3"
+CONTEXT_SCHEMA_VERSION = "r6e-task-context-v3"
+CONTEXT_MANIFEST_VERSION = "r6e-context-manifest-v4"
+R7A_CONTEXT_MANIFEST_VERSION = "r6e-context-manifest-v3"
 PREVIOUS_CONTEXT_MANIFEST_VERSION = "r6e-context-manifest-v2"
 LEGACY_CONTEXT_MANIFEST_VERSION = "r6e-context-manifest-v1"
 RETRIEVAL_CONFIGURATION_VERSION = "postgres-hybrid-rrf-v2"
+
+WORLD_MEMORY_CONFIGURATION_VERSION = "rw4-world-memory-v1"
+WORLD_MEMORY_REPRESENTATION = "decision_structured_v1"
+WORLD_MEMORY_MAX_THREADS = 8
+WORLD_MEMORY_MAX_HYPOTHESES = 16
+WORLD_MEMORY_MAX_EVIDENCE_LINKS = 16
+WORLD_MEMORY_MAX_SOURCE_SNAPSHOTS = 8
+WORLD_MEMORY_MAX_TEXT_CHARACTERS = 4_000
 
 
 class TaskContextError(ValueError):
@@ -164,6 +177,7 @@ class TaskContextAssembler:
             schema_version = payload.get("schema_version")
             if schema_version not in {
                 CONTEXT_MANIFEST_VERSION,
+                R7A_CONTEXT_MANIFEST_VERSION,
                 PREVIOUS_CONTEXT_MANIFEST_VERSION,
                 LEGACY_CONTEXT_MANIFEST_VERSION,
             }:
@@ -282,6 +296,9 @@ class TaskContextAssembler:
                 raise TaskContextError("task_context_scope_changed")
 
             self._validate_passages(session, current_scope, passages)
+            world_memory_document, world_memory_manifest = (
+                self._assemble_world_memory(session, current_scope)
+            )
             prior_events = list(
                 session.scalars(
                     select(Event)
@@ -324,9 +341,11 @@ class TaskContextAssembler:
             manifest = self._manifest(
                 current_scope, query, passages, assessment
             )
+            manifest["world_memory"] = world_memory_manifest
             document = self._document(
                 current_scope, passages, assessment, manifest
             )
+            document["world_memory"] = world_memory_document
             snapshot_bytes = _canonical_json(document).encode("utf-8")
             expected_content_hash = content_hash(snapshot_bytes)
 
@@ -736,6 +755,291 @@ class TaskContextAssembler:
             or len(chunk.embedding) != passage.embedding_dimensions
         ):
             raise TaskContextError("team_experience_projection_not_current")
+
+    @staticmethod
+    def _world_memory_timestamp(value: datetime | None) -> str | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise TaskContextError("world_memory_timestamp_not_utc")
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def _assemble_world_memory(
+        self, session: Session, scope: _TaskContextScope
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        team_world_memory_revision = session.scalar(
+            select(Team.world_memory_revision).where(Team.id == scope.team_id)
+        )
+        if (
+            isinstance(team_world_memory_revision, bool)
+            or not isinstance(team_world_memory_revision, int)
+            or team_world_memory_revision < 0
+        ):
+            raise TaskContextError("world_memory_revision_invalid")
+
+        threads = list(
+            session.scalars(
+                select(Thread)
+                .where(
+                    Thread.team_id == scope.team_id,
+                    Thread.domain == scope.team_domain,
+                    Thread.status == "active",
+                )
+                .order_by(Thread.created_at, Thread.id)
+                .limit(WORLD_MEMORY_MAX_THREADS + 1)
+            )
+        )
+        if len(threads) > WORLD_MEMORY_MAX_THREADS:
+            raise TaskContextError("world_memory_thread_limit_exceeded")
+
+        thread_ids = [thread.id for thread in threads]
+        hypotheses: list[Hypothesis] = []
+        if thread_ids:
+            hypotheses = list(
+                session.scalars(
+                    select(Hypothesis)
+                    .where(
+                        Hypothesis.team_id == scope.team_id,
+                        Hypothesis.thread_id.in_(thread_ids),
+                        Hypothesis.status == "active",
+                    )
+                    .order_by(
+                        Hypothesis.thread_id,
+                        Hypothesis.created_at,
+                        Hypothesis.id,
+                    )
+                    .limit(WORLD_MEMORY_MAX_HYPOTHESES + 1)
+                )
+            )
+        if len(hypotheses) > WORLD_MEMORY_MAX_HYPOTHESES:
+            raise TaskContextError("world_memory_hypothesis_limit_exceeded")
+
+        hypothesis_ids = [hypothesis.id for hypothesis in hypotheses]
+        links: list[EvidenceLink] = []
+        if hypothesis_ids:
+            links = list(
+                session.scalars(
+                    select(EvidenceLink)
+                    .where(
+                        EvidenceLink.team_id == scope.team_id,
+                        EvidenceLink.subject_kind == "hypothesis",
+                        EvidenceLink.hypothesis_id.in_(hypothesis_ids),
+                    )
+                    .order_by(
+                        EvidenceLink.hypothesis_id,
+                        EvidenceLink.created_at,
+                        EvidenceLink.id,
+                    )
+                    .limit(WORLD_MEMORY_MAX_EVIDENCE_LINKS + 1)
+                )
+            )
+        if len(links) > WORLD_MEMORY_MAX_EVIDENCE_LINKS:
+            raise TaskContextError("world_memory_evidence_limit_exceeded")
+
+        hypotheses_by_thread: dict[UUID, list[Hypothesis]] = {
+            thread.id: [] for thread in threads
+        }
+        for hypothesis in hypotheses:
+            hypotheses_by_thread[hypothesis.thread_id].append(hypothesis)
+        links_by_hypothesis: dict[UUID, list[EvidenceLink]] = {
+            hypothesis.id: [] for hypothesis in hypotheses
+        }
+        for link in links:
+            if link.hypothesis_id is None:
+                raise TaskContextError("world_memory_evidence_hypothesis_invalid")
+            links_by_hypothesis[link.hypothesis_id].append(link)
+
+        source_snapshots: dict[str, dict[str, str]] = {}
+        validated_links: dict[UUID, dict[str, Any]] = {}
+        for link in links:
+            if link.source_kind == "signal":
+                if link.signal_id is None or link.outcome_id is not None:
+                    raise TaskContextError("world_memory_signal_reference_invalid")
+                signal = session.get(Signal, link.signal_id)
+                if signal is None or signal.domain != scope.team_domain:
+                    raise TaskContextError("world_memory_signal_team_mismatch")
+                reference = signal.snapshot_ref
+                expected_hash = signal.content_hash
+            elif link.source_kind == "outcome":
+                if link.outcome_id is None or link.signal_id is not None:
+                    raise TaskContextError("world_memory_outcome_reference_invalid")
+                outcome = session.get(Outcome, link.outcome_id)
+                if (
+                    outcome is None
+                    or outcome.team_id != scope.team_id
+                    or outcome.observation_snapshot_ref is None
+                    or outcome.observation_hash is None
+                ):
+                    raise TaskContextError("world_memory_outcome_team_mismatch")
+                reference = outcome.observation_snapshot_ref
+                expected_hash = outcome.observation_hash
+            else:
+                raise TaskContextError("world_memory_source_kind_invalid")
+
+            if (
+                link.snapshot_ref != reference
+                or link.snapshot_hash != expected_hash
+            ):
+                raise TaskContextError("world_memory_evidence_snapshot_stale")
+
+            cached = source_snapshots.get(reference)
+            if cached is None:
+                source_snapshots[reference] = {"hash": expected_hash, "text": ""}
+                if len(source_snapshots) > WORLD_MEMORY_MAX_SOURCE_SNAPSHOTS:
+                    raise TaskContextError("world_memory_snapshot_bound_exceeded")
+                try:
+                    raw = self._snapshot_store.read(reference)
+                except SnapshotIntegrityError as error:
+                    raise TaskContextError(
+                        "world_memory_source_snapshot_integrity_failure"
+                    ) from error
+                if content_hash(raw) != expected_hash:
+                    raise TaskContextError(
+                        "world_memory_source_snapshot_hash_mismatch"
+                    )
+                try:
+                    source_text = raw.decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise TaskContextError(
+                        "world_memory_source_snapshot_not_utf8"
+                    ) from error
+                source_snapshots[reference]["text"] = source_text
+            elif cached["hash"] != expected_hash:
+                raise TaskContextError("world_memory_evidence_snapshot_stale")
+            else:
+                source_text = cached["text"]
+
+            quote = link.quote_text
+            if (
+                quote is None
+                and (link.quote_start is not None or link.quote_end is not None)
+            ) or (
+                quote is not None
+                and (link.quote_start is None or link.quote_end is None)
+            ):
+                raise TaskContextError("world_memory_evidence_quote_shape_invalid")
+            if quote is not None and (
+                not quote
+                or link.quote_start is None
+                or link.quote_end is None
+                or link.quote_start < 0
+                or link.quote_end <= link.quote_start
+                or link.quote_end > len(source_text)
+                or source_text[link.quote_start:link.quote_end] != quote
+            ):
+                raise TaskContextError("world_memory_evidence_quote_mismatch")
+
+            validated_links[link.id] = {
+                "id": str(link.id),
+                "hypothesis_id": str(link.hypothesis_id),
+                "source_kind": link.source_kind,
+                "signal_id": (
+                    str(link.signal_id) if link.signal_id is not None else None
+                ),
+                "outcome_id": (
+                    str(link.outcome_id) if link.outcome_id is not None else None
+                ),
+                "stance": link.stance,
+                "snapshot_ref": link.snapshot_ref,
+                "snapshot_hash": link.snapshot_hash,
+                "quote_text": quote,
+                "quote_start": link.quote_start,
+                "quote_end": link.quote_end,
+                "created_at": self._world_memory_timestamp(link.created_at),
+                "accepted_at": self._world_memory_timestamp(link.accepted_at),
+            }
+
+        text_characters = (
+            sum(len(thread.title) for thread in threads)
+            + sum(len(hypothesis.statement) for hypothesis in hypotheses)
+            + sum(
+                len(link.quote_text)
+                for link in links
+                if link.quote_text is not None
+            )
+        )
+        if text_characters > WORLD_MEMORY_MAX_TEXT_CHARACTERS:
+            raise TaskContextError("world_memory_character_limit_exceeded")
+
+        thread_documents: list[dict[str, Any]] = []
+        for thread in threads:
+            hypothesis_documents: list[dict[str, Any]] = []
+            for hypothesis in hypotheses_by_thread[thread.id]:
+                hypothesis_documents.append(
+                    {
+                        "id": str(hypothesis.id),
+                        "thread_id": str(hypothesis.thread_id),
+                        "statement": hypothesis.statement,
+                        "status": hypothesis.status,
+                        "confidence": hypothesis.confidence,
+                        "created_at": self._world_memory_timestamp(
+                            hypothesis.created_at
+                        ),
+                        "last_touched_at": self._world_memory_timestamp(
+                            hypothesis.last_touched_at
+                        ),
+                        "evidence_links": [
+                            validated_links[link.id]
+                            for link in links_by_hypothesis[hypothesis.id]
+                        ],
+                    }
+                )
+            thread_documents.append(
+                {
+                    "id": str(thread.id),
+                    "domain": thread.domain,
+                    "title": thread.title,
+                    "status": thread.status,
+                    "created_at": self._world_memory_timestamp(thread.created_at),
+                    "last_updated_at": self._world_memory_timestamp(
+                        thread.last_updated_at
+                    ),
+                    "hypotheses": hypothesis_documents,
+                }
+            )
+
+        world_memory_document: dict[str, Any] = {
+            "representation": WORLD_MEMORY_REPRESENTATION,
+            "team_world_memory_revision": team_world_memory_revision,
+            "threads": thread_documents,
+        }
+        source_snapshot_refs = list(source_snapshots)
+        source_snapshot_hashes = [
+            source_snapshots[reference]["hash"] for reference in source_snapshot_refs
+        ]
+        world_memory_manifest: dict[str, Any] = {
+            "configuration_version": WORLD_MEMORY_CONFIGURATION_VERSION,
+            "representation": WORLD_MEMORY_REPRESENTATION,
+            "team_world_memory_revision": team_world_memory_revision,
+            "ordering": {
+                "threads": "created_at_asc,id_asc",
+                "hypotheses": "created_at_asc,id_asc",
+                "evidence_links": "created_at_asc,id_asc",
+            },
+            "bounds": {
+                "maximum_threads": WORLD_MEMORY_MAX_THREADS,
+                "maximum_hypotheses": WORLD_MEMORY_MAX_HYPOTHESES,
+                "maximum_evidence_links": WORLD_MEMORY_MAX_EVIDENCE_LINKS,
+                "maximum_source_snapshots": WORLD_MEMORY_MAX_SOURCE_SNAPSHOTS,
+                "maximum_text_characters": WORLD_MEMORY_MAX_TEXT_CHARACTERS,
+            },
+            "counts": {
+                "threads": len(threads),
+                "hypotheses": len(hypotheses),
+                "evidence_links": len(links),
+                "source_snapshots": len(source_snapshots),
+                "text_characters": text_characters,
+            },
+            "thread_ids": [str(thread.id) for thread in threads],
+            "hypothesis_ids": [str(hypothesis.id) for hypothesis in hypotheses],
+            "evidence_link_ids": [str(link.id) for link in links],
+            "source_snapshot_refs": source_snapshot_refs,
+            "source_snapshot_hashes": source_snapshot_hashes,
+            "world_memory_hash": content_hash(
+                _canonical_json(world_memory_document).encode("utf-8")
+            ),
+        }
+        return world_memory_document, world_memory_manifest
 
     @staticmethod
     def _manifest(

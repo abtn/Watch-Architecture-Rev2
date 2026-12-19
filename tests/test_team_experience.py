@@ -1623,7 +1623,7 @@ def test_later_task_receives_team_experience_in_immutable_context(
         experience_env.learning_change_ids[-1]
     )
     assert selected[0]["content_hash_scheme"] == KNOWLEDGE_CONTENT_HASH_SCHEME
-    assert assembled.manifest["schema_version"] == "r6e-context-manifest-v3"
+    assert assembled.manifest["schema_version"] == "r6e-context-manifest-v4"
     stored = experience_env.snapshot_store.read(assembled.snapshot_ref)
     assert b'"team_experience"' in stored
     assert assembled.event_id is not None
@@ -2173,7 +2173,7 @@ def test_accepted_create_flows_through_v2_projection_retrieval_and_context_v3(
         experience_env.learning_change_ids[0]
     )
     assert entries[0]["content_hash_scheme"] == KNOWLEDGE_CONTENT_HASH_SCHEME
-    assert assembled.manifest["schema_version"] == "r6e-context-manifest-v3"
+    assert assembled.manifest["schema_version"] == "r6e-context-manifest-v4"
     selected = assembled.manifest["selected"]
     assert selected
     assert any(
@@ -2359,7 +2359,11 @@ def test_canonicality_tampering_blocks_retrieval_and_context_inclusion(
 
 @pytest.mark.parametrize(
     "manifest_version",
-    ["r6e-context-manifest-v1", "r6e-context-manifest-v2"],
+    [
+        "r6e-context-manifest-v1",
+        "r6e-context-manifest-v2",
+        "r6e-context-manifest-v3",
+    ],
 )
 def test_legacy_context_replay_with_team_experience_does_not_recalculate_item_hash(
     experience_env: TeamExperienceEnv,

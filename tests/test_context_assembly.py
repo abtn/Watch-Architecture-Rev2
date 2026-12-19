@@ -248,7 +248,11 @@ def test_assembly_persists_bounded_context_snapshot_and_manifest(
 
 @pytest.mark.parametrize(
     "manifest_version",
-    ["r6e-context-manifest-v1", "r6e-context-manifest-v2"],
+    [
+        "r6e-context-manifest-v1",
+        "r6e-context-manifest-v2",
+        "r6e-context-manifest-v3",
+    ],
 )
 def test_historical_context_manifest_replay_remains_byte_exact(
     session_factory: sessionmaker[Session],
