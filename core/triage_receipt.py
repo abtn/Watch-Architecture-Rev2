@@ -1330,9 +1330,7 @@ def _select_result(
     winner = by_id.get(winner_id)
     if winner is None:
         raise _corrupt("triage_selected_thread_missing_from_candidates")
-    if winner.status == "dormant":
-        return _deferred("dormant_thread_requires_reactivation")
-    if winner.status != "active":
+    if winner.status not in {"active", "dormant"}:
         raise _corrupt("triage_selected_thread_status_invalid")
     return {
         "disposition": "matched",

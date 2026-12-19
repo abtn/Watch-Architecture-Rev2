@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Mapping, NoReturn
 from uuid import UUID, uuid4
 
@@ -158,6 +159,28 @@ def _recorded_membership(payload: Mapping[str, Any]) -> tuple[list[UUID], list[U
     return thread_ids, hypothesis_ids
 
 
+def _recorded_thread_status(
+    payload: Mapping[str, Any],
+    thread_id: UUID,
+    *,
+    error_code: str = "triage_receipt_candidate_profile_invalid",
+) -> str:
+    profiles = payload.get("candidate_profiles")
+    if not isinstance(profiles, list) or any(
+        not isinstance(profile, dict) for profile in profiles
+    ):
+        _not_finalizable(error_code)
+    matches = [
+        profile for profile in profiles if profile.get("thread_id") == str(thread_id)
+    ]
+    if len(matches) != 1:
+        _not_finalizable(error_code)
+    status = matches[0].get("status")
+    if not isinstance(status, str) or status not in {"active", "dormant"}:
+        _not_finalizable(error_code)
+    return status
+
+
 def _incomplete_overflow_still_holds(
     session: Session,
     *,
@@ -275,6 +298,13 @@ def finalize_triage_in_session(
         }:
             _stale()
         raise
+    assessment_team_revision = receipt.get("assessment_team_revision")
+    if (
+        type(assessment_team_revision) is not int
+        or assessment_team_revision < request.team_revision_watermark
+        or team.world_memory_revision < assessment_team_revision
+    ):
+        _stale()
     triage_receipt._require_intake_witness(
         session, team_id=team.id, signal=signal, as_of=request.task_as_of
     )
@@ -285,6 +315,14 @@ def finalize_triage_in_session(
         or not _selected_matches_observation(selected, observation.signal_triage)
     ):
         raise TaskNotFinalizable("triage_observation_receipt_mismatch")
+
+    recorded_match: tuple[UUID, str] | None = None
+    if selected["disposition"] == "matched":
+        winner_id = UUID(selected["thread_id"])
+        recorded_match = (
+            winner_id,
+            _recorded_thread_status(receipt, winner_id),
+        )
 
     if selected["disposition"] == "duplicate":
         canonical_id = UUID(selected["duplicate_of_signal_id"])
@@ -459,17 +497,50 @@ def finalize_triage_in_session(
             ):
                 _stale()
             if selected["disposition"] == "matched":
-                winner_id = UUID(selected["thread_id"])
+                if recorded_match is None:
+                    _not_finalizable("triage_receipt_candidate_profile_invalid")
+                winner_id, recorded_status = recorded_match
                 selected_thread = next(
                     (row for row in locked_threads if row.id == winner_id), None
                 )
                 if (
                     selected_thread is None
-                    or selected_thread.status != "active"
+                    or selected_thread.status != recorded_status
                     or selected_thread.team_id != team.id
                     or selected_thread.domain != team.domain
                 ):
                     _stale()
+                if recorded_status == "dormant":
+                    selected_thread.status = "active"
+                    new_team_revision = coordinator.allocate_world_memory_revision(
+                        team.id
+                    )
+                    reactivated_at = session.scalar(select(func.clock_timestamp()))
+                    if not isinstance(reactivated_at, datetime):
+                        raise TaskNotFinalizable("triage_reactivation_clock_invalid")
+                    if receipt_result.event_id is None:
+                        raise TaskNotFinalizable("triage_assessment_receipt_missing")
+                    session.add(
+                        models.Event(
+                            id=uuid4(),
+                            task_id=task.id,
+                            type="thread_reactivated",
+                            payload={
+                                "schema_version": 1,
+                                "task_id": str(task.id),
+                                "team_id": str(team.id),
+                                "thread_id": str(selected_thread.id),
+                                "signal_id": str(signal.id),
+                                "from_status": "dormant",
+                                "to_status": "active",
+                                "team_revision": new_team_revision,
+                                "assessment_receipt_event_id": str(
+                                    receipt_result.event_id
+                                ),
+                            },
+                            created_at=reactivated_at,
+                        )
+                    )
         else:
             raise TaskNotFinalizable("triage_receipt_candidate_scan_invalid")
 
@@ -611,6 +682,65 @@ def validate_triage_replay(
         or events[0].payload != expected_event_payload
     ):
         _not_finalizable("recorded_triage_task_completed_event_corrupt")
+
+    reactivation_events = list(
+        session.scalars(
+            select(models.Event).where(
+                models.Event.task_id == task.id,
+                models.Event.type == "thread_reactivated",
+            )
+        )
+    )
+    should_have_reactivation = False
+    winner_id: UUID | None = None
+    if selected["disposition"] == "matched":
+        try:
+            winner_id = UUID(selected["thread_id"])
+            recorded_status = _recorded_thread_status(
+                receipt.payload,
+                winner_id,
+                error_code="recorded_triage_reactivation_mismatch",
+            )
+        except (KeyError, TypeError, ValueError):
+            _not_finalizable("recorded_triage_reactivation_mismatch")
+        should_have_reactivation = recorded_status == "dormant"
+
+    if not should_have_reactivation:
+        if reactivation_events:
+            _not_finalizable("recorded_triage_reactivation_corrupt")
+    else:
+        if len(reactivation_events) != 1 or winner_id is None:
+            _not_finalizable("recorded_triage_reactivation_corrupt")
+        reactivation = reactivation_events[0]
+        payload = reactivation.payload
+        expected_reactivation_keys = {
+            "schema_version",
+            "task_id",
+            "team_id",
+            "thread_id",
+            "signal_id",
+            "from_status",
+            "to_status",
+            "team_revision",
+            "assessment_receipt_event_id",
+        }
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != expected_reactivation_keys
+            or type(payload.get("schema_version")) is not int
+            or payload.get("schema_version") != 1
+            or type(payload.get("team_revision")) is not int
+            or payload["team_revision"] <= 0
+            or payload.get("task_id") != str(task.id)
+            or payload.get("team_id") != str(task.team_id)
+            or payload.get("thread_id") != str(winner_id)
+            or payload.get("signal_id") != str(signal.id)
+            or payload.get("from_status") != "dormant"
+            or payload.get("to_status") != "active"
+            or receipt.event_id is None
+            or payload.get("assessment_receipt_event_id") != str(receipt.event_id)
+        ):
+            _not_finalizable("recorded_triage_reactivation_mismatch")
 
     return FinalizationResult(
         task_id=task.id,

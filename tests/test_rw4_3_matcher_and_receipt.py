@@ -610,7 +610,7 @@ def test_receipt_matches_active_thread_and_replays_without_rescoring(
         ("no_thread", "no_eligible_thread"),
         ("no_evidence", "no_compatible_evidence"),
         ("low_score", "insufficient_evidence"),
-        ("dormant", "dormant_thread_requires_reactivation"),
+        ("dormant", "matched"),
         ("mentions", "no_compatible_evidence"),
         ("absent_snapshot_pair", "no_compatible_evidence"),
     ],
@@ -671,8 +671,11 @@ def test_deferred_outcome_matrix(
     )
     assert result.outcome == "assessed"
     assert result.payload is not None
-    assert result.payload["selected_result"]["disposition"] == "deferred"
-    assert result.payload["selected_result"]["reason_code"] == reason
+    expected_disposition = "matched" if case == "dormant" else "deferred"
+    assert result.payload["selected_result"]["disposition"] == expected_disposition
+    assert result.payload["selected_result"]["reason_code"] == (
+        None if case == "dormant" else reason
+    )
 
 
 @pytest.mark.parametrize("second_vector", [(1.0, 0.0), (0.99, 0.141067)])
