@@ -1003,10 +1003,11 @@ class TaskContextAssembler:
             "team_world_memory_revision": team_world_memory_revision,
             "threads": thread_documents,
         }
-        source_snapshot_refs = list(source_snapshots)
-        source_snapshot_hashes = [
-            source_snapshots[reference]["hash"] for reference in source_snapshot_refs
-        ]
+        source_snapshot_refs = sorted(source_snapshots)
+        source_snapshot_hashes = {
+            reference: source_snapshots[reference]["hash"]
+            for reference in source_snapshot_refs
+        }
         world_memory_manifest: dict[str, Any] = {
             "configuration_version": WORLD_MEMORY_CONFIGURATION_VERSION,
             "representation": WORLD_MEMORY_REPRESENTATION,

@@ -430,6 +430,11 @@ def test_structured_world_memory_coexists_with_both_knowledge_cores(
     assert world_manifest["counts"]["hypotheses"] == 1
     assert world_manifest["counts"]["evidence_links"] == 3
     assert world_manifest["counts"]["source_snapshots"] == 2
+    expected_snapshot_hashes = {
+        link["snapshot_ref"]: link["snapshot_hash"] for link in evidence_links
+    }
+    assert world_manifest["source_snapshot_refs"] == sorted(expected_snapshot_hashes)
+    assert world_manifest["source_snapshot_hashes"] == expected_snapshot_hashes
     assert world_manifest["thread_ids"] == [
         thread["id"] for thread in world_memory["threads"]
     ]
