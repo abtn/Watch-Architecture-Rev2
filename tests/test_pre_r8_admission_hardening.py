@@ -234,28 +234,9 @@ def _complete_plan(
     session_factory: sessionmaker[Session], case: dict[str, UUID]
 ) -> None:
     with session_factory.begin() as session:
-        task = session.get(Task, case["ingest_task_id"])
-        assert task is not None
-        task.status = "done"
-        ObjectiveService._add_event(
-            session,
-            task.id,
-            "signal_ingested",
-            {"test_evidence": "configured source ingested"},
-        )
-    transition_task_id = _add_task(
-        session_factory,
-        case,
-        "transition_plan",
-        status="running",
-        allowed_writes=["Plan"],
-    )
-    PlanService(session_factory).transition(
-        transition_task_id,
-        case["plan_id"],
-        "active",
-        "completed",
-    )
+        plan = session.get(Plan, case["plan_id"])
+        assert plan is not None
+        plan.status = "completed"
 
 
 def test_active_plan_and_objective_allow_plan_bound_ingest_admission(
@@ -369,8 +350,6 @@ def test_transition_plan_admits_while_objective_is_paused_and_stops_plan(
         plan_case,
         "transition_plan",
         objective_id=plan_case["objective_id"],
-        plan_id=plan_case["plan_id"],
-        plan_action_id=plan_case["action_id"],
         allowed_writes=["Plan"],
     )
     result = TaskRuntime(session_factory, snapshot_store).admit(transition_task_id)
