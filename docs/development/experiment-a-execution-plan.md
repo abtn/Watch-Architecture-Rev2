@@ -192,3 +192,49 @@ RWN-01 remains a separate newsroom value-harness experiment. Its 10 matched cont
 5. Confirm that protocol preparation may proceed while RW3.4 formal acceptance remains deferred, with no implication that the experiment accepts RW3.4.
 
 Until these decisions are recorded, the plan remains a proposal. No model/provider calls, database operations, production changes, migrations, RW-4/RW-5 implementation, or RWN-01 scored runs are authorized by this document.
+
+## 11. EA-0 Protocol Freeze (2026-12-19)
+
+**Status:** EA-0 protocol frozen. This decision record supersedes the open-decision
+list in §10 for this experiment instance only; it does not authorize provider
+execution or change RW3.4 acceptance.
+
+1. **Primary scope and sample size:** RW3-03 and RW3-13 are the only scored cases;
+   SP-01 remains diagnostic-only and is excluded. Use five matched pairs per
+   case, ten pairs and twenty planned calls total. Randomize the order within
+   each pair with seed `20261219`; do not add or selectively repeat runs.
+2. **Pinned model configuration:** use
+   `https://iranrouter.net/api/v1` and
+   `nemotron-3-ultra-550b-a55b:free`, temperature `0.1`, and
+   `max_output_tokens=4096`. The credential is read only from
+   `EXPERIMENT_A_API_KEY`. The cost ceiling is `$0.00`; do not pool results if
+   the endpoint or model changes. A non-default endpoint/model requires a
+   separately named `--instance-id`.
+3. **Input, isolation, and retry controls:** use
+   `experiment-a-input-allowlist-v1` and `experiment-a-prompt-v1`. The only
+   permitted data are the synthetic canonical fixtures. Exclude
+   `evaluator_metadata` and all evaluator-only expected answers from model
+   inputs. Each call is stateless and independently prompted. Permit at most
+   two symmetric retries for HTTP 429/500/502/503/504, timeout, or connection
+   errors with capped backoff; never retry invalid JSON or schema failures.
+   Preserve every response and protocol deviation. No database access is part
+   of this experiment.
+4. **Evaluation and disposition:** freeze the §4.3 outcomes and §4.4 analysis
+   rules as the rubric. Report per-case/per-representation counts and
+   denominators, matched-pair differences, unsupported/invalid outputs, and
+   operational measures. Treat this pilot as descriptive, not statistically
+   powered. Any human adjudication is blind to the representation; preserve
+   the initial score and adjudication record.
+5. **RW3.4 boundary:** Experiment A remains independent of RW3.4 formal
+   acceptance. Protocol preparation and offline readiness neither accept nor
+   close RW3.4, and the seven PARTIAL proof rows remain deferred as recorded in
+   `PLAN.md`.
+
+The frozen runner writes a manifest before any live execution. EA-1 is the
+offline fixture/projection/schema preflight; EA-2 is the execution preflight
+and credential-presence check. Neither stage makes a provider request. EA-3
+requires a separate local Operator invocation with
+`--authorize-live-calls` and the configured environment credential. EA-4
+produces the blinded review pack and unblinding key; EA-5 produces the
+reproducible comparison and explicit Operator disposition. This PR does not
+claim that EA-3, EA-4, or EA-5 has occurred.
