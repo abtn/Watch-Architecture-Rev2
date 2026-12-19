@@ -238,3 +238,30 @@ requires a separate local Operator invocation with
 produces the blinded review pack and unblinding key; EA-5 produces the
 reproducible comparison and explicit Operator disposition. This PR does not
 claim that EA-3, EA-4, or EA-5 has occurred.
+
+## 12. EA-3–EA-5 Execution Report and Operator Disposition (2026-12-19)
+
+**Source baseline and frozen protocol:** `main` commit `8f1c7038b4075cbdbf3a1534f4dd62a0615196ec` (PR #304). `allowlist_projection_version`: `experiment-a-input-allowlist-v1`; `prompt_version`: `experiment-a-prompt-v1`; `randomization_seed`: `20261219`. Data handling: synthetic fixtures only; `evaluator_metadata_sent_to_model: false`; `api_key_persisted: false`; `database_access: false`.
+
+**Exact prompt and fixture hashes** (from the `EA-2026-12-19-v2` `manifest.json`):
+- `system_prompt_sha256`: `a2b4f6f2dc69ac694537e9a8fc7c1baa093d84b7bc26e12fd7fefcbd0cb58830`
+- `user_prompt_template_sha256`: `ecdc404dcb59612434b6b1d6de7ecabebc328d051940e6cbdf5f593ca707976d`
+- `RW3-03`: canonical/flat `913ded3066f3bf86c35b6dfd104864dffdc2aa86caae66ea55a6b879fc1549d7`; structured `52748e6c0ec872293ba332e2a449451e1511b8ac59b6567bfb8a59c6f9295d2b`
+- `RW3-13`: canonical/flat `a1babacfc6be438bd16dc111e27496c7740cf0f224ee553b71b2a11fc0f892ed`; structured `b6f90e356f15d7cd3978d738f5fafadbdd08a83f382448826f96fe2424d192c2`
+
+**Instance `EA-2026-12-19-v1`** (`nemotron-3-ultra-550b-a55b:free` @ `https://iranrouter.net/api/v1`, `$0.00`): two local attempts. `20261219T165005Z`: `20 × http_status_402`, mean latency `1.55s`. `20261219T165514Z`: `17 × http_status_402`, `3 × connection_error`, mean latency `0.54s`. Zero usable outputs: **Inconclusive / invalid (provider unavailable)**. These attempts were not pooled with `v2`.
+
+**Instance `EA-2026-12-19-v2`** (`openai/gpt-4o-mini` @ `https://iranrouter.net/api/v1`, `$0.00`, `temperature=0.1`, `max_output_tokens=4096`, `2026-12-19T17:02:42.714488+00:00`):
+- **Execution and integrity:** `20/20` calls succeeded; `0` transport errors; `0` invalid JSON/schema failures; `20/20` closed-schema valid; `0` model drift (`distinct_response_models: ["openai/gpt-4o-mini"]`); `10/10` pair model match; zero credential leakage in artifacts.
+- **Operational measures:** latency minimum `3.48s`, mean `4.13s`, maximum `5.22s`; `14,140` prompt + `2,375` completion = `16,515` total tokens (`825.75`/call); `$0.00`.
+- **Raw counts and paired differences:**
+  - `RW3-03` (expected `increase`, `confidence_change.proposed=true`): F `0/5` (`0.0%`), S `0/5` (`0.0%`); paired S − F = `[0, 0, 0, 0, 0]` (mean `0.0`).
+  - `RW3-13` (expected `hold`, `confidence_change.proposed=false`): F `1/5` (`20.0%`; `confidence_change_correct=5/5`), S `5/5` (`100.0%`; `confidence_change_correct=5/5`); paired S − F = `[+1, 0, +1, +1, +1]` (mean `+0.8`).
+  - **Combined across 10 matched pairs:** F `1/10`, S `5/10`, mean S − F = `+0.4` (`4` S wins, `0` F wins, `6` ties).
+- **Blinded EA-4 evaluation findings:** all `20` items were inspected before unblinding, with zero condition leakage. Unsupported assertions: `0/20` (no invented measurements, conclusions, or status changes). Vacuous `evidence_assessment`: `20/20` outputs emitted empty `evidence_assessment: []` and `evidence_links: []`, so automated `references_valid = 20/20` was vacuous.
+  - **RW3-03 floor effect:** `10/10` outputs across F and S returned `"decision": "no_update"`, ignoring `sig-003` inside `unlinked_sources` under the minimal schema-only `experiment-a-prompt-v1`.
+  - **RW3-13 label split:** `10/10` outputs correctly identified the pending measurement and kept `confidence_change.proposed = false`. Under S (`temporal.pending_observations`), `5/5` chose `"hold"`; under F, `4/5` chose `"no_update"` and `1/5` chose `"hold"`.
+
+**EA-5 classification (§4.4) and Operator disposition (2026-12-19, Option 1):** **Inconclusive** overall. General structured superiority cannot be claimed because of the `0/10` `RW3-03` floor effect and vacuous empty `evidence_assessment`. Two descriptive engineering takeaways remain: (1) explicit temporal pending-state grouping in S improved `"hold"` versus `"no_update"` salience on `RW3-13` without adding unsupported assertions or contract failures; (2) minimal schema-only prompts are insufficient to make smaller models evaluate `unlinked_sources` or populate `evidence_assessment`—production prompts must explicitly instruct both.
+
+**Operator Disposition (Option 1):** Accept this `EA-5` report and its recorded limitations; retain RW4-4's `decision_structured_v1` World-Memory representation (`PR #301`); **close the Experiment A pre-R8 gate**. This disposition does not formally accept RW3.4, does not change production code, and does not authorize formal/scored R8.
