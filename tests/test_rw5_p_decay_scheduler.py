@@ -21,7 +21,6 @@ import core.decay_scheduler as scheduler
 from core.decay import bootstrap_decay_epoch
 from core.models import (
     ConfidenceChange,
-    DecayEpoch,
     DecayEvent,
     Event,
     Task,
@@ -199,6 +198,8 @@ def test_dry_run_preflights_real_teams_without_task_or_event_writes(
         {"max_team_retries": -1},
         {"max_team_retries": 4},
         {"backoff_base_seconds": -0.1},
+        {"backoff_cap_seconds": -0.1},
+        {"backoff_base_seconds": float("inf")},
         {"backoff_cap_seconds": float("nan")},
         {"backoff_base_seconds": 2.0, "backoff_cap_seconds": 1.0},
         {"last_slot_start_utc": datetime(2030, 1, 1)},
@@ -293,8 +294,8 @@ def test_per_team_fanout_isolated_skips_and_authorization_errors(
     no_policy = _seed_team(session_factory, rules={}, active_epoch=False)
     missing_principal = _seed_team(session_factory)
 
-    wrong_team_owner = _seed_team(session_factory, active_epoch=False)
-    multi_grant_owner = _seed_team(session_factory, active_epoch=False)
+    wrong_team_owner = _seed_team(session_factory)
+    multi_grant_owner = _seed_team(session_factory)
     wrong_team = uuid4()
     principals: dict[UUID, TrustedOperatorPrincipal | None] = {
         eligible_a: _principal(eligible_a, "apply_decay"),
@@ -425,15 +426,17 @@ def test_retry_required_retries_with_capped_exponential_backoff(
     assert delays == [0.25]
 
 
+@pytest.mark.parametrize("sqlstate", ["40001", "40P01"])
 def test_sqlstate_transient_error_retries_with_injected_sleeper(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
     monkeypatch: pytest.MonkeyPatch,
+    sqlstate: str,
 ) -> None:
     team_id = _seed_team(session_factory)
     _fixed_clock(monkeypatch)
     original = Exception("serialization failure")
-    original.sqlstate = "40001"
+    original.sqlstate = sqlstate
     transient = DBAPIError.instance("statement", {}, original, None)
     outcomes = iter([transient, SimpleNamespace(outcome="created", task_id=uuid4())])
     calls = 0

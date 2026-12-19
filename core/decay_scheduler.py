@@ -422,7 +422,16 @@ def _create_for_team(
                     attempts=attempts,
                     error=error,
                 )
-            sleeper(_retry_delay(config, retries))
+            try:
+                sleeper(_retry_delay(config, retries))
+            except Exception as sleep_error:
+                return _team_result(
+                    team_id,
+                    "error",
+                    started_at=started_at,
+                    attempts=attempts,
+                    error=sleep_error,
+                )
             retries += 1
             continue
         except Exception as error:
@@ -441,7 +450,16 @@ def _create_for_team(
                     team_id, "retry_exhausted", started_at=started_at,
                     attempts=attempts,
                 )
-            sleeper(_retry_delay(config, retries))
+            try:
+                sleeper(_retry_delay(config, retries))
+            except Exception as sleep_error:
+                return _team_result(
+                    team_id,
+                    "error",
+                    started_at=started_at,
+                    attempts=attempts,
+                    error=sleep_error,
+                )
             retries += 1
             continue
         if outcome == "rejected":
