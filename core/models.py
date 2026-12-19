@@ -532,6 +532,12 @@ class Event(Base):
             unique=True,
             postgresql_where=sa.text("type = 'triage_signal_assessed'"),
         ),
+        Index(
+            "uq_events_thread_reactivated_task",
+            "task_id",
+            unique=True,
+            postgresql_where=sa.text("type = 'thread_reactivated'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
