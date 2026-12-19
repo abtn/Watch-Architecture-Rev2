@@ -516,7 +516,7 @@ def test_active_candidate_outscores_dormant_without_reactivation(
         evidence_signal=active_evidence,
         status="active",
     )
-    task_id, _, dormant_thread_id, _, _ = matcher_helpers._base_case(
+    task_id, _, dormant_thread_id, _ = matcher_helpers._base_case(
         session_factory,
         snapshot_store,
         prerequisites,
