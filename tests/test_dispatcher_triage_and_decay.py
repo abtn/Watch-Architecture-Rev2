@@ -8,12 +8,11 @@ from typing import Any, Callable, Mapping
 from uuid import UUID, uuid4
 
 import pytest
+import test_rw4_3_matcher_and_receipt as matcher_helpers
+import test_rw5_decay_execution_and_races as decay_helpers
 from conftest import make_proposal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
-
-import test_rw4_3_matcher_and_receipt as matcher_helpers
-import test_rw5_decay_execution_and_races as decay_helpers
 from core.control_room import create_triage_signal_task
 from core.decay import rebase_decay_epoch_clock
 from core.decay_scheduler import DecayScheduleConfig, run_decay_schedule_tick
