@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from typing import Any, Sequence
 from uuid import UUID, uuid4
 
@@ -36,18 +35,18 @@ from core.models import (
     Event,
     EvidenceLink,
     Hypothesis,
-    KnowledgeItem,
     Objective,
     Plan,
     PlanAction,
     Signal,
     SignalDisposition,
+    TeamExperienceChunk,
+    KnowledgeUseAssessment,
     Task,
     Team,
     TeamPolicy,
     Thread,
 )
-from core.objectives import ObjectiveService
 from core.operator_approval import canonical_operator_identity
 from core.operator_application import (
     OperatorGrant,
@@ -58,7 +57,6 @@ from core.snapshot_store import SnapshotStore
 from core.source_fetch import SourceFetchRequest, SourceFetchResult
 from core.strategy import StrategyService
 from core.task_runtime import (
-    SignalTriageObservation,
     TaskNotEligible,
     TaskRuntime,
     TerminalObservation,
@@ -500,7 +498,6 @@ def test_foundation_exit_three_domain_integrated_flow(
     }
     generalist_urls = {
         "general": "https://general.example.test/foundation/general",
-        "blocked": "https://general.example.test/foundation/blocked",
     }
     action_urls = {
         "newsroom": newsroom_urls,
@@ -566,7 +563,6 @@ def test_foundation_exit_three_domain_integrated_flow(
         devteam_urls["dev"]: dev_bytes,
         devteam_urls["cross"]: cross_team_bytes,
         generalist_urls["general"]: general_bytes,
-        generalist_urls["blocked"]: b"This source must remain pending.",
     }
     fetcher = DeterministicFetcher(fetch_content)
     provider = DeterministicEmbeddingProvider()
@@ -582,8 +578,6 @@ def test_foundation_exit_three_domain_integrated_flow(
         ingestion_results[domain] = {}
         for name, task_id in plan_data[domain].items():
             if name in {"plan_id", "objective_id"}:
-                continue
-            if domain == "generalist" and name == "blocked":
                 continue
             result = dispatcher.dispatch(task_id)
             assert result.status == "done"
@@ -1016,9 +1010,54 @@ def test_foundation_exit_three_domain_integrated_flow(
             )
         )
 
-    blocked_task_id = plan_data["generalist"]["blocked"]
-    transition_task_id = uuid4()
+    blocked_url = "https://general.example.test/foundation/blocked"
+    blocked_task_id, blocked_action_id = uuid4(), uuid4()
     generalist_team_id = envs["generalist"].team_id
+    with session_factory.begin() as session:
+        policy = session.scalar(
+            select(TeamPolicy).where(TeamPolicy.team_id == generalist_team_id)
+        )
+        assert policy is not None
+        policy.rules = {
+            **policy.rules,
+            "sources": [
+                *policy.rules["sources"],
+                {"origin_url": blocked_url, "source_type": _SOURCE_TYPE},
+            ],
+        }
+        session.add(
+            PlanAction(
+                plan_id=plan_data["generalist"]["plan_id"],
+                action_id=blocked_action_id,
+                action={
+                    "id": str(blocked_action_id),
+                    "purpose": "Remain pending after the Plan is stopped.",
+                    "prerequisites": [],
+                    "task_type": "ingest_source",
+                    "origin_url": blocked_url,
+                    "source_type": _SOURCE_TYPE,
+                    "tools": [],
+                },
+            )
+        )
+        session.flush()
+        session.add(
+            Task(
+                id=blocked_task_id,
+                team_id=generalist_team_id,
+                objective_id=plan_data["generalist"]["objective_id"],
+                plan_id=plan_data["generalist"]["plan_id"],
+                plan_action_id=blocked_action_id,
+                task_type="ingest_source",
+                status="pending",
+                attempt_count=0,
+                policy_version=1,
+                allowed_writes=["Signal"],
+                budget=dict(_TASK_BUDGET),
+                max_attempts=3,
+            )
+        )
+    transition_task_id = uuid4()
     with session_factory.begin() as session:
         session.add(
             Task(
