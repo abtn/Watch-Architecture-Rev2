@@ -795,7 +795,7 @@ def test_foundation_exit_three_domain_integrated_flow(
                 ),
                 team_id=newsroom_team_id,
             )
-    decay_as_of = baseline_at + timedelta(seconds=90)
+    decay_as_of = baseline_at + timedelta(seconds=119)
     monkeypatch.setattr(
         decay_scheduler, "_read_database_clock", lambda _factory: decay_as_of
     )
