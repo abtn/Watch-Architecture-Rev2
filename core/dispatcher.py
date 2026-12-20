@@ -73,6 +73,10 @@ class TaskNotDispatchable(ValueError):
     """
 
 
+class TaskDispatchNotFound(TaskNotFound, TaskNotDispatchable):
+    """A missing Task, retaining the dispatcher's legacy exception contract."""
+
+
 @dataclass(frozen=True)
 class DispatchResult:
     """What one dispatch call did to its Task.
@@ -228,7 +232,7 @@ class TaskDispatcher:
                 )
             ).one_or_none()
         if task_identity is None:
-            raise TaskNotFound(f"Task {task_id} does not exist")
+            raise TaskDispatchNotFound("task_not_found")
 
         task_type, task_signal_id, task_status = task_identity
         if task_type not in _SUPPORTED_TASK_TYPES:

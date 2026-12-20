@@ -43,6 +43,7 @@ from core.operator_application import (
 )
 from core.snapshot_store import SnapshotStore
 from core.source_fetch import SourceFetchRequest, SourceFetchResult
+from core.task_runtime import TaskNotFound
 from core.triage_creation import TriageSignalTaskRequest
 
 pytestmark = pytest.mark.isolated_db
@@ -579,3 +580,11 @@ def test_unsupported_dispatch_is_rejected_before_admission(
     assert _task(session_factory, task_id).attempt_count == 0
     assert fetcher.calls == 0
     assert ingestion.calls == 0
+
+def test_dispatch_missing_task_raises_task_not_found(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    dispatcher, _, _ = _dispatcher(session_factory, snapshot_store)
+    with pytest.raises(TaskNotFound, match="task_not_found"):
+        dispatcher.dispatch(uuid4())
