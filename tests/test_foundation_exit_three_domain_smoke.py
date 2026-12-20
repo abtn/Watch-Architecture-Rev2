@@ -7,6 +7,7 @@ from typing import Any, Sequence
 from uuid import UUID, uuid4
 
 import pytest
+import core.decay_scheduler as decay_scheduler
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -456,6 +457,7 @@ def _reference_request(
 def test_foundation_exit_three_domain_integrated_flow(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert current_triage_matching_pins().embedding_space_key == _SPACE.key
 
@@ -769,7 +771,7 @@ def test_foundation_exit_three_domain_integrated_flow(
         != ingestion_results["newsroom"]["cross"]
     )
 
-    baseline_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+    baseline_at = datetime.now(timezone.utc) + timedelta(seconds=1)
     with override_decay_clock_for_test(baseline_at):
         with session_factory.begin() as session:
             bootstrap_decay_epoch(
@@ -779,27 +781,32 @@ def test_foundation_exit_three_domain_integrated_flow(
                 ),
                 team_id=newsroom_team_id,
             )
-    decay_report = run_decay_schedule_tick(
-        session_factory,
-        snapshot_store,
-        DecayScheduleConfig(
-            cadence_seconds=60,
-            max_teams=1,
-            team_ids=(newsroom_team_id,),
-        ),
-        {
-            newsroom_team_id: _principal(
-                newsroom_team_id, "apply_decay", "foundation-exit-decay"
-            )
-        },
+    decay_as_of = baseline_at + timedelta(seconds=120)
+    monkeypatch.setattr(
+        decay_scheduler, "_read_database_clock", lambda _factory: decay_as_of
     )
+    with override_decay_clock_for_test(decay_as_of):
+        decay_report = run_decay_schedule_tick(
+            session_factory,
+            snapshot_store,
+            DecayScheduleConfig(
+                cadence_seconds=60,
+                max_teams=1,
+                team_ids=(newsroom_team_id,),
+            ),
+            {
+                newsroom_team_id: _principal(
+                    newsroom_team_id, "apply_decay", "foundation-exit-decay"
+                )
+            },
+        )
     decay_team = next(
         item for item in decay_report.team_results if item.team_id == newsroom_team_id
     )
     assert decay_team.outcome == "created"
     assert decay_team.task_id is not None
     assert dispatcher.find_eligible_task() == decay_team.task_id
-    with override_decay_clock_for_test(baseline_at + timedelta(seconds=240)):
+    with override_decay_clock_for_test(decay_as_of + timedelta(seconds=120)):
         decay_dispatch = dispatcher.dispatch(decay_team.task_id)
     assert decay_dispatch.status == "done"
     assert decay_dispatch.result_category == "success_decay_applied"
