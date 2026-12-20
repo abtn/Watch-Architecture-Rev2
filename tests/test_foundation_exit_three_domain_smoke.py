@@ -20,6 +20,7 @@ from core.control_room import (
 from core.decay import bootstrap_decay_epoch, override_decay_clock_for_test
 from core.decay_scheduler import DecayScheduleConfig, run_decay_schedule_tick
 from core.dispatcher import TaskDispatcher
+from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.generation import (
     CLOUDFLARE_PRICING_REVISION,
     DEFAULT_MODEL,
@@ -29,7 +30,6 @@ from core.generation import (
     GenerationResult,
     GenerationUsage,
 )
-from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.knowledge_index import (
     HybridKnowledgeRetriever,
     SignalIndexer,
