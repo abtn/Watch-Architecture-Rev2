@@ -79,7 +79,7 @@ class TriageSignalTaskRetryExhausted(TriageSignalTaskError):
 
 
 class TriageSignalMatchingPins(BaseModel):
-    """Strict immutable v1 matching pins; actual D4b values remain unassigned."""
+    """Strict immutable v1 matching pins with frozen D4b production values."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -130,11 +130,30 @@ class TriageSignalTaskResult:
     requested_by_principal: str | None = None
 
 
-_CURRENT_TRIAGE_MATCHING_PINS: TriageSignalMatchingPins | None = None
+# Captured via OpenAICompatibleEmbeddingProvider against the live LM Studio API.
+# Endpoint: http://192.168.1.51:1234/v1; model: text-embedding-bge-m3;
+# dimensions: 1024; revision:
+# metadata-sha256:e8ffcf172118d67251eccbf45916e407b7e0537deef08f70bbd62e86518e9c69.
+# configuration='{"adapter":"openai-embeddings-v1",
+# "base_url":"http://192.168.1.51:1234/v1",
+# "request_contract":"openai-compatible-embeddings-v1"}'
+# base_url is hashed into configuration; host/provider changes require an
+# intentional pin update.
+_CURRENT_TRIAGE_MATCHING_PINS: TriageSignalMatchingPins | None = (
+    TriageSignalMatchingPins(
+        schema_version=1,
+        matcher_id="rw4.chunk_max_cosine",
+        matcher_version="v1",
+        embedding_space_key=(
+            "sha256:085c228afad8207e4c1693c161901d33266ad6835de78e13001a2db8aa19ed1b"
+        ),
+        chunking_version="r6d-char-1200-overlap-150-v1",
+    )
+)
 
 
 def current_triage_matching_pins() -> TriageSignalMatchingPins:
-    """Return accepted production pins or fail closed while D4b is unresolved."""
+    """Return frozen production pins; fail closed if configuration is unavailable."""
     if _CURRENT_TRIAGE_MATCHING_PINS is None:
         raise TriageSignalTaskConfigurationError(
             "triage_matching_pins_not_configured"

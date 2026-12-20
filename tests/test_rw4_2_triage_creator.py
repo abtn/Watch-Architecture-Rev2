@@ -16,8 +16,10 @@ from sqlalchemy import Engine, create_engine, event, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
+import core.triage_creation as triage_creation
 from core.control_room import create_triage_signal_task
 from core.database_locking import CanonicalLockCoordinator
+from core.embeddings import EmbeddingSpace
 from core.ingestion import IngestionService
 from core.models import Event, Signal, Task, Team, TeamPolicy
 from core.operator_application import (
@@ -44,6 +46,11 @@ from core.triage_creation import (
     request_event_payload_keys,
 )
 from core.triage_identity import canonical_triage_task_id
+from core.triage_matcher import (
+    TRIAGE_CHUNKING_VERSION,
+    TRIAGE_MATCHER_ID,
+    TRIAGE_MATCHER_VERSION,
+)
 
 pytestmark = pytest.mark.isolated_db
 
@@ -424,12 +431,80 @@ def test_matching_pins_and_request_reject_invalid_shapes() -> None:
         )
 
 
-def test_matching_pins_fail_closed_until_d4b_is_configured() -> None:
+def test_matching_pins_fail_closed_until_d4b_is_configured(monkeypatch) -> None:
+    monkeypatch.setattr(triage_creation, "_CURRENT_TRIAGE_MATCHING_PINS", None)
     with pytest.raises(
         TriageSignalTaskConfigurationError,
         match="triage_matching_pins_not_configured",
     ):
         current_triage_matching_pins()
+
+
+def test_current_triage_matching_pins_match_live_embedding_space() -> None:
+    pins = current_triage_matching_pins()
+    configuration = (
+        '{"adapter":"openai-embeddings-v1",'
+        '"base_url":"http://192.168.1.51:1234/v1",'
+        '"request_contract":"openai-compatible-embeddings-v1"}'
+    )
+    space = EmbeddingSpace(
+        provider="openai_compatible",
+        model="text-embedding-bge-m3",
+        revision=(
+            "metadata-sha256:"
+            "e8ffcf172118d67251eccbf45916e407b7e0537deef08f70bbd62e86518e9c69"
+        ),
+        dimensions=1024,
+        configuration=configuration,
+    )
+
+    assert pins.matcher_id == TRIAGE_MATCHER_ID
+    assert pins.matcher_version == TRIAGE_MATCHER_VERSION
+    assert pins.chunking_version == TRIAGE_CHUNKING_VERSION
+    assert pins.embedding_space_key == space.key
+
+
+def test_control_room_uses_frozen_pins_for_task_and_request_event(
+    session_factory, triage_context
+) -> None:
+    team_id = triage_context["team_id"]
+    signal_id = triage_context["signal_id"]
+    with session_factory() as session, session.begin():
+        result = create_triage_signal_task(
+            session,
+            principal=_principal(team_id),
+            request=triage_context["request"],
+            matching_pins=None,
+        )
+
+    task_id = canonical_triage_task_id(team_id, signal_id)
+    assert result.outcome == "created"
+    assert result.task_id == task_id
+
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        request_event = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == REQUEST_EVENT_TYPE,
+            )
+        )
+    assert task is not None
+    assert task.task_type == "triage_signal"
+    assert task.team_id == team_id
+    assert task.signal_id == signal_id
+    assert request_event is not None
+    assert request_event.payload["matching_pins"] == (
+        current_triage_matching_pins().model_dump(mode="json")
+    )
+    assert request_event.payload["matcher_id"] == "rw4.chunk_max_cosine"
+    assert request_event.payload["matcher_version"] == "v1"
+    assert request_event.payload["embedding_space_key"] == (
+        "sha256:085c228afad8207e4c1693c161901d33266ad6835de78e13001a2db8aa19ed1b"
+    )
+    assert request_event.payload["chunking_version"] == (
+        "r6d-char-1200-overlap-150-v1"
+    )
 
 
 def test_control_room_requires_caller_owned_active_transaction(
