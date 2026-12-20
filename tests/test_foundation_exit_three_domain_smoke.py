@@ -931,17 +931,6 @@ def test_foundation_exit_three_domain_integrated_flow(
         } == {str(value) for value in starter_thread_ids[domain]}
         assert all(thread["status"] == "active" for thread in world_memory["threads"])
 
-        proposal = _strategy_proposal(
-            objective_id, next(iter(action_urls[domain].values()))
-        )
-        strategy_result = StrategyProposer(
-            session_factory,
-            assembler,
-            DeterministicStrategyGenerationProvider(proposal, str(task_id)),
-            StrategyService(session_factory),
-        ).propose(task_id)
-        assert strategy_result.disposition.accepted
-        assert strategy_result.context.snapshot_ref == context.snapshot_ref
         if domain == "newsroom":
             original_bytes = snapshot_store.read(context.snapshot_ref)
             with session_factory.begin() as session:
@@ -965,6 +954,17 @@ def test_foundation_exit_three_domain_integrated_flow(
             assert snapshot_store.read(replayed.snapshot_ref) == original_bytes
             assert replayed.document == context.document
 
+        proposal = _strategy_proposal(
+            objective_id, next(iter(action_urls[domain].values()))
+        )
+        strategy_result = StrategyProposer(
+            session_factory,
+            assembler,
+            DeterministicStrategyGenerationProvider(proposal, str(task_id)),
+            StrategyService(session_factory),
+        ).propose(task_id)
+        assert strategy_result.disposition.accepted
+        assert strategy_result.context.snapshot_ref == context.snapshot_ref
         finalized = TaskRuntime(session_factory, snapshot_store).finalize(
             TerminalObservation(
                 task_id=task_id,
