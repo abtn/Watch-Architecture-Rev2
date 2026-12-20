@@ -118,7 +118,9 @@ class _RetryCreation(Exception):
 
 
 def _require_read_committed(session: Session) -> None:
-    isolation = session.execute(text("SHOW transaction_isolation")).scalar_one()
+    isolation: str = session.execute(
+        text("SHOW transaction_isolation")
+    ).scalar_one()
     if isolation != "read committed":
         raise ActivateTeamValidationError("activate_team_requires_read_committed")
 
@@ -490,12 +492,14 @@ def create_activate_team_task(
                 )
                 if inserted_id is None:
                     raise _RetryCreation()
-                task = session.get(Task, inserted_id)
-                if task is None:
+                inserted_task = session.get(Task, inserted_id)
+                if inserted_task is None:
                     raise ActivateTeamValidationError(
                         "activate_team_task_insert_missing"
                     )
-                return _creation_result("created", task, _load_envelope(session, task))
+                return _creation_result(
+                    "created", inserted_task, _load_envelope(session, inserted_task)
+                )
         except _RetryCreation:
             continue
     raise ActivateTeamConflictError("activate_team_creation_race_unresolved")
