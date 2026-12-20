@@ -45,8 +45,8 @@ pytestmark = pytest.mark.isolated_db
 
 
 @pytest.fixture
-def activation_env(activation_base_fixture: Any) -> Any:
-    env = activation_base_fixture
+def activation_env(request: pytest.FixtureRequest) -> Any:
+    env = request.getfixturevalue("activation_base_fixture")
     with env.session_factory.begin() as session:
         team = session.get(Team, env.team_id)
         assert team is not None
