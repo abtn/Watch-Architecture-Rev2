@@ -38,6 +38,7 @@ from core.models import (
     Hypothesis,
     KnowledgeUseAssessment,
     Objective,
+    Outcome,
     Plan,
     PlanAction,
     Signal,
@@ -485,6 +486,16 @@ def test_foundation_exit_three_domain_integrated_flow(
         starter_thread_ids[domain] = _activate_team(
             session_factory, snapshot_store, env.team_id, domain
         )
+    with session_factory() as session:
+        active_teams = list(
+            session.scalars(
+                select(Team).where(
+                    Team.id.in_([env.team_id for env in envs.values()])
+                )
+            )
+        )
+    assert {team.domain for team in active_teams} == set(domains)
+    assert all(team.status == "active" for team in active_teams)
 
     newsroom_urls = {
         "s1": "https://news.example.test/foundation/s1",
@@ -710,7 +721,10 @@ def test_foundation_exit_three_domain_integrated_flow(
     )
     with session_factory() as session:
         hypothesis = session.get(Hypothesis, hypothesis_id)
+        team = session.get(Team, newsroom_team_id)
         assert hypothesis is not None and hypothesis.confidence == "high"
+        assert team is not None
+        revision_before_decay = team.world_memory_revision
 
     triage_outcomes = {
         "s2": _triage(
@@ -824,6 +838,7 @@ def test_foundation_exit_three_domain_integrated_flow(
         assert decay_change is not None
         assert team is not None
         newsroom_revision = team.world_memory_revision
+        assert newsroom_revision == revision_before_decay + 1
 
     contexts: dict[str, Any] = {}
     strategy_task_ids: dict[str, UUID] = {}
@@ -875,6 +890,13 @@ def test_foundation_exit_three_domain_integrated_flow(
             )
         )
         assert finalized.status == "done"
+        with session_factory() as session:
+            task = session.get(Task, task_id)
+            outcome = session.get(Outcome, finalized.outcome_id)
+            assert task is not None and task.status == "done"
+            assert outcome is not None
+            assert outcome.task_id == task_id
+            assert outcome.outcome_type == "task_execution"
         strategy_outcomes[domain] = finalized.outcome_id
 
     newsroom_context = contexts["newsroom"]
