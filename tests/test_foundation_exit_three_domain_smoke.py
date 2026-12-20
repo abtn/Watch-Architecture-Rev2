@@ -11,7 +11,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 import core.decay_scheduler as decay_scheduler
-
 from core.context_assembly import TaskContextAssembler
 from core.control_room import (
     create_operator_update_task,
