@@ -21,8 +21,12 @@ from core.operator_application import (
     TrustedOperatorPrincipal,
 )
 from core.operator_approval import canonical_operator_identity
-from core.task_runtime import TaskNotEligible, TaskNotFinalizable, TaskRuntime
-from core.task_runtime import TerminalObservation
+from core.task_runtime import (
+    TaskNotEligible,
+    TaskNotFinalizable,
+    TaskRuntime,
+    TerminalObservation,
+)
 from core.team_activation import (
     MAX_STARTER_THREADS,
     MAX_THREAD_TITLE_LENGTH,
@@ -400,6 +404,7 @@ def test_second_activation_rejected_at_admit_and_commit(activation_env: Any):
     env = activation_env
     first = _create(env, _request(env.team_id, "first"))
     second = _create(env, _request(env.team_id, "second"))
+    third = _create(env, _request(env.team_id, "third"))
     runtime = _runtime(env)
     first_admission = runtime.admit(first.task_id)
     second_admission = runtime.admit(second.task_id)
@@ -415,7 +420,6 @@ def test_second_activation_rejected_at_admit_and_commit(activation_env: Any):
             first.task_id, first_admission.attempt_count, committed.committed_at
         )
     )
-    third = _create(env, _request(env.team_id, "third"))
     with pytest.raises(TaskNotEligible, match="team_not_configuring"):
         runtime.admit(third.task_id)
 

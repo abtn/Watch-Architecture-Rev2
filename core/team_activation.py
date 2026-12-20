@@ -452,6 +452,7 @@ def create_activate_team_task(
                         request.starter_threads, _team_domain(team)
                     )
                     envelope = _load_envelope(session, task)
+                    _validate_envelope_domain(session, request.team_id, envelope)
                     if envelope.request_fingerprint != _fingerprint(
                         request.team_id, specs
                     ):
