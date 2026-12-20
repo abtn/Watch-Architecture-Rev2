@@ -339,7 +339,9 @@ def test_finalize_replay_after_resolve_thread_resolution(activation_env: Any):
         "https://host.example/identity", "resolve-test"
     )
     resolve = ResolveThreadRequest(
-        committed.starter_thread_ids[0], uuid4(), "Starter discussion completed."
+        thread_id=committed.starter_thread_ids[0],
+        idempotency_key=uuid4(),
+        reason="Starter discussion completed.",
     )
     resolve_task = task_id_for_request(env.team_id, resolve.idempotency_key)
     payload = build_request_event_payload(
