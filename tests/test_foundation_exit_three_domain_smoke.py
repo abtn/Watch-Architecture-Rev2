@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Sequence
 from uuid import UUID, uuid4
 
@@ -19,6 +20,15 @@ from core.control_room import (
 from core.decay import bootstrap_decay_epoch, override_decay_clock_for_test
 from core.decay_scheduler import DecayScheduleConfig, run_decay_schedule_tick
 from core.dispatcher import TaskDispatcher
+from core.generation import (
+    CLOUDFLARE_PRICING_REVISION,
+    DEFAULT_MODEL,
+    INPUT_USD_PER_MILLION_TOKENS,
+    OUTPUT_USD_PER_MILLION_TOKENS,
+    GenerationCostQuote,
+    GenerationResult,
+    GenerationUsage,
+)
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.knowledge_index import (
     HybridKnowledgeRetriever,
@@ -58,6 +68,7 @@ from core.plans import PlanService
 from core.snapshot_store import SnapshotStore
 from core.source_fetch import SourceFetchRequest, SourceFetchResult
 from core.strategy import StrategyService
+from core.strategy_proposer import StrategyProposer
 from core.task_runtime import (
     TaskNotEligible,
     TaskRuntime,
@@ -102,6 +113,11 @@ _TASK_BUDGET = {
     "max_cost_usd": 0.0,
     "deadline_seconds": 60,
 }
+_STRATEGY_TASK_BUDGET = {
+    "max_tool_calls": 0,
+    "max_cost_usd": 0.05,
+    "deadline_seconds": 60,
+}
 _SOURCE_TYPE = "rss"
 
 
@@ -122,6 +138,48 @@ class DeterministicEmbeddingProvider:
                 vector[0] = 1.0
             vectors.append(tuple(vector))
         return EmbeddingBatch(space=_SPACE, vectors=tuple(vectors))
+
+
+class DeterministicStrategyGenerationProvider:
+    def __init__(self, content: dict[str, Any], request_id: str) -> None:
+        self._content = content
+        self._request_id = request_id
+
+    def maximum_request_cost(
+        self, *, system_prompt: str, user_prompt: str
+    ) -> GenerationCostQuote:
+        return GenerationCostQuote(
+            provider="cloudflare_workers_ai",
+            model=DEFAULT_MODEL,
+            maximum_input_tokens=(
+                len(system_prompt.encode("utf-8"))
+                + len(user_prompt.encode("utf-8"))
+                + 128
+            ),
+            maximum_output_tokens=64,
+            input_usd_per_million_tokens=INPUT_USD_PER_MILLION_TOKENS,
+            output_usd_per_million_tokens=OUTPUT_USD_PER_MILLION_TOKENS,
+            pricing_revision=CLOUDFLARE_PRICING_REVISION,
+        )
+
+    def generate_json(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.1,
+    ) -> GenerationResult:
+        return GenerationResult(
+            content=self._content,
+            model=DEFAULT_MODEL,
+            usage=GenerationUsage(
+                input_tokens=24,
+                output_tokens=32,
+                estimated_cost_usd=Decimal("0.00001"),
+            ),
+            elapsed_seconds=0.01,
+            request_id=self._request_id,
+        )
 
 
 class DeterministicFetcher:
@@ -305,7 +363,7 @@ def _create_strategy_task(
                 attempt_count=0,
                 policy_version=policy_version,
                 allowed_writes=[],
-                budget=dict(_TASK_BUDGET),
+                budget=dict(_STRATEGY_TASK_BUDGET),
                 max_attempts=3,
             )
         )
@@ -876,10 +934,14 @@ def test_foundation_exit_three_domain_integrated_flow(
         proposal = _strategy_proposal(
             objective_id, next(iter(action_urls[domain].values()))
         )
-        strategy_result = StrategyService(session_factory).submit(
-            task_id, proposal, context.assessment
-        )
-        assert strategy_result.accepted
+        strategy_result = StrategyProposer(
+            session_factory,
+            assembler,
+            DeterministicStrategyGenerationProvider(proposal, str(task_id)),
+            StrategyService(session_factory),
+        ).propose(task_id)
+        assert strategy_result.disposition.accepted
+        assert strategy_result.context.snapshot_ref == context.snapshot_ref
         if domain == "newsroom":
             original_bytes = snapshot_store.read(context.snapshot_ref)
             with session_factory.begin() as session:
@@ -909,7 +971,7 @@ def test_foundation_exit_three_domain_integrated_flow(
                 attempt=admission.attempt_count,
                 result_category="success_strategy_accepted",
                 observed_at=datetime.now(timezone.utc),
-                strategy_event_id=strategy_result.event_id,
+                strategy_event_id=strategy_result.disposition.event_id,
             )
         )
         assert finalized.status == "done"
