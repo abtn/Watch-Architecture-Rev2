@@ -144,6 +144,7 @@ _SUCCESS_CATEGORIES = (
     | _KNOWLEDGE_REVALIDATION_SUCCESS_CATEGORIES
     | _KNOWLEDGE_LIFECYCLE_SUCCESS_CATEGORIES
     | frozenset({"success_operator_update_committed"})
+    | frozenset({"success_team_activated"})
     | frozenset({"success_update_thread_committed"})
     | frozenset({"success_signal_triaged"})
     | _CONTROL_TASK_SUCCESS_CATEGORIES
@@ -165,7 +166,9 @@ _SKIPPED_FINALIZATION_REASONS = frozenset({"stale_attempt", "task_not_running"})
 
 _OPERATOR_TASK_TYPE = "approve_learning_change"
 _OPERATOR_UPDATE_TASK_TYPE = "operator_update"
-_OPERATOR_TASK_TYPES = frozenset({_OPERATOR_TASK_TYPE, _OPERATOR_UPDATE_TASK_TYPE})
+_OPERATOR_TASK_TYPES = frozenset(
+    {_OPERATOR_TASK_TYPE, _OPERATOR_UPDATE_TASK_TYPE, "activate_team"}
+)
 _OBJECTIVE_LIFECYCLE_TASK_TYPES = frozenset(
     {"transition_objective", "transition_plan"}
 )
@@ -260,7 +263,7 @@ class TerminalObservation:
         "success_knowledge_revalidation_assessed",
         "success_knowledge_lifecycle_assessed",
         "success_operator_update_committed",
-        "success_update_thread_committed",
+        "success_update_thread_committed", "success_team_activated",
         "success_strategy_accepted",
         "success_strategy_rejected", "success_plan_created",
         "success_decay_applied", "terminal_failure", "terminal_stopped"
@@ -697,6 +700,16 @@ class TaskRuntime:
                 )
             elif task.task_type == _OPERATOR_UPDATE_TASK_TYPE:
                 self._validate_operator_update_task_request(session, task)
+            elif task.task_type == "activate_team":
+                from core.team_activation import (
+                    ActivateTeamError,
+                    validate_activate_team_task_request,
+                )
+
+                try:
+                    validate_activate_team_task_request(session, task)
+                except ActivateTeamError as error:
+                    raise TaskNotEligible(error.reason) from error
             elif task.task_type == "update_thread":
                 from core.update_thread import (
                     UpdateThreadTaskError,
@@ -824,6 +837,9 @@ class TaskRuntime:
             )
             if team is None:
                 raise TaskNotEligible("team_not_found")
+
+            if task.task_type == "activate_team" and team.status != "configuring":
+                raise TaskNotEligible("team_not_configuring")
 
             if team.status != "active" and task.task_type not in {
                 "create_team",
@@ -1544,6 +1560,32 @@ class TaskRuntime:
                         raise TaskNotFinalizable(
                             "operator_conflict_failure_observation_mismatch"
                         )
+
+            if (
+                observation.result_category == "success_team_activated"
+                and task.task_type != "activate_team"
+            ):
+                raise TaskNotFinalizable("activate_team_result_wrong_task_type")
+            if task.task_type == "activate_team":
+                if observation.result_category not in {
+                    "success_team_activated", "terminal_failure"
+                }:
+                    raise TaskNotFinalizable("activate_team_result_category_invalid")
+                if observation.result_category == "success_team_activated":
+                    from core.team_activation import (
+                        ActivateTeamError,
+                        validate_activate_team_terminal,
+                    )
+
+                    try:
+                        validate_activate_team_terminal(
+                            session,
+                            task,
+                            observation,
+                            allow_completed=task.status in _TERMINAL_STATUSES,
+                        )
+                    except ActivateTeamError as error:
+                        raise TaskNotFinalizable(error.reason) from error
 
             if task.task_type == _OPERATOR_UPDATE_TASK_TYPE:
                 if observation.result_category not in {
