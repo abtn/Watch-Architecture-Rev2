@@ -452,6 +452,7 @@ def test_assessment_rejects_nonterminal_task_and_outcome_mismatches(
         session.add(
             Team(id=other_team_id, domain="science", status="active")
         )
+        session.flush()
         session.add(
             TeamPolicy(
                 id=uuid4(),
@@ -461,6 +462,7 @@ def test_assessment_rejects_nonterminal_task_and_outcome_mismatches(
                 schema_version=1,
             )
         )
+        session.flush()
         session.add(
             Task(
                 id=foreign_task_id,
