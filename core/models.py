@@ -1207,6 +1207,7 @@ class KnowledgeItem(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
         nullable=False, server_default=func.now())
 
+
 class TaskKnowledgeReference(Base):
     """Immutable application-validated claim-to-Context reference."""
     __tablename__ = "task_knowledge_references"
