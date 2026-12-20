@@ -37,7 +37,9 @@ from core.team_activation import (
     TeamActivationService,
     create_activate_team_task,
 )
-from tests.test_team_experience import experience_env as activation_base_fixture
+from tests.test_team_experience import (
+    experience_env as activation_base_fixture,  # noqa: F401
+)
 
 pytestmark = pytest.mark.isolated_db
 
