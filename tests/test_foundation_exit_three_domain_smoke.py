@@ -962,6 +962,9 @@ def test_foundation_exit_three_domain_integrated_flow(
                 last_updated_at=datetime.now(timezone.utc),
             )
         )
+        team = session.get(Team, newsroom_team_id)
+        assert team is not None
+        team.world_memory_revision += 1
     replayed = assembler.assemble(strategy_task_ids["newsroom"])
     assert replayed.replayed
     assert replayed.snapshot_ref == newsroom_context.snapshot_ref
@@ -1116,3 +1119,11 @@ def test_foundation_exit_three_domain_integrated_flow(
         assert blocked is not None and blocked.status == "pending"
         assert blocked.attempt_count == 0
         assert stopped_plan is not None and stopped_plan.status == "stopped"
+        remaining_teams = list(
+            session.scalars(
+                select(Team).where(
+                    Team.id.in_([env.team_id for env in envs.values()])
+                )
+            )
+        )
+        assert all(team.status == "active" for team in remaining_teams)
