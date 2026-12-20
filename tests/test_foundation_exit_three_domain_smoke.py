@@ -795,7 +795,7 @@ def test_foundation_exit_three_domain_integrated_flow(
                 ),
                 team_id=newsroom_team_id,
             )
-    decay_as_of = baseline_at + timedelta(seconds=120)
+    decay_as_of = baseline_at + timedelta(seconds=90)
     monkeypatch.setattr(
         decay_scheduler, "_read_database_clock", lambda _factory: decay_as_of
     )
@@ -820,7 +820,7 @@ def test_foundation_exit_three_domain_integrated_flow(
     assert decay_team.outcome == "created"
     assert decay_team.task_id is not None
     assert dispatcher.find_eligible_task() == decay_team.task_id
-    with override_decay_clock_for_test(decay_as_of + timedelta(seconds=120)):
+    with override_decay_clock_for_test(decay_as_of):
         decay_dispatch = dispatcher.dispatch(decay_team.task_id)
     assert decay_dispatch.status == "done"
     assert decay_dispatch.result_category == "success_decay_applied"
