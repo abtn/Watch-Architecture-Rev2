@@ -25,8 +25,10 @@ has no durable source identity and is rejected rather than guessed at.
 """
 
 import hashlib
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import or_, select
@@ -38,7 +40,7 @@ from core.ingestion import (
     IngestionService,
     IngestionValidationError,
 )
-from core.models import Event, PlanAction, Signal, Task, TeamPolicy
+from core.models import Event, PlanAction, Signal, Task, Team, TeamPolicy
 from core.snapshot_store import SnapshotStore
 from core.source_fetch import (
     Fetcher,
@@ -49,14 +51,18 @@ from core.source_fetch import (
 )
 from core.task_runtime import (
     FailureObservation,
+    FinalizationResult,
     RecoveryResult,
     SignalEvidence,
     TaskNotFinalizable,
+    TaskNotFound,
     TaskRuntime,
     TerminalObservation,
 )
 
-_SUPPORTED_TASK_TYPE = "ingest_source"
+_SUPPORTED_TASK_TYPES = frozenset(
+    {"ingest_source", "triage_signal", "apply_decay"}
+)
 
 
 class TaskNotDispatchable(ValueError):
@@ -71,8 +77,8 @@ class TaskNotDispatchable(ValueError):
 class DispatchResult:
     """What one dispatch call did to its Task.
 
-    `status` is the resulting Task status: `done`, `failed`, or `pending` when
-    a retryable attempt failure returned the Task for redelivery.
+    `status` is the resulting Task status: `done`, `stopped`, `failed`, or
+    `pending` when a retryable attempt failure returned the Task for redelivery.
     """
 
     task_id: UUID
@@ -101,6 +107,10 @@ class TaskDispatcher:
         fetcher: Fetcher,
         runtime: TaskRuntime | None = None,
         ingestion: IngestionService | None = None,
+        *,
+        triage_expected_embedding_space_key: str | None = None,
+        triage_explanation_builder: Callable[[Mapping[str, Any]], str]
+        | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._snapshot_store = snapshot_store
@@ -109,6 +119,10 @@ class TaskDispatcher:
         self._ingestion = ingestion or IngestionService(
             session_factory, snapshot_store
         )
+        self._triage_expected_embedding_space_key = (
+            triage_expected_embedding_space_key
+        )
+        self._triage_explanation_builder = triage_explanation_builder
 
     @property
     def runtime(self) -> TaskRuntime:
@@ -135,7 +149,7 @@ class TaskDispatcher:
                     select(Task.id)
                     .where(
                         Task.status == "pending",
-                        Task.task_type == _SUPPORTED_TASK_TYPE,
+                        Task.task_type.in_(_SUPPORTED_TASK_TYPES),
                     )
                     .order_by(Task.created_at, Task.id)
                 )
@@ -150,6 +164,12 @@ class TaskDispatcher:
                     or not self._has_satisfied_prerequisites(session, task)
                 ):
                     continue
+                task_type = task.task_type
+                if task_type in {"triage_signal", "apply_decay"}:
+                    team = session.get(Team, task.team_id)
+                    if team is None or team.status != "active":
+                        continue
+                    return task_id
 
             try:
                 configuration = self._load_source_configuration(task_id)
@@ -165,6 +185,8 @@ class TaskDispatcher:
         """Require each durable PlanAction prerequisite to have a done Task."""
         plan_id = task.plan_id
         plan_action_id = task.plan_action_id
+        if plan_id is None and plan_action_id is None:
+            return task.task_type in {"triage_signal", "apply_decay"}
         if plan_id is None or plan_action_id is None:
             return False
         action = session.get(PlanAction, (plan_id, plan_action_id))
@@ -198,23 +220,109 @@ class TaskDispatcher:
         return True
 
     def dispatch(self, task_id: UUID) -> DispatchResult:
-        """Admit, execute, and report exactly one attempt of one Task."""
-        configuration = self._load_source_configuration(task_id)
-
-        admitted = self._runtime.admit(task_id)
-        attempt = admitted.attempt_count
-
-        try:
-            fetch = self._fetcher.fetch(
-                SourceFetchRequest(
-                    origin_url=configuration.origin_url,
-                    source_type=configuration.source_type,
+        """Execute one supported Task through its TaskRuntime entrypoint."""
+        with self._session_factory() as session:
+            task_identity = session.execute(
+                select(Task.task_type, Task.signal_id, Task.status).where(
+                    Task.id == task_id
                 )
-            )
-        except SourceFetchError as error:
-            return self._report_attempt_failure(task_id, attempt, error)
+            ).one_or_none()
+        if task_identity is None:
+            raise TaskNotFound(f"Task {task_id} does not exist")
 
-        return self._ingest_and_finalize(task_id, attempt, configuration, fetch)
+        task_type, task_signal_id, task_status = task_identity
+        if task_type not in _SUPPORTED_TASK_TYPES:
+            raise TaskNotDispatchable("task_type_not_supported")
+
+        if task_type == "ingest_source":
+            configuration = self._load_source_configuration(task_id)
+
+            admitted = self._runtime.admit(task_id)
+            attempt = admitted.attempt_count
+
+            try:
+                fetch = self._fetcher.fetch(
+                    SourceFetchRequest(
+                        origin_url=configuration.origin_url,
+                        source_type=configuration.source_type,
+                    )
+                )
+            except SourceFetchError as error:
+                return self._report_attempt_failure(task_id, attempt, error)
+
+            return self._ingest_and_finalize(
+                task_id, attempt, configuration, fetch
+            )
+
+        if task_type == "apply_decay":
+            result = self._runtime.execute_apply_decay(task_id)
+            return self._runtime_dispatch_result(
+                result, task_type=task_type, signal_id=None
+            )
+
+        if task_type == "triage_signal":
+            if task_status == "pending":
+                self._runtime.admit(task_id)
+            result = self._runtime.execute_triage_signal(
+                task_id,
+                expected_embedding_space_key=(
+                    self._triage_expected_embedding_space_key
+                ),
+                explanation_builder=self._triage_explanation_builder,
+            )
+            return self._runtime_dispatch_result(
+                result, task_type=task_type, signal_id=task_signal_id
+            )
+
+        raise TaskNotDispatchable("task_type_not_supported")
+
+    def _runtime_dispatch_result(
+        self,
+        result: FinalizationResult,
+        *,
+        task_type: str,
+        signal_id: UUID | None,
+    ) -> DispatchResult:
+        if result.status == "stopped":
+            result_category = "terminal_stopped"
+        elif result.status == "failed":
+            result_category = "terminal_failure"
+        elif result.status == "done" and task_type == "triage_signal":
+            result_category = "success_signal_triaged"
+        elif result.status == "done" and task_type == "apply_decay":
+            result_category = "success_decay_applied"
+        else:
+            raise TaskNotFinalizable("task_runtime_result_not_terminal")
+
+        failure_reason: str | None = None
+        if result_category == "terminal_failure":
+            with self._session_factory() as session:
+                failure_event = session.scalar(
+                    select(Event)
+                    .where(
+                        Event.id.in_(result.event_ids),
+                        Event.task_id == result.task_id,
+                        Event.type == "task_failed",
+                    )
+                    .limit(1)
+                )
+            if failure_event is not None and isinstance(
+                failure_event.payload, dict
+            ):
+                value = failure_event.payload.get("failure_reason")
+                if isinstance(value, str):
+                    failure_reason = value
+
+        return DispatchResult(
+            task_id=result.task_id,
+            attempt=result.attempt_count,
+            status=result.status,
+            result_category=result_category,
+            failure_reason=failure_reason,
+            signal_id=signal_id,
+            outcome_id=result.outcome_id,
+            event_ids=result.event_ids,
+        )
 
     def _load_source_configuration(self, task_id: UUID) -> SourceConfiguration:
         """Resolve the Task's durable source, authorized by its TeamPolicy.
@@ -227,7 +335,7 @@ class TaskDispatcher:
             task = session.get(Task, task_id)
             if task is None:
                 raise TaskNotDispatchable("task_not_found")
-            if task.task_type != _SUPPORTED_TASK_TYPE:
+            if task.task_type != "ingest_source":
                 raise TaskNotDispatchable("task_type_not_supported")
             if task.allowed_writes != ["Signal"]:
                 raise TaskNotDispatchable("write_scope_violation")
@@ -244,7 +352,7 @@ class TaskDispatcher:
                 raise TaskNotDispatchable("source_configuration_missing")
 
             payload = action.action
-            if payload.get("task_type") != _SUPPORTED_TASK_TYPE:
+            if payload.get("task_type") != "ingest_source":
                 raise TaskNotDispatchable("source_configuration_unsupported")
             if payload.get("tools"):
                 # This slice grants no tool capability.

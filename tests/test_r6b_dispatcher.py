@@ -401,7 +401,7 @@ def test_find_eligible_task_returns_the_oldest_pending_supported_task(
 
 
 @pytest.mark.parametrize(
-    "dispatch_fixture", [{"task_type": "triage_signal"}], indirect=True
+    "dispatch_fixture", [{"task_type": "propose_strategy"}], indirect=True
 )
 def test_find_eligible_task_ignores_unsupported_task_types(
     session_factory, snapshot_store, dispatch_fixture
@@ -612,7 +612,7 @@ def test_task_whose_source_is_not_configured_is_rejected_before_admission(
 
 
 @pytest.mark.parametrize(
-    "dispatch_fixture", [{"task_type": "triage_signal"}], indirect=True
+    "dispatch_fixture", [{"task_type": "propose_strategy"}], indirect=True
 )
 def test_unsupported_task_type_is_rejected_before_admission(
     session_factory, snapshot_store, dispatch_fixture
