@@ -873,6 +873,29 @@ def test_foundation_exit_three_domain_integrated_flow(
         } == {str(value) for value in starter_thread_ids[domain]}
         assert all(thread["status"] == "active" for thread in world_memory["threads"])
 
+        if domain == "newsroom":
+            original_bytes = snapshot_store.read(context.snapshot_ref)
+            with session_factory.begin() as session:
+                session.add(
+                    Thread(
+                        id=uuid4(),
+                        team_id=env.team_id,
+                        domain="newsroom",
+                        title="A later update outside the assembled Context",
+                        status="active",
+                        created_at=datetime.now(timezone.utc),
+                        last_updated_at=datetime.now(timezone.utc),
+                    )
+                )
+                team = session.get(Team, env.team_id)
+                assert team is not None
+                team.world_memory_revision += 1
+            replayed = assembler.assemble(task_id)
+            assert replayed.replayed
+            assert replayed.snapshot_ref == context.snapshot_ref
+            assert snapshot_store.read(replayed.snapshot_ref) == original_bytes
+            assert replayed.document == context.document
+
         proposal = _strategy_proposal(
             objective_id, next(iter(action_urls[domain].values()))
         )
@@ -948,28 +971,6 @@ def test_foundation_exit_three_domain_integrated_flow(
             str(value) for value in ingestion_results[domain].values()
         }
         assert own_signals.isdisjoint(other_signals)
-
-    original_bytes = snapshot_store.read(newsroom_context.snapshot_ref)
-    with session_factory.begin() as session:
-        session.add(
-            Thread(
-                id=uuid4(),
-                team_id=newsroom_team_id,
-                domain="newsroom",
-                title="A later update outside the assembled Context",
-                status="active",
-                created_at=datetime.now(timezone.utc),
-                last_updated_at=datetime.now(timezone.utc),
-            )
-        )
-        team = session.get(Team, newsroom_team_id)
-        assert team is not None
-        team.world_memory_revision += 1
-    replayed = assembler.assemble(strategy_task_ids["newsroom"])
-    assert replayed.replayed
-    assert replayed.snapshot_ref == newsroom_context.snapshot_ref
-    assert snapshot_store.read(replayed.snapshot_ref) == original_bytes
-    assert replayed.document == newsroom_context.document
 
     attribution = KnowledgeUseAttributionService(session_factory, snapshot_store)
     references: dict[str, Any] = {}
