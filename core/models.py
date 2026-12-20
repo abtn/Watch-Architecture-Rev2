@@ -1208,6 +1208,258 @@ class KnowledgeItem(Base):
         nullable=False, server_default=func.now())
 
 
+class TaskKnowledgeReference(Base):
+    """Immutable application-validated claim-to-Context reference."""
+    __tablename__ = "task_knowledge_references"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_task_knowledge_references"),
+        ForeignKeyConstraint(
+            ["task_id", "team_id"], ["tasks.id", "tasks.team_id"],
+            name="fk_tkr_task_team", onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["context_event_id", "task_id"], ["events.id", "events.task_id"],
+            name="fk_tkr_context_event_task",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["knowledge_item_id", "team_id"],
+            ["knowledge_items.id", "knowledge_items.team_id"],
+            name="fk_tkr_knowledge_item_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["origin_learning_change_id", "team_id"],
+            ["learning_changes.id", "learning_changes.team_id"],
+            name="fk_tkr_origin_change_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["current_learning_change_id", "team_id"],
+            ["learning_changes.id", "learning_changes.team_id"],
+            name="fk_tkr_current_change_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "id", "team_id", name="uq_task_knowledge_references_id_team"
+        ),
+        UniqueConstraint(
+            "task_id", "claim_id", "knowledge_item_id",
+            name="uq_tkr_task_claim_item",
+        ),
+        CheckConstraint(
+            "context_snapshot_ref ~ '^snap://sha256/[0-9a-f]{64}$'",
+            name="ck_tkr_context_snapshot_ref",
+        ),
+        CheckConstraint(
+            "context_content_hash ~ '^sha256:[0-9a-f]{64}$'",
+            name="ck_tkr_context_content_hash",
+        ),
+        CheckConstraint(
+            "split_part(context_snapshot_ref, '/', 4) = "
+            "split_part(context_content_hash, ':', 2)",
+            name="ck_tkr_context_hash_pair",
+        ),
+        CheckConstraint("length(btrim(claim_id)) > 0", name="ck_tkr_claim_id"),
+        CheckConstraint(
+            "claim_text_hash ~ '^sha256:[0-9a-f]{64}$'",
+            name="ck_tkr_claim_text_hash",
+        ),
+        CheckConstraint(
+            "knowledge_item_version >= 1", name="ck_tkr_item_version"
+        ),
+        CheckConstraint(
+            "knowledge_item_content_hash ~ '^sha256:[0-9a-f]{64}$'",
+            name="ck_tkr_item_content_hash",
+        ),
+        CheckConstraint(
+            "length(btrim(content_hash_scheme)) > 0",
+            name="ck_tkr_content_hash_scheme",
+        ),
+        CheckConstraint(
+            "chunk_hash ~ '^sha256:[0-9a-f]{64}$'",
+            name="ck_tkr_chunk_hash",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    team_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "teams.id", name="fk_tkr_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    task_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    context_event_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    context_snapshot_ref: Mapped[str] = mapped_column(String, nullable=False)
+    context_content_hash: Mapped[str] = mapped_column(String, nullable=False)
+    claim_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    claim_text_hash: Mapped[str] = mapped_column(String, nullable=False)
+    knowledge_item_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    knowledge_item_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    knowledge_item_content_hash: Mapped[str] = mapped_column(
+        String, nullable=False
+    )
+    content_hash_scheme: Mapped[str] = mapped_column(String, nullable=False)
+    origin_learning_change_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    current_learning_change_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    chunk_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    chunk_hash: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class KnowledgeUseAssessment(Base):
+    """Immutable typed assessment bound to one claim reference and Outcome."""
+    __tablename__ = "knowledge_use_assessments"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_knowledge_use_assessments"),
+        ForeignKeyConstraint(
+            ["task_id", "team_id"], ["tasks.id", "tasks.team_id"],
+            name="fk_kua_task_team", onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["outcome_id", "team_id"],
+            ["outcomes.id", "outcomes.team_id"],
+            name="fk_kua_outcome_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["task_knowledge_reference_id", "team_id"],
+            ["task_knowledge_references.id", "task_knowledge_references.team_id"],
+            name="fk_kua_reference_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["context_event_id", "task_id"], ["events.id", "events.task_id"],
+            name="fk_kua_context_event_task",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["knowledge_item_id", "team_id"],
+            ["knowledge_items.id", "knowledge_items.team_id"],
+            name="fk_kua_knowledge_item_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["origin_learning_change_id", "team_id"],
+            ["learning_changes.id", "learning_changes.team_id"],
+            name="fk_kua_origin_change_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["current_learning_change_id", "team_id"],
+            ["learning_changes.id", "learning_changes.team_id"],
+            name="fk_kua_current_change_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "id", "team_id", name="uq_knowledge_use_assessments_id_team"
+        ),
+        UniqueConstraint(
+            "task_knowledge_reference_id", "outcome_id", "idempotency_key",
+            name="uq_kua_ref_outcome_idempotency",
+        ),
+        CheckConstraint(
+            "context_snapshot_ref ~ '^snap://sha256/[0-9a-f]{64}$'",
+            name="ck_kua_context_snapshot_ref",
+        ),
+        CheckConstraint(
+            "context_content_hash ~ '^sha256:[0-9a-f]{64}$'",
+            name="ck_kua_context_content_hash",
+        ),
+        CheckConstraint(
+            "split_part(context_snapshot_ref, '/', 4) = "
+            "split_part(context_content_hash, ':', 2)",
+            name="ck_kua_context_hash_pair",
+        ),
+        CheckConstraint(
+            "knowledge_item_version >= 1", name="ck_kua_item_version"
+        ),
+        CheckConstraint(
+            "knowledge_item_content_hash ~ '^sha256:[0-9a-f]{64}$'",
+            name="ck_kua_item_content_hash",
+        ),
+        CheckConstraint(
+            "length(btrim(content_hash_scheme)) > 0",
+            name="ck_kua_content_hash_scheme",
+        ),
+        CheckConstraint(
+            "length(btrim(assessor_id)) > 0", name="ck_kua_assessor_id"
+        ),
+        CheckConstraint(
+            "length(btrim(idempotency_key)) > 0",
+            name="ck_kua_idempotency_key",
+        ),
+        CheckConstraint(
+            "use_classification IN ("
+            "'qualifying_applied', 'qualifying_not_applied', "
+            "'non_qualifying', 'indeterminate')",
+            name="ck_kua_use_classification",
+        ),
+        CheckConstraint(
+            "length(btrim(rationale)) > 0", name="ck_kua_rationale"
+        ),
+        CheckConstraint(
+            "jsonb_typeof(evidence_notes) = 'object'",
+            name="ck_kua_evidence_notes",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    team_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "teams.id", name="fk_kua_team",
+            onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    task_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    outcome_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    task_knowledge_reference_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    context_event_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    context_snapshot_ref: Mapped[str] = mapped_column(String, nullable=False)
+    context_content_hash: Mapped[str] = mapped_column(String, nullable=False)
+    knowledge_item_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    knowledge_item_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    knowledge_item_content_hash: Mapped[str] = mapped_column(
+        String, nullable=False
+    )
+    content_hash_scheme: Mapped[str] = mapped_column(String, nullable=False)
+    origin_learning_change_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    current_learning_change_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), nullable=False
+    )
+    assessor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    use_classification: Mapped[str] = mapped_column(String(32), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_notes: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class Thread(Base):
     """Team-owned canonical discussion thread for world-memory reasoning."""
 
