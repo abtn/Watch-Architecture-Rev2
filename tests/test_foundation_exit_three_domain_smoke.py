@@ -48,11 +48,11 @@ from core.models import (
     TeamPolicy,
     Thread,
 )
-from core.operator_approval import canonical_operator_identity
 from core.operator_application import (
     OperatorGrant,
     TrustedOperatorPrincipal,
 )
+from core.operator_approval import canonical_operator_identity
 from core.plans import PlanService
 from core.snapshot_store import SnapshotStore
 from core.source_fetch import SourceFetchRequest, SourceFetchResult
@@ -992,7 +992,8 @@ def test_foundation_exit_three_domain_integrated_flow(
         assert assessment.outcome_id == strategy_outcomes["newsroom"]
         assert assessment.context_snapshot_ref == newsroom_context.snapshot_ref
 
-    foreign_entry = selected_entries["devteam"]
+    foreign_entry = dict(selected_entries["devteam"])
+    foreign_entry["context_event_id"] = str(newsroom_context.event_id)
     with pytest.raises(KnowledgeUseValidationError):
         attribution.record_task_knowledge_reference(
             _reference_request(
