@@ -785,7 +785,7 @@ def test_foundation_exit_three_domain_integrated_flow(
         != ingestion_results["newsroom"]["cross"]
     )
 
-    baseline_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+    baseline_at = datetime.now(timezone.utc)
     with override_decay_clock_for_test(baseline_at):
         with session_factory.begin() as session:
             bootstrap_decay_epoch(
