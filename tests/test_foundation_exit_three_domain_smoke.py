@@ -895,7 +895,7 @@ def test_foundation_exit_three_domain_integrated_flow(
             outcome = session.get(Outcome, finalized.outcome_id)
             assert task is not None and task.status == "done"
             assert outcome is not None
-            assert outcome.task_id == task_id
+            assert outcome.recorded_by_task_id == task_id
             assert outcome.outcome_type == "task_execution"
         strategy_outcomes[domain] = finalized.outcome_id
 
