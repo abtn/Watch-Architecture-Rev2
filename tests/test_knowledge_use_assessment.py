@@ -37,19 +37,17 @@ from core.models import (
     Team,
     TeamPolicy,
 )
-from tests.test_team_experience import (
-    FakeEmbeddingProvider,
-    experience_env as _experience_env,
-)
+from tests.test_team_experience import FakeEmbeddingProvider, TeamExperienceEnv
 
 pytestmark = pytest.mark.isolated_db
 
 
 @pytest.fixture
-def assessment_env(_experience_env: Any) -> Any:
-    env = _experience_env
-    # The isolated database is dropped after each test; preserve FK evidence.
-    env.cleanup = lambda: None
+def assessment_env(session_factory: Any, snapshot_store: Any) -> Any:
+    env = TeamExperienceEnv(session_factory, snapshot_store)
+    env.create()
+    # Isolated DB disposal removes the fixture rows after each test. Skipping
+    # row-by-row cleanup is required because immutable FK evidence is retained.
     return env
 
 
