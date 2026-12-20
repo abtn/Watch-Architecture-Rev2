@@ -96,7 +96,7 @@ def _prepare_reference(env: Any) -> tuple[Any, UUID, UUID]:
     )
     reference = service.record_task_knowledge_reference(request)
     with env.session_factory() as session:
-        row = session.get(TaskKnowledgeReference, reference[0].reference_id)
+        row = session.get(TaskKnowledgeReference, reference.reference_id)
         assert row is not None
         reference_binding = {
             "content_hash_scheme": row.content_hash_scheme,
