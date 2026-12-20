@@ -876,8 +876,8 @@ def test_foundation_exit_three_domain_integrated_flow(
         proposal = _strategy_proposal(
             objective_id, next(iter(action_urls[domain].values()))
         )
-        strategy_result = StrategyService(session_factory).submit_from_context(
-            task_id, proposal, context
+        strategy_result = StrategyService(session_factory).submit(
+            task_id, proposal, context.assessment
         )
         assert strategy_result.accepted
         finalized = TaskRuntime(session_factory, snapshot_store).finalize(
