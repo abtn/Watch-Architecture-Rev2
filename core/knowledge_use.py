@@ -254,9 +254,8 @@ def _read_verified_context(
         or not isinstance(recorded_hash, str)
         or _HASH_PATTERN.fullmatch(recorded_hash) is None
         or not isinstance(manifest, dict)
-        or isinstance(schema_version, bool)
-        or not isinstance(schema_version, int)
-        or schema_version < 1
+        or not isinstance(schema_version, str)
+        or not schema_version.strip()
         or match.group(1) != recorded_hash.removeprefix("sha256:")
     ):
         raise KnowledgeUseValidationError("context_snapshot_integrity_failure")
