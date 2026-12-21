@@ -2140,8 +2140,6 @@ def test_evidence_proposal_rejects_inactive_and_same_batch_transitioned_hypothes
             )
             session.execute(delete(Signal).where(Signal.id == signal_id))
 
-
-
 def test_operator_update_replay_flag_when_creator_admission_is_delayed(
     session_factory, snapshot_store, world_memory_context, monkeypatch
 ):
@@ -2309,7 +2307,6 @@ def test_operator_update_replay_flag_ignores_reverse_finalization_race(
     ]
     assert creator_result.task_id == competing_result.task_id
     assert creator_result.task_status == competing_result.task_status == "done"
-
 
 def test_p2_08_09_concurrent_duplicate_operator_update_and_conflict(
     session_factory, snapshot_store, world_memory_context

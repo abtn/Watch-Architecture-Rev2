@@ -922,7 +922,6 @@ class OperatorApplicationAdapter:
                         raise OperatorTaskRequestConflict(
                             "idempotency_key_reused_with_different_operator_update"
                         )
-                else:
         runtime = TaskRuntime(self._session_factory, self._snapshot_store)
         with self._session_factory() as session:
             task = session.get(Task, task_id)
