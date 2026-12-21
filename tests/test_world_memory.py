@@ -2144,7 +2144,8 @@ def test_evidence_proposal_rejects_inactive_and_same_batch_transitioned_hypothes
 def test_operator_update_replay_flag_when_creator_admission_is_delayed(
     session_factory, snapshot_store, world_memory_context, monkeypatch
 ):
-    from threading import Event as ThreadEvent, Lock
+    from threading import Event as ThreadEvent
+    from threading import Lock
 
     context = world_memory_context
     principal = TrustedOperatorPrincipal(
@@ -2248,7 +2249,8 @@ def test_operator_update_replay_flag_when_creator_admission_is_delayed(
 def test_operator_update_replay_flag_ignores_reverse_finalization_race(
     session_factory, snapshot_store, world_memory_context, monkeypatch
 ):
-    from threading import Event as ThreadEvent, Lock
+    from threading import Event as ThreadEvent
+    from threading import Lock
 
     context = world_memory_context
     principal = TrustedOperatorPrincipal(
