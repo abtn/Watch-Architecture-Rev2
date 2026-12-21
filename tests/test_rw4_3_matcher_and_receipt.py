@@ -692,7 +692,9 @@ def test_deferred_outcome_matrix(
     )
     assert result.outcome == "assessed"
     assert result.payload is not None
-    expected_disposition = "matched" if case == "dormant" else "deferred"
+    expected_disposition = (
+        "matched" if case in {"dormant", "threshold"} else "deferred"
+    )
     assert result.payload["selected_result"]["disposition"] == expected_disposition
     assert result.payload["selected_result"]["reason_code"] == (
         None if case in {"dormant", "threshold"} else reason
