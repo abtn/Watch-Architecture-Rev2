@@ -264,7 +264,7 @@ def test_d6_selection_matrix_accepts_dormant_winner_and_preserves_thresholds() -
 
     below_threshold = _select_result(
         [dormant],
-        [{"thread_id": str(dormant_id), "score": "0.810000"}],
+        [{"thread_id": str(dormant_id), "score": "0.649999"}],
     )
     assert below_threshold["disposition"] == "deferred"
     assert below_threshold["reason_code"] == "insufficient_evidence"
