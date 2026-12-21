@@ -2141,6 +2141,176 @@ def test_evidence_proposal_rejects_inactive_and_same_batch_transitioned_hypothes
             session.execute(delete(Signal).where(Signal.id == signal_id))
 
 
+
+def test_operator_update_replay_flag_when_creator_admission_is_delayed(
+    session_factory, snapshot_store, world_memory_context, monkeypatch
+):
+    from threading import Event as ThreadEvent, Lock
+
+    context = world_memory_context
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="operator-replay-owner-delayed-admit",
+        grants=frozenset({OperatorGrant(context.team_id, "operator_update")}),
+    )
+    hypothesis_id = uuid4()
+    request = OperatorUpdateRequest(
+        thread_id=context.thread_id,
+        idempotency_key=uuid4(),
+        proposals=[
+            HypothesisCreateProposal(
+                kind="hypothesis_create",
+                key="delayed-creator",
+                hypothesis_id=hypothesis_id,
+                statement="The competing caller owns the canonical commit.",
+                confidence="low",
+            )
+        ],
+    )
+    adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+    creator_paused = ThreadEvent()
+    release_creator = ThreadEvent()
+    admission_lock = Lock()
+    admission_count = 0
+    original_admit = TaskRuntime.admit
+
+    def pause_creator_before_admission(runtime, task_id):
+        nonlocal admission_count
+        with admission_lock:
+            is_creator = admission_count == 0
+            admission_count += 1
+        if is_creator:
+            creator_paused.set()
+            assert release_creator.wait(timeout=20)
+        return original_admit(runtime, task_id)
+
+    monkeypatch.setattr(TaskRuntime, "admit", pause_creator_before_admission)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        creator_future = executor.submit(adapter.operator_update, principal, request)
+        assert creator_paused.wait(timeout=10)
+        competing_future = executor.submit(
+            adapter.operator_update, principal, request
+        )
+        competing_result = competing_future.result(timeout=30)
+        release_creator.set()
+        creator_result = creator_future.result(timeout=30)
+
+    assert competing_result.replayed is False
+    assert creator_result.replayed is True
+    assert sorted([creator_result.replayed, competing_result.replayed]) == [
+        False,
+        True,
+    ]
+    assert creator_result.task_id == competing_result.task_id
+    assert creator_result.task_status == competing_result.task_status == "done"
+
+    with session_factory() as session:
+        task_rows = list(
+            session.scalars(
+                select(Task).where(Task.id == creator_result.task_id)
+            )
+        )
+        request_events = list(
+            session.scalars(
+                select(Event).where(
+                    Event.task_id == creator_result.task_id,
+                    Event.type == "operator_update_requested",
+                )
+            )
+        )
+        commit_markers = list(
+            session.scalars(
+                select(Event).where(
+                    Event.task_id == creator_result.task_id,
+                    Event.type == "operator_update_committed",
+                )
+            )
+        )
+        hypotheses = list(
+            session.scalars(
+                select(Hypothesis).where(Hypothesis.id == hypothesis_id)
+            )
+        )
+        execution_outcomes = list(
+            session.scalars(
+                select(Outcome).where(
+                    Outcome.recorded_by_task_id == creator_result.task_id,
+                    Outcome.outcome_type == "task_execution",
+                )
+            )
+        )
+        assert len(task_rows) == 1
+        assert len(request_events) == 1
+        assert len(commit_markers) == 1
+        assert len(hypotheses) == 1
+        assert len(execution_outcomes) == 1
+
+
+def test_operator_update_replay_flag_ignores_reverse_finalization_race(
+    session_factory, snapshot_store, world_memory_context, monkeypatch
+):
+    from threading import Event as ThreadEvent, Lock
+
+    context = world_memory_context
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="operator-replay-owner-finalize-race",
+        grants=frozenset({OperatorGrant(context.team_id, "operator_update")}),
+    )
+    request = OperatorUpdateRequest(
+        thread_id=context.thread_id,
+        idempotency_key=uuid4(),
+        proposals=[
+            HypothesisCreateProposal(
+                kind="hypothesis_create",
+                key="reverse-finalize",
+                hypothesis_id=uuid4(),
+                statement="The creator owns the commit despite replayed finalization.",
+                confidence="low",
+            )
+        ],
+    )
+    adapter = OperatorApplicationAdapter(session_factory, snapshot_store)
+    creator_committed = ThreadEvent()
+    release_creator = ThreadEvent()
+    commit_lock = Lock()
+    commit_count = 0
+    original_commit = WorldMemoryCommitService.commit
+
+    def commit_then_pause_creator(service, task_id, attempt, operator_id):
+        nonlocal commit_count
+        result = original_commit(service, task_id, attempt, operator_id)
+        with commit_lock:
+            is_creator = commit_count == 0
+            commit_count += 1
+        if is_creator:
+            creator_committed.set()
+            assert release_creator.wait(timeout=20)
+        return result
+
+    monkeypatch.setattr(
+        WorldMemoryCommitService, "commit", commit_then_pause_creator
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        creator_future = executor.submit(adapter.operator_update, principal, request)
+        assert creator_committed.wait(timeout=20)
+        competing_future = executor.submit(
+            adapter.operator_update, principal, request
+        )
+        competing_result = competing_future.result(timeout=30)
+        release_creator.set()
+        creator_result = creator_future.result(timeout=30)
+
+    assert creator_result.replayed is False
+    assert competing_result.replayed is True
+    assert sorted([creator_result.replayed, competing_result.replayed]) == [
+        False,
+        True,
+    ]
+    assert creator_result.task_id == competing_result.task_id
+    assert creator_result.task_status == competing_result.task_status == "done"
+
+
 def test_p2_08_09_concurrent_duplicate_operator_update_and_conflict(
     session_factory, snapshot_store, world_memory_context
 ):
