@@ -40,9 +40,9 @@ from core.triage_identity import (
     canonical_triage_task_id,
 )
 from core.triage_matcher import (
+    MATCHER_PARAMETERS,
     MAX_CANDIDATE_THREADS,
     MAX_CHUNKS_PER_SIGNAL,
-    MATCHER_PARAMETERS,
     MINIMUM_SCORE_THRESHOLD,
     SCORE_DECIMAL_PLACES,
     TRIAGE_MATCHER_ID,
