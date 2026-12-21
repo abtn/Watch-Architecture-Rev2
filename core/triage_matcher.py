@@ -16,8 +16,8 @@ TRIAGE_MATCHER_ID = "rw4.chunk_max_cosine"
 TRIAGE_MATCHER_VERSION = "v1"
 TRIAGE_CHUNKING_VERSION = CHUNKING_VERSION
 
-# Pilot: 18 live text-embedding-bge-m3 pairs across newsroom/devteam/generalist.
-# min_pos=.664911, max_neg=.528650, gap=+.136261; .65: 9/9 TP/0 FP vs .82: 2/9 TP/7 FN.
+# Pilot: 18 live text-embedding-bge-m3 pairs (newsroom/devteam/generalist).
+# min_pos=.664911,max_neg=.528650(+.136261);.65:9/9 TP,0 FP;.82:2/9 TP,7 FN;R8 pending.
 MINIMUM_SCORE_THRESHOLD = Decimal("0.650000")
 WINNER_MARGIN = Decimal("0.050000")
 SCORE_DECIMAL_PLACES = 6
