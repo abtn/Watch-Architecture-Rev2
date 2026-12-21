@@ -874,6 +874,7 @@ class OperatorApplicationAdapter:
                     raise OperatorTaskRequestConflict(
                         "idempotency_key_reused_with_different_operator_update"
                     )
+                replayed_request = True
             else:
                 inserted_id = create_operator_update_task(
                     session,
@@ -922,6 +923,10 @@ class OperatorApplicationAdapter:
                         raise OperatorTaskRequestConflict(
                             "idempotency_key_reused_with_different_operator_update"
                         )
+                    replayed_request = True
+                else:
+                    replayed_request = False
+
         runtime = TaskRuntime(self._session_factory, self._snapshot_store)
         with self._session_factory() as session:
             task = session.get(Task, task_id)
@@ -1036,11 +1041,10 @@ class OperatorApplicationAdapter:
             rejected_count=rejected_count,
             operator_id=operator_id,
             outcome_id=finalization.outcome_id,
-            # Replay tracks canonical commit ownership, not request/finalize replay.
             replayed=(
-                commit_result.replayed
-                if commit_result is not None
-                else True
+                replayed_request
+                or (commit_result.replayed if commit_result is not None else True)
+                or finalization.replayed
             ),
             operation=operation,
             from_status=resolution.from_status if resolution is not None else None,
