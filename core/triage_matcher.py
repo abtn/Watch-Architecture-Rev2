@@ -16,7 +16,9 @@ TRIAGE_MATCHER_ID = "rw4.chunk_max_cosine"
 TRIAGE_MATCHER_VERSION = "v1"
 TRIAGE_CHUNKING_VERSION = CHUNKING_VERSION
 
-MINIMUM_SCORE_THRESHOLD = Decimal("0.820000")
+# Pilot: 18 live text-embedding-bge-m3 pairs (newsroom/devteam/generalist).
+# min_pos=.664911,max_neg=.528650(+.136261);.65:9/9 TP,0 FP;.82:2/9 TP,7 FN;R8 pending.
+MINIMUM_SCORE_THRESHOLD = Decimal("0.650000")
 WINNER_MARGIN = Decimal("0.050000")
 SCORE_DECIMAL_PLACES = 6
 SCORE_QUANTUM = Decimal("0.000001")
@@ -28,7 +30,7 @@ MAX_CHUNKS_PER_SIGNAL = 64
 MAX_RECEIPT_PAYLOAD_BYTES = 65536
 
 MATCHER_PARAMETERS: dict[str, object] = {
-    "minimum_threshold": "0.820000",
+    "minimum_threshold": "0.650000",
     "winner_margin": "0.050000",
     "score_decimal_places": SCORE_DECIMAL_PLACES,
     "rounding": "ROUND_HALF_UP",

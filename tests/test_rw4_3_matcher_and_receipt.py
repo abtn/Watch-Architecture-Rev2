@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -39,6 +40,7 @@ from core.triage_identity import (
     canonical_triage_task_id,
 )
 from core.triage_matcher import (
+    MATCHER_PARAMETERS,
     MAX_CANDIDATE_THREADS,
     MAX_CHUNKS_PER_SIGNAL,
     MINIMUM_SCORE_THRESHOLD,
@@ -486,7 +488,18 @@ def test_vector_fingerprint_and_cosine_are_float32_canonical() -> None:
     )
     assert cosine_similarity_decimal([1.0, 0.0], [1.0, 0.0]) == Decimal("1.000000")
     assert cosine_similarity_decimal([1.0, 0.0], [0.0, 1.0]) == Decimal("0.000000")
-    assert MINIMUM_SCORE_THRESHOLD == Decimal("0.820000")
+    assert MINIMUM_SCORE_THRESHOLD == Decimal("0.650000")
+    assert MATCHER_PARAMETERS["minimum_threshold"] == "0.650000"
+    threshold_score = cosine_similarity_decimal(
+        [1.0, 0.0], (0.65, math.sqrt(1.0 - 0.65**2))
+    )
+    below_threshold_score = cosine_similarity_decimal(
+        [1.0, 0.0], (0.649999, math.sqrt(1.0 - 0.649999**2))
+    )
+    assert threshold_score == Decimal("0.650000")
+    assert threshold_score >= MINIMUM_SCORE_THRESHOLD
+    assert below_threshold_score == Decimal("0.649999")
+    assert below_threshold_score < MINIMUM_SCORE_THRESHOLD
     assert WINNER_MARGIN == Decimal("0.050000")
     assert SCORE_DECIMAL_PLACES == 6
     with pytest.raises(TriageMatcherInputError, match="triage_chunk_zero_norm_vector"):
@@ -610,6 +623,7 @@ def test_receipt_matches_active_thread_and_replays_without_rescoring(
         ("no_thread", "no_eligible_thread"),
         ("no_evidence", "no_compatible_evidence"),
         ("low_score", "insufficient_evidence"),
+        ("threshold", "matched"),
         ("dormant", "matched"),
         ("mentions", "no_compatible_evidence"),
         ("absent_snapshot_pair", "no_compatible_evidence"),
@@ -639,7 +653,14 @@ def test_deferred_outcome_matrix(
             session_factory,
             snapshot_store,
             prerequisites,
-            evidence_vector=(0.0, 1.0),
+            evidence_vector=(0.649999, math.sqrt(1.0 - 0.649999**2)),
+        )
+    elif case == "threshold":
+        task_id, _, _, _ = _base_case(
+            session_factory,
+            snapshot_store,
+            prerequisites,
+            evidence_vector=(0.65, math.sqrt(1.0 - 0.65**2)),
         )
     elif case == "dormant":
         task_id, _, _, _ = _base_case(
@@ -671,11 +692,17 @@ def test_deferred_outcome_matrix(
     )
     assert result.outcome == "assessed"
     assert result.payload is not None
-    expected_disposition = "matched" if case == "dormant" else "deferred"
+    expected_disposition = (
+        "matched" if case in {"dormant", "threshold"} else "deferred"
+    )
     assert result.payload["selected_result"]["disposition"] == expected_disposition
     assert result.payload["selected_result"]["reason_code"] == (
-        None if case == "dormant" else reason
+        None if case in {"dormant", "threshold"} else reason
     )
+    if case in {"low_score", "threshold"}:
+        assert result.payload["candidate_scores"][0]["score"] == (
+            "0.649999" if case == "low_score" else "0.650000"
+        )
 
 
 @pytest.mark.parametrize("second_vector", [(1.0, 0.0), (0.99, 0.141067)])
