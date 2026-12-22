@@ -6421,10 +6421,7 @@ def test_openai_update_thread_resolves_unique_utf8_quote_and_replays_receipt(
 @pytest.mark.parametrize(
     ("snapshot_text", "expected_reason"),
     [
-        (
-            "A source snapshot that contains no matching excerpt at all.",
-            "update_thread_quote_not_found",
-        ),
+        ("A source snapshot that contains no matching excerpt at all.", "update_thread_quote_not_found"),
         (
             _LIVE_QUOTE_TEXT + " repeated: " + _LIVE_QUOTE_TEXT,
             "update_thread_quote_ambiguous",
@@ -6565,16 +6562,22 @@ def test_quote_resolver_rejects_foreign_signal_before_snapshot_read(
         "stance": "supports",
         "quote_text": _LIVE_QUOTE_TEXT,
     }
-    with session_factory() as session:
-        task = SimpleNamespace(team_id=rw3_fixture.team_id)
-        with pytest.raises(ValueError, match="update_thread_evidence_source_invalid"):
-            worker_module._resolve_model_proposals(
-                json.dumps({"proposals": [proposal]}),
-                session,
-                task,  # type: ignore[arg-type]
-                snapshot_store,
-            )
-    assert reads == []
+    try:
+        with session_factory() as session:
+            task = SimpleNamespace(team_id=rw3_fixture.team_id)
+            with pytest.raises(
+                ValueError, match="update_thread_evidence_source_invalid"
+            ):
+                worker_module._resolve_model_proposals(
+                    json.dumps({"proposals": [proposal]}),
+                    session,
+                    task,  # type: ignore[arg-type]
+                    snapshot_store,
+                )
+        assert reads == []
+    finally:
+        with session_factory.begin() as session:
+            session.execute(delete(Signal).where(Signal.id == foreign_signal_id))
 
 
 def test_quote_resolver_rejects_missing_team_and_invalid_source_uuid_before_read(
@@ -6705,13 +6708,19 @@ def test_quote_resolver_rejects_outcome_from_another_team_before_snapshot_read(
         "stance": "supports",
         "quote_text": _LIVE_QUOTE_TEXT,
     }
-    with session_factory() as session:
-        task = SimpleNamespace(team_id=foreign_team_id)
-        with pytest.raises(ValueError, match="update_thread_evidence_source_invalid"):
-            worker_module._resolve_model_proposals(
-                json.dumps({"proposals": [proposal]}),
-                session,
-                task,  # type: ignore[arg-type]
-                snapshot_store,
-            )
-    assert reads == []
+    try:
+        with session_factory() as session:
+            task = SimpleNamespace(team_id=foreign_team_id)
+            with pytest.raises(
+                ValueError, match="update_thread_evidence_source_invalid"
+            ):
+                worker_module._resolve_model_proposals(
+                    json.dumps({"proposals": [proposal]}),
+                    session,
+                    task,  # type: ignore[arg-type]
+                    snapshot_store,
+                )
+        assert reads == []
+    finally:
+        with session_factory.begin() as session:
+            session.execute(delete(Team).where(Team.id == foreign_team_id))
