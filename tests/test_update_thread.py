@@ -6141,4 +6141,3 @@ def test_model_marker_validator_rejects_tampered_confidence_polarity(
             validate_model_update_thread_marker(
                 session, task, envelope, marker, snapshot_store
             )
-
