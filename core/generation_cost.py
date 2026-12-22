@@ -461,7 +461,7 @@ class TaskGenerationCostService:
             or quote.maximum_input_tokens < 0
             or isinstance(quote.maximum_output_tokens, bool)
             or not isinstance(quote.maximum_output_tokens, int)
-            or quote.maximum_output_tokens < 1
+            or quote.maximum_output_tokens < 0
             or not isinstance(quote.input_usd_per_million_tokens, Decimal)
             or not isinstance(quote.output_usd_per_million_tokens, Decimal)
             or not quote.input_usd_per_million_tokens.is_finite()
@@ -528,7 +528,8 @@ class TaskGenerationCostService:
                     == live_card.input_usd_per_million_tokens
                     and quote.output_usd_per_million_tokens
                     == live_card.output_usd_per_million_tokens
-                    and quote.maximum_output_tokens <= live_card.max_output_tokens
+                    and 1 <= quote.maximum_output_tokens
+                    <= live_card.max_output_tokens
                 )
                 maximum_output = (
                     live_card.max_output_tokens
