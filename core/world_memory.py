@@ -50,6 +50,29 @@ MODEL_REJECTED_EVENT_TYPE = "update_thread_rejected"
 MODEL_INCONSISTENT_EVENT_TYPE = "update_thread_recovery_inconsistent"
 _TASK_ID_NAMESPACE = UUID("e17c32e7-16e0-4cc7-9c62-8cdeed0e17d1")
 
+_CONFIDENCE_BAND_ORDER: dict[str, int] = {
+    "low": 0,
+    "moderate": 1,
+    "high": 2,
+}
+
+
+def _confidence_change_polarity_error(
+    stance: str,
+    from_band: str,
+    to_band: str,
+) -> str | None:
+    from_rank = _CONFIDENCE_BAND_ORDER.get(from_band)
+    to_rank = _CONFIDENCE_BAND_ORDER.get(to_band)
+    if from_rank is None or to_rank is None:
+        return "confidence_change_band_invalid"
+    if stance == "supports" and to_rank < from_rank:
+        return "supports_evidence_cannot_lower_confidence"
+    if stance == "challenges" and to_rank > from_rank:
+        return "challenges_evidence_cannot_raise_confidence"
+    return None
+
+
 _UPDATE_THREAD_RECEIPT_KEYS = {
     "schema_version",
     "task_id",
@@ -1564,6 +1587,10 @@ def validate_model_update_thread_marker(
                 or cause.hypothesis_id != change.hypothesis_id
                 or cause.team_id != task.team_id
                 or cause.stance not in {"supports", "challenges"}
+                or _confidence_change_polarity_error(
+                    cause.stance, change.from_confidence, change.to_confidence
+                )
+                is not None
             ):
                 raise WorldMemoryError("update_thread_confidence_cause_invalid")
         else:
@@ -2423,6 +2450,12 @@ class WorldMemoryCommitService:
                 from_band = current_bands[hypothesis.id]
                 if from_band == proposal.to_confidence:
                     rejected[proposal.key] = "confidence_change_must_change_band"
+                    continue
+                polarity_error = _confidence_change_polarity_error(
+                    evidence.stance, from_band, proposal.to_confidence
+                )
+                if polarity_error is not None:
+                    rejected[proposal.key] = polarity_error
                     continue
                 valid_confidence.append((proposal, hypothesis, evidence, from_band))
                 current_bands[hypothesis.id] = proposal.to_confidence
@@ -3833,6 +3866,7 @@ def validate_operator_update_terminal(
                 or change.team_id != task.team_id
                 or change.cause_kind != "evidence"
                 or change.evidence_link_id is None
+                or change.from_confidence == change.to_confidence
             ):
                 raise WorldMemoryError("operator_update_confidence_change_invalid")
             cause = session.get(EvidenceLink, change.evidence_link_id)
@@ -3842,6 +3876,10 @@ def validate_operator_update_terminal(
                 or cause.hypothesis_id != change.hypothesis_id
                 or cause.team_id != task.team_id
                 or cause.stance not in {"supports", "challenges"}
+                or _confidence_change_polarity_error(
+                    cause.stance, change.from_confidence, change.to_confidence
+                )
+                is not None
             ):
                 raise WorldMemoryError("operator_update_confidence_cause_invalid")
         return
