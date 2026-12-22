@@ -188,6 +188,11 @@ def rw3_fixture(
                 )
             )
             session.execute(
+                delete(ConfidenceChange).where(
+                    ConfidenceChange.team_id == team_id
+                )
+            )
+            session.execute(
                 delete(EvidenceLink).where(EvidenceLink.team_id == team_id)
             )
             session.execute(
