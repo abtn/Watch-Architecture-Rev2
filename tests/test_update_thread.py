@@ -6421,7 +6421,10 @@ def test_openai_update_thread_resolves_unique_utf8_quote_and_replays_receipt(
 @pytest.mark.parametrize(
     ("snapshot_text", "expected_reason"),
     [
-        ("A source snapshot that contains no matching excerpt at all.", "update_thread_quote_not_found"),
+        (
+            "A source snapshot that contains no matching excerpt at all.",
+            "update_thread_quote_not_found",
+        ),
         (
             _LIVE_QUOTE_TEXT + " repeated: " + _LIVE_QUOTE_TEXT,
             "update_thread_quote_ambiguous",
