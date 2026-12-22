@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from uuid import UUID, uuid5
 
 from sqlalchemy import select
@@ -24,6 +25,12 @@ GENERATION_RECEIPT_EVENT_TYPE = "update_thread_generation_received"
 PROPOSALS_EVENT_TYPE = "update_thread_proposals_validated"
 PROPOSAL_FINGERPRINT_DOMAIN = "watch.rw3.update-thread-proposals.v1"
 UPDATE_THREAD_TEST_PROVIDER = "watch_test_fake"
+UPDATE_THREAD_OPENAI_COMPATIBLE_PROVIDER = "openai_compatible"
+UPDATE_THREAD_ALLOWED_PROVIDERS = frozenset(
+    {UPDATE_THREAD_TEST_PROVIDER, UPDATE_THREAD_OPENAI_COMPATIBLE_PROVIDER}
+)
+MAX_LIVE_COST_USD = 1.0
+MAX_LIVE_DEADLINE_SECONDS = 300
 ALLOWED_WRITES = ["EvidenceLink", "Hypothesis", "ConfidenceChange"]
 MAX_ATTEMPTS = 3
 TASK_BUDGET = {
@@ -133,6 +140,31 @@ def validate_update_thread_policy(policy: TeamPolicy, team_id: UUID) -> None:
         raise UpdateThreadTaskError("update_thread_policy_invalid")
 
 
+
+
+def _valid_update_thread_budget(budget: object) -> bool:
+    if not isinstance(budget, dict) or set(budget) != {
+        "max_tool_calls",
+        "max_cost_usd",
+        "deadline_seconds",
+    }:
+        return False
+    if type(budget.get("max_tool_calls")) is not int or budget["max_tool_calls"] != 0:
+        return False
+    deadline = budget.get("deadline_seconds")
+    if type(deadline) is not int or not 1 <= deadline <= MAX_LIVE_DEADLINE_SECONDS:
+        return False
+    cost = budget.get("max_cost_usd")
+    if type(cost) not in {int, float}:
+        return False
+    try:
+        decimal_cost = Decimal(str(cost))
+    except (InvalidOperation, ValueError):
+        return False
+    return decimal_cost.is_finite() and Decimal("0") < decimal_cost <= Decimal(
+        str(MAX_LIVE_COST_USD)
+    )
+
 def validate_update_thread_task_request(
     session: Session, task: Task
 ) -> UpdateThreadTaskEnvelope:
@@ -144,10 +176,7 @@ def validate_update_thread_task_request(
         or task.plan_id is not None
         or task.plan_action_id is not None
         or task.allowed_writes != ALLOWED_WRITES
-        or not isinstance(task.budget, dict)
-        or type(task.budget.get("max_tool_calls")) is not int
-        or type(task.budget.get("deadline_seconds")) is not int
-        or task.budget != TASK_BUDGET
+        or not _valid_update_thread_budget(task.budget)
         or task.max_attempts != MAX_ATTEMPTS
         or isinstance(task.policy_version, bool)
         or not isinstance(task.policy_version, int)

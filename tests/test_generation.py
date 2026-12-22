@@ -17,6 +17,8 @@ from core.generation import (
     CloudflareWorkersAIGenerationProvider,
     GenerationCostQuote,
     GenerationProviderError,
+    OpenAICompatibleGenerationConfig,
+    OpenAICompatibleGenerationProvider,
 )
 from core.update_thread import MAX_ATTEMPTS, TASK_BUDGET
 
@@ -892,3 +894,207 @@ def test_generation_raw_expired_entry_deadline_is_retryable_provider_error(
 
     assert caught.value.reason == "generation_deadline_exceeded"
     assert caught.value.retryable is True
+
+
+
+def _openai_config(**overrides: object) -> OpenAICompatibleGenerationConfig:
+    values: dict[str, object] = {
+        "base_url": "https://api.avalai.ir/v1/",
+        "model": "qwen4-35b-a3b",
+        "api_key": "test-openai-token",
+        "input_usd_per_million_tokens": Decimal("0.152"),
+        "output_usd_per_million_tokens": Decimal("0.287"),
+        "pricing_revision": "avalai-qwen4-2026-12-22",
+    }
+    values.update(overrides)
+    return OpenAICompatibleGenerationConfig(**values)  # type: ignore[arg-type]
+
+
+def test_openai_compatible_config_normalizes_and_validates_limits() -> None:
+    config = _openai_config(
+        context_window_tokens=128_000,
+        max_output_tokens=4_096,
+        timeout_seconds=120,
+        response_format_json_object=True,
+    )
+
+    assert config.base_url == "https://api.avalai.ir/v1"
+    assert config.context_window_tokens == 128_000
+    assert config.max_output_tokens == 4_096
+    assert config.timeout_seconds == 120.0
+    assert config.response_format_json_object is True
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"base_url": "http://api.avalai.ir/v1"},
+        {"base_url": "https://user:pass@api.avalai.ir/v1"},
+        {"base_url": "https://api.avalai.ir/v1?"},
+        {"base_url": "https://api.avalai.ir/v1#"},
+        {"base_url": "https://api.avalai.ir/v1/chat/completions"},
+        {"base_url": "https:///v1"},
+        {"max_output_tokens": True},
+        {"max_output_tokens": 16_385},
+        {"max_output_tokens": 128_000},
+        {"context_window_tokens": 1_023},
+        {"context_window_tokens": True},
+        {"timeout_seconds": True},
+        {"timeout_seconds": 301},
+        {"input_usd_per_million_tokens": Decimal("0")},
+        {"output_usd_per_million_tokens": Decimal("NaN")},
+        {"pricing_revision": " "},
+        {"response_format_json_object": "true"},
+    ],
+)
+def test_openai_compatible_config_rejects_unsafe_values(
+    overrides: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError):
+        _openai_config(**overrides)
+
+
+def test_openai_compatible_from_environment_requires_explicit_provider_and_parses_boolean(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = {
+        "WATCH_GENERATION_PROVIDER": "openai_compatible",
+        "WATCH_GENERATION_BASE_URL": "https://api.avalai.ir/v1",
+        "WATCH_GENERATION_MODEL": "qwen4-35b-a3b",
+        "WATCH_GENERATION_API_KEY": "env-token",
+        "WATCH_GENERATION_INPUT_USD_PER_MILLION_TOKENS": "0.152",
+        "WATCH_GENERATION_OUTPUT_USD_PER_MILLION_TOKENS": "0.287",
+        "WATCH_GENERATION_PRICING_REVISION": "avalai-qwen4-2026-12-22",
+        "WATCH_GENERATION_CONTEXT_WINDOW_TOKENS": "128000",
+        "WATCH_GENERATION_MAX_OUTPUT_TOKENS": "4096",
+        "WATCH_GENERATION_TIMEOUT_SECONDS": "120",
+        "WATCH_GENERATION_RESPONSE_FORMAT_JSON_OBJECT": "TRUE",
+    }
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    config = OpenAICompatibleGenerationConfig.from_environment()
+
+    assert config.model == "qwen4-35b-a3b"
+    assert config.response_format_json_object is True
+    monkeypatch.setenv("WATCH_GENERATION_RESPONSE_FORMAT_JSON_OBJECT", "yes")
+    with pytest.raises(ValueError, match="invalid_generation_response_format"):
+        OpenAICompatibleGenerationConfig.from_environment()
+    monkeypatch.setenv("WATCH_GENERATION_PROVIDER", "cloudflare_workers_ai")
+    with pytest.raises(ValueError, match="unsupported_generation_provider"):
+        OpenAICompatibleGenerationConfig.from_environment()
+
+
+def test_openai_compatible_provider_posts_once_with_pinned_model_and_cost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _openai_config(response_format_json_object=True)
+    provider = OpenAICompatibleGenerationProvider(config)
+    document = {
+        "id": "avalai-request-1",
+        "model": config.model,
+        "choices": [{"message": {"role": "assistant", "content": '{"proposals":[]}'}}],
+        "usage": {"prompt_tokens": 321, "completion_tokens": 17, "total_tokens": 338},
+    }
+    captured: dict[str, object] = {}
+
+    def fake_open(request: Request, deadline: float):
+        captured["url"] = request.full_url
+        captured["headers"] = request.headers
+        captured["deadline"] = deadline
+        assert request.data is not None
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        return nullcontext(FakeHTTPResponse(document))
+
+    monkeypatch.setattr(generation, "_open_with_deadline", fake_open)
+    result = provider.generate_raw(
+        system_prompt="Return one JSON object.",
+        user_prompt="Propose one update.",
+        timeout_seconds=30,
+    )
+
+    assert captured["url"] == "https://api.avalai.ir/v1/chat/completions"
+    headers = captured["headers"]
+    assert isinstance(headers, dict)
+    assert headers["Authorization"] == "Bearer test-openai-token"
+    body = captured["body"]
+    assert isinstance(body, dict)
+    assert body["model"] == config.model
+    assert body["stream"] is False
+    assert body["max_tokens"] == 4_096
+    assert body["response_format"] == {"type": "json_object"}
+    assert result.model == config.model
+    assert result.raw_content == '{"proposals":[]}'
+    assert result.usage.input_tokens == 321
+    assert result.usage.output_tokens == 17
+    assert result.usage.estimated_cost_usd == (
+        Decimal(321) * config.input_usd_per_million_tokens
+        + Decimal(17) * config.output_usd_per_million_tokens
+    ) / Decimal(1_000_000)
+    assert result.request_id == "avalai-request-1"
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": True, "completion_tokens": 1},
+        {"prompt_tokens": 1, "completion_tokens": 1.0},
+        {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 3},
+    ],
+)
+def test_openai_compatible_provider_rejects_invalid_usage(
+    monkeypatch: pytest.MonkeyPatch,
+    usage: dict[str, object],
+) -> None:
+    config = _openai_config()
+    document = {
+        "id": "request",
+        "model": config.model,
+        "choices": [{"message": {"content": "{}"}}],
+        "usage": usage,
+    }
+    monkeypatch.setattr(
+        generation,
+        "_open_with_deadline",
+        lambda *_args, **_kwargs: nullcontext(FakeHTTPResponse(document)),
+    )
+    with pytest.raises(GenerationProviderError):
+        OpenAICompatibleGenerationProvider(config).generate_raw(
+            system_prompt="System.",
+            user_prompt="User.",
+        )
+
+
+def test_openai_compatible_provider_rejects_model_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _openai_config()
+    document = {
+        "id": "request",
+        "model": "different-model",
+        "choices": [{"message": {"content": "{}"}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    monkeypatch.setattr(
+        generation,
+        "_open_with_deadline",
+        lambda *_args, **_kwargs: nullcontext(FakeHTTPResponse(document)),
+    )
+    with pytest.raises(GenerationProviderError, match="openai_compatible_model_mismatch"):
+        OpenAICompatibleGenerationProvider(config).generate_raw(
+            system_prompt="System.",
+            user_prompt="User.",
+        )
+
+
+def test_openai_compatible_provider_rejects_context_budget_overflow() -> None:
+    provider = OpenAICompatibleGenerationProvider(
+        _openai_config(context_window_tokens=1_024, max_output_tokens=512)
+    )
+    with pytest.raises(
+        GenerationProviderError, match="generation_context_budget_exceeded"
+    ):
+        provider.maximum_request_cost(
+            system_prompt="S" * 600,
+            user_prompt="U" * 200,
+        )

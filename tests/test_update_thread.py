@@ -25,6 +25,7 @@ from core.generation import (
     GenerationUsage,
 )
 from core.generation_cost import (
+    AuthorizedUpdateThreadRateCard,
     GenerationCostReservation,
     TaskGenerationCostService,
 )
@@ -6146,3 +6147,568 @@ def test_model_marker_validator_rejects_tampered_confidence_polarity(
             validate_model_update_thread_marker(
                 session, task, envelope, marker, snapshot_store
             )
+
+
+
+_LIVE_MODEL = "qwen4-35b-a3b"
+_LIVE_REVISION = "avalai-qwen4-2026-12-22"
+_LIVE_INPUT_RATE = Decimal("0.152")
+_LIVE_OUTPUT_RATE = Decimal("0.287")
+_LIVE_QUOTE_TEXT = (
+    "Demand for this product increased steadily during the third quarter, "
+    "despite a modest rise in wholesale prices."
+)
+
+
+def _authorized_live_rate_card() -> AuthorizedUpdateThreadRateCard:
+    return AuthorizedUpdateThreadRateCard(
+        provider="openai_compatible",
+        model=_LIVE_MODEL,
+        pricing_revision=_LIVE_REVISION,
+        input_usd_per_million_tokens=_LIVE_INPUT_RATE,
+        output_usd_per_million_tokens=_LIVE_OUTPUT_RATE,
+        max_output_tokens=4_096,
+        max_context_tokens=128_000,
+    )
+
+
+class _OpenAIUpdateThreadProvider(_FakeUpdateThreadProvider):
+    provider_name = "openai_compatible"
+    model = _LIVE_MODEL
+
+    def maximum_request_cost(
+        self, *, system_prompt: str, user_prompt: str
+    ) -> GenerationCostQuote:
+        input_tokens = (
+            len(system_prompt.encode("utf-8"))
+            + len(user_prompt.encode("utf-8"))
+            + 128
+        )
+        return GenerationCostQuote(
+            provider=self.provider_name,
+            model=self.model,
+            maximum_input_tokens=input_tokens,
+            maximum_output_tokens=4_096,
+            input_usd_per_million_tokens=_LIVE_INPUT_RATE,
+            output_usd_per_million_tokens=_LIVE_OUTPUT_RATE,
+            pricing_revision=_LIVE_REVISION,
+        )
+
+
+def _evidence_response(
+    hypothesis_id: UUID,
+    signal_id: UUID,
+    quote_text: str,
+) -> str:
+    return json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "evidence_link_add",
+                    "key": "live-evidence-quote",
+                    "hypothesis_id": str(hypothesis_id),
+                    "source_kind": "signal",
+                    "signal_id": str(signal_id),
+                    "stance": "supports",
+                    "quote_text": quote_text,
+                }
+            ]
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def _prepare_live_task(
+    session_factory: sessionmaker[Session], fixture: Fixture
+) -> UUID:
+    _, created = _create_task(session_factory, fixture)
+    with session_factory.begin() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        task.budget = {
+            "max_tool_calls": 0,
+            "max_cost_usd": 0.05,
+            "deadline_seconds": 120,
+        }
+    return created.task_id
+
+
+def _seed_live_snapshot_and_hypothesis(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    fixture: Fixture,
+    content: bytes,
+) -> tuple[UUID, str, str]:
+    snapshot_ref, snapshot_hash = snapshot_store.put(content)
+    hypothesis_id = uuid4()
+    now = datetime.now(timezone.utc)
+    with session_factory.begin() as session:
+        signal = session.get(Signal, fixture.signal_id)
+        assert signal is not None
+        signal.snapshot_ref = snapshot_ref
+        signal.content_hash = snapshot_hash
+        session.add(
+            Hypothesis(
+                id=hypothesis_id,
+                team_id=fixture.team_id,
+                thread_id=fixture.thread_id,
+                statement="Demand is increasing.",
+                status="active",
+                confidence="low",
+                created_at=now,
+                last_touched_at=now,
+            )
+        )
+    return hypothesis_id, snapshot_ref, snapshot_hash
+
+
+def test_update_thread_task_accepts_bounded_live_budget_without_changing_default(
+    session_factory: sessionmaker[Session],
+    rw3_fixture: Fixture,
+) -> None:
+    assert TASK_BUDGET == {
+        "max_tool_calls": 0,
+        "max_cost_usd": 0.02,
+        "deadline_seconds": 45,
+    }
+    _, created = _create_task(session_factory, rw3_fixture)
+    with session_factory.begin() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        task.budget = {
+            "max_tool_calls": 0,
+            "max_cost_usd": 0.05,
+            "deadline_seconds": 120,
+        }
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        validate_update_thread_task_request(session, task)
+        assert task.budget["max_cost_usd"] == 0.05
+        assert task.budget["deadline_seconds"] == 120
+
+
+@pytest.mark.parametrize(
+    "budget",
+    [
+        {"max_tool_calls": 1, "max_cost_usd": 0.05, "deadline_seconds": 120},
+        {"max_tool_calls": 0, "max_cost_usd": 0, "deadline_seconds": 120},
+        {"max_tool_calls": 0, "max_cost_usd": 1.01, "deadline_seconds": 120},
+        {"max_tool_calls": 0, "max_cost_usd": 0.05, "deadline_seconds": 0},
+        {"max_tool_calls": 0, "max_cost_usd": 0.05, "deadline_seconds": 301},
+        {
+            "max_tool_calls": 0,
+            "max_cost_usd": 0.05,
+            "deadline_seconds": 120,
+            "extra": 1,
+        },
+    ],
+)
+def test_update_thread_task_rejects_budget_outside_bounded_rule(
+    session_factory: sessionmaker[Session],
+    rw3_fixture: Fixture,
+    budget: dict[str, object],
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    with session_factory.begin() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        task.budget = budget
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        with pytest.raises(
+            UpdateThreadTaskError, match="update_thread_task_shape_invalid"
+        ):
+            validate_update_thread_task_request(session, task)
+
+
+def test_update_thread_worker_requires_a_matching_live_rate_card(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _OpenAIUpdateThreadProvider('{"proposals":[]}')
+    with pytest.raises(
+        UpdateThreadWorkerError,
+        match="update_thread_live_provider_not_authorized",
+    ):
+        UpdateThreadWorker(session_factory, snapshot_store, provider)
+    service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+    worker = UpdateThreadWorker(
+        session_factory, snapshot_store, provider, cost_service=service
+    )
+    assert worker._cost_service is service
+
+
+def test_openai_update_thread_resolves_unique_utf8_quote_and_replays_receipt(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    prefix = "Analyst note: café market update. "
+    content = (prefix + _LIVE_QUOTE_TEXT + " Further notes follow.").encode("utf-8")
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, snapshot_ref, snapshot_hash = _seed_live_snapshot_and_hypothesis(
+        session_factory, snapshot_store, rw3_fixture, content
+    )
+    raw_completion = _evidence_response(
+        hypothesis_id, rw3_fixture.signal_id, _LIVE_QUOTE_TEXT
+    )
+    provider = _OpenAIUpdateThreadProvider(raw_completion)
+    cost_service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+
+    result = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        cost_service=cost_service,
+    ).run(task_id)
+
+    expected_start = len(prefix.encode("utf-8"))
+    expected_end = expected_start + len(_LIVE_QUOTE_TEXT.encode("utf-8"))
+    assert result.task_id == task_id
+    assert provider.calls == 1
+    assert provider.timeout_seconds is not None
+    assert 0 < provider.timeout_seconds <= 120
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        receipt = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == RECEIPT_EVENT_TYPE,
+            )
+        )
+        proposals_event = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        )
+        link = session.scalar(
+            select(EvidenceLink).where(
+                EvidenceLink.originating_task_id == task_id
+            )
+        )
+        assert task is not None and task.status == "done"
+        assert receipt is not None
+        assert receipt.payload["raw_completion_text"] == raw_completion
+        assert '"quote_start"' not in receipt.payload["raw_completion_text"]
+        assert proposals_event is not None
+        stored_proposal = proposals_event.payload["proposals"][0]
+        assert stored_proposal["quote_start"] == expected_start
+        assert stored_proposal["quote_end"] == expected_end
+        assert link is not None
+        assert link.quote_text == _LIVE_QUOTE_TEXT
+        assert link.quote_start == expected_start
+        assert link.quote_end == expected_end
+        assert link.snapshot_ref == snapshot_ref
+        assert link.snapshot_hash == snapshot_hash
+        from core.world_memory import load_model_update_thread_envelope
+
+        envelope = load_model_update_thread_envelope(session, task, 1, snapshot_store)
+        evidence = envelope.proposals[0]
+        assert evidence.quote_start == expected_start
+        assert evidence.quote_end == expected_end
+
+
+@pytest.mark.parametrize(
+    ("snapshot_text", "expected_reason"),
+    [
+        ("A source snapshot that contains no matching excerpt at all.", "update_thread_quote_not_found"),
+        (
+            _LIVE_QUOTE_TEXT + " repeated: " + _LIVE_QUOTE_TEXT,
+            "update_thread_quote_ambiguous",
+        ),
+    ],
+)
+def test_openai_update_thread_rejects_missing_or_ambiguous_quote_without_writes(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    snapshot_text: str,
+    expected_reason: str,
+) -> None:
+    content = snapshot_text.encode("utf-8")
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, _, _ = _seed_live_snapshot_and_hypothesis(
+        session_factory, snapshot_store, rw3_fixture, content
+    )
+    raw_completion = _evidence_response(
+        hypothesis_id, rw3_fixture.signal_id, _LIVE_QUOTE_TEXT
+    )
+    provider = _OpenAIUpdateThreadProvider(raw_completion)
+    service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+
+    with pytest.raises(
+        UpdateThreadWorkerError,
+        match="update_thread_model_output_invalid",
+    ) as caught:
+        UpdateThreadWorker(
+            session_factory, snapshot_store, provider, cost_service=service
+        ).run(task_id)
+    assert expected_reason in str(caught.value.__cause__)
+
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        receipt = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == RECEIPT_EVENT_TYPE,
+            )
+        )
+        proposal_event = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert receipt is not None
+        assert receipt.payload["raw_completion_text"] == raw_completion
+        assert proposal_event is None
+        assert session.scalar(
+            select(EvidenceLink.id).where(
+                EvidenceLink.originating_task_id == task_id
+            )
+        ) is None
+
+
+def test_quote_resolver_does_not_overwrite_explicit_offsets(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    proposal = {
+        "kind": "evidence_link_add",
+        "key": "explicit-offsets",
+        "hypothesis_id": str(uuid4()),
+        "source_kind": "signal",
+        "signal_id": str(rw3_fixture.signal_id),
+        "stance": "supports",
+        "quote_text": _LIVE_QUOTE_TEXT,
+        "quote_start": 13,
+        "quote_end": 13 + len(_LIVE_QUOTE_TEXT),
+    }
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        assert task is not None
+        resolved = worker_module._resolve_model_proposals(
+            json.dumps({"proposals": [proposal]}),
+            session,
+            task,
+            snapshot_store,
+        )
+    assert resolved.proposals[0].quote_start == 13
+    assert resolved.proposals[0].quote_end == 13 + len(_LIVE_QUOTE_TEXT)
+
+
+def test_quote_span_search_handles_utf8_and_overlapping_occurrences() -> None:
+    assert worker_module._find_unique_utf8_span(
+        "café " + _LIVE_QUOTE_TEXT, _LIVE_QUOTE_TEXT
+    ) == (
+        len("café ".encode("utf-8")),
+        len(("café " + _LIVE_QUOTE_TEXT).encode("utf-8")),
+    )
+    with pytest.raises(ValueError, match="update_thread_quote_not_found"):
+        worker_module._find_unique_utf8_span("abcdef", "missing")
+    with pytest.raises(ValueError, match="update_thread_quote_ambiguous"):
+        worker_module._find_unique_utf8_span("abababa", "ababa")
+
+
+def test_quote_resolver_rejects_foreign_signal_before_snapshot_read(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    foreign_signal_id = uuid4()
+    with session_factory.begin() as session:
+        session.add(
+            Signal(
+                id=foreign_signal_id,
+                domain="foreign-domain",
+                source_type="fixture",
+                origin_url=f"https://foreign.example/{foreign_signal_id}",
+                fetched_at=datetime.now(timezone.utc),
+                content_hash=rw3_fixture.snapshot_hash,
+                snapshot_ref=rw3_fixture.snapshot_ref,
+            )
+        )
+    reads: list[str] = []
+    original_read = snapshot_store.read
+
+    def counted_read(reference: str) -> bytes:
+        reads.append(reference)
+        return original_read(reference)
+
+    monkeypatch.setattr(snapshot_store, "read", counted_read)
+    proposal = {
+        "kind": "evidence_link_add",
+        "key": "foreign-signal",
+        "hypothesis_id": str(uuid4()),
+        "source_kind": "signal",
+        "signal_id": str(foreign_signal_id),
+        "stance": "supports",
+        "quote_text": _LIVE_QUOTE_TEXT,
+    }
+    with session_factory() as session:
+        task = SimpleNamespace(team_id=rw3_fixture.team_id)
+        with pytest.raises(ValueError, match="update_thread_evidence_source_invalid"):
+            worker_module._resolve_model_proposals(
+                json.dumps({"proposals": [proposal]}),
+                session,
+                task,  # type: ignore[arg-type]
+                snapshot_store,
+            )
+    assert reads == []
+
+
+def test_quote_resolver_rejects_missing_team_and_invalid_source_uuid_before_read(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads: list[str] = []
+    original_read = snapshot_store.read
+
+    def counted_read(reference: str) -> bytes:
+        reads.append(reference)
+        return original_read(reference)
+
+    monkeypatch.setattr(snapshot_store, "read", counted_read)
+    proposal = {
+        "kind": "evidence_link_add",
+        "key": "invalid-source",
+        "hypothesis_id": str(uuid4()),
+        "source_kind": "signal",
+        "signal_id": "not-a-uuid",
+        "stance": "supports",
+        "quote_text": _LIVE_QUOTE_TEXT,
+    }
+    with session_factory() as session:
+        task = SimpleNamespace(team_id=uuid4())
+        with pytest.raises(ValueError, match="update_thread_team_missing"):
+            worker_module._resolve_model_proposals(
+                json.dumps({"proposals": [proposal]}),
+                session,
+                task,  # type: ignore[arg-type]
+                snapshot_store,
+            )
+        task = SimpleNamespace(team_id=rw3_fixture.team_id)
+        with pytest.raises(ValueError, match="update_thread_evidence_source_invalid"):
+            worker_module._resolve_model_proposals(
+                json.dumps({"proposals": [proposal]}),
+                session,
+                task,  # type: ignore[arg-type]
+                snapshot_store,
+            )
+    assert reads == []
+
+
+
+def test_quote_resolver_rejects_invalid_hypothesis_uuid_before_snapshot_read(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads: list[str] = []
+    original_read = snapshot_store.read
+
+    def counted_read(reference: str) -> bytes:
+        reads.append(reference)
+        return original_read(reference)
+
+    monkeypatch.setattr(snapshot_store, "read", counted_read)
+    proposal = {
+        "kind": "evidence_link_add",
+        "key": "invalid-hypothesis-id",
+        "hypothesis_id": "not-a-uuid",
+        "source_kind": "signal",
+        "signal_id": str(rw3_fixture.signal_id),
+        "stance": "supports",
+        "quote_text": _LIVE_QUOTE_TEXT,
+    }
+    with session_factory() as session:
+        task = SimpleNamespace(team_id=rw3_fixture.team_id)
+        with pytest.raises(
+            ValueError, match="update_thread_evidence_hypothesis_invalid"
+        ):
+            worker_module._resolve_model_proposals(
+                json.dumps({"proposals": [proposal]}),
+                session,
+                task,  # type: ignore[arg-type]
+                snapshot_store,
+            )
+    assert reads == []
+
+
+def test_quote_resolver_rejects_outcome_from_another_team_before_snapshot_read(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    foreign_team_id = uuid4()
+    outcome_id = uuid4()
+    with session_factory.begin() as session:
+        session.add(
+            Team(
+                id=foreign_team_id,
+                domain="foreign-outcome-domain",
+                status="active",
+            )
+        )
+        session.add(
+            Outcome(
+                id=outcome_id,
+                team_id=rw3_fixture.team_id,
+                subject_kind="task",
+                subject_id=rw3_fixture.source_task_id,
+                outcome_type="task_execution",
+                expected={},
+                observation_snapshot_ref=rw3_fixture.snapshot_ref,
+                observation_hash=rw3_fixture.snapshot_hash,
+                observed_at=datetime.now(timezone.utc),
+                recorded_by_task_id=rw3_fixture.source_task_id,
+            )
+        )
+    reads: list[str] = []
+    original_read = snapshot_store.read
+
+    def counted_read(reference: str) -> bytes:
+        reads.append(reference)
+        return original_read(reference)
+
+    monkeypatch.setattr(snapshot_store, "read", counted_read)
+    proposal = {
+        "kind": "evidence_link_add",
+        "key": "foreign-outcome",
+        "hypothesis_id": str(uuid4()),
+        "source_kind": "outcome",
+        "outcome_id": str(outcome_id),
+        "stance": "supports",
+        "quote_text": _LIVE_QUOTE_TEXT,
+    }
+    with session_factory() as session:
+        task = SimpleNamespace(team_id=foreign_team_id)
+        with pytest.raises(ValueError, match="update_thread_evidence_source_invalid"):
+            worker_module._resolve_model_proposals(
+                json.dumps({"proposals": [proposal]}),
+                session,
+                task,  # type: ignore[arg-type]
+                snapshot_store,
+            )
+    assert reads == []

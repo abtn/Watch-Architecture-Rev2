@@ -19,6 +19,7 @@ from core.generation import (
     OUTPUT_USD_PER_MILLION_TOKENS,
     GenerationCostQuote,
     GenerationUsage,
+    OpenAICompatibleGenerationConfig,
 )
 from core.models import Event, Task, TaskGenerationCharge
 from core.objectives import ObjectiveService
@@ -70,6 +71,57 @@ class GenerationCostReconciliation:
     replayed: bool = False
 
 
+@dataclass(frozen=True)
+class AuthorizedUpdateThreadRateCard:
+    """An explicitly authorized OpenAI-compatible update_thread model price card."""
+
+    provider: str
+    model: str
+    pricing_revision: str
+    input_usd_per_million_tokens: Decimal
+    output_usd_per_million_tokens: Decimal
+    max_output_tokens: int
+    max_context_tokens: int
+
+    def __post_init__(self) -> None:
+        if (
+            self.provider != "openai_compatible"
+            or not isinstance(self.model, str)
+            or not self.model.strip()
+            or not isinstance(self.pricing_revision, str)
+            or not self.pricing_revision.strip()
+            or not isinstance(self.input_usd_per_million_tokens, Decimal)
+            or not self.input_usd_per_million_tokens.is_finite()
+            or self.input_usd_per_million_tokens <= 0
+            or not isinstance(self.output_usd_per_million_tokens, Decimal)
+            or not self.output_usd_per_million_tokens.is_finite()
+            or self.output_usd_per_million_tokens <= 0
+            or type(self.max_output_tokens) is not int
+            or not 1 <= self.max_output_tokens <= 16_384
+            or type(self.max_context_tokens) is not int
+            or not 1_024 <= self.max_context_tokens <= 1_000_000
+            or self.max_context_tokens <= self.max_output_tokens
+        ):
+            raise ValueError("invalid_update_thread_rate_card")
+        object.__setattr__(self, "model", self.model.strip())
+        object.__setattr__(self, "pricing_revision", self.pricing_revision.strip())
+
+    @classmethod
+    def from_config(
+        cls, config: OpenAICompatibleGenerationConfig
+    ) -> AuthorizedUpdateThreadRateCard:
+        if not isinstance(config, OpenAICompatibleGenerationConfig):
+            raise ValueError("invalid_update_thread_rate_card_config")
+        return cls(
+            provider="openai_compatible",
+            model=config.model,
+            pricing_revision=config.pricing_revision,
+            input_usd_per_million_tokens=config.input_usd_per_million_tokens,
+            output_usd_per_million_tokens=config.output_usd_per_million_tokens,
+            max_output_tokens=config.max_output_tokens,
+            max_context_tokens=config.context_window_tokens,
+        )
+
 class TaskGenerationCostService:
     """Reserve and settle one generation call per Task attempt.
 
@@ -78,8 +130,35 @@ class TaskGenerationCostService:
     reservation on top of every prior reconciled or unresolved charge.
     """
 
-    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        *,
+        update_thread_rate_cards: tuple[AuthorizedUpdateThreadRateCard, ...] = (),
+    ) -> None:
+        if not isinstance(update_thread_rate_cards, tuple) or any(
+            not isinstance(card, AuthorizedUpdateThreadRateCard)
+            for card in update_thread_rate_cards
+        ):
+            raise ValueError("invalid_update_thread_rate_cards")
+        card_keys = {
+            (card.provider, card.model, card.pricing_revision)
+            for card in update_thread_rate_cards
+        }
+        if len(card_keys) != len(update_thread_rate_cards):
+            raise ValueError("duplicate_update_thread_rate_card")
         self._session_factory = session_factory
+        self._update_thread_rate_cards = update_thread_rate_cards
+
+    def authorizes_update_thread_provider(
+        self, provider: str, model: str | None = None
+    ) -> bool:
+        if provider == _UPDATE_THREAD_FAKE_PROVIDER:
+            return True
+        return isinstance(model, str) and any(
+            card.provider == provider and card.model == model
+            for card in self._update_thread_rate_cards
+        )
 
     def reserve(
         self,
@@ -368,8 +447,8 @@ class TaskGenerationCostService:
             accounted_cost_usd=accounted_cost,
         )
 
-    @staticmethod
-    def _validate_quote(quote: GenerationCostQuote, operation: str) -> None:
+    def _validate_quote(self, quote: GenerationCostQuote, operation: str) -> None:
+        maximum_context = MAX_MODEL_CONTEXT_TOKENS
         if not isinstance(quote, GenerationCostQuote):
             raise TaskGenerationCostError("generation_cost_quote_invalid")
         if (
@@ -381,6 +460,7 @@ class TaskGenerationCostService:
             or quote.maximum_input_tokens < 0
             or isinstance(quote.maximum_output_tokens, bool)
             or not isinstance(quote.maximum_output_tokens, int)
+            or quote.maximum_output_tokens < 1
             or not isinstance(quote.input_usd_per_million_tokens, Decimal)
             or not isinstance(quote.output_usd_per_million_tokens, Decimal)
             or not quote.input_usd_per_million_tokens.is_finite()
@@ -414,29 +494,54 @@ class TaskGenerationCostService:
             )
             maximum_output = _EXPERIENCE_FAKE_MAX_OUTPUT_TOKENS
         elif operation == _UPDATE_THREAD_OPERATION:
-            # RW-3 has no live-provider authorization. This operation accepts
-            # only the synthetic deterministic-test rate card until that gate
-            # is separately approved.
-            valid_card = (
+            fake_card = (
                 quote.provider == _UPDATE_THREAD_FAKE_PROVIDER
                 and quote.model == _UPDATE_THREAD_FAKE_MODEL
-                and quote.pricing_revision
-                == _UPDATE_THREAD_FAKE_PRICING_REVISION
-                and quote.input_usd_per_million_tokens
-                == _UPDATE_THREAD_FAKE_INPUT_RATE
-                and quote.output_usd_per_million_tokens
-                == _UPDATE_THREAD_FAKE_OUTPUT_RATE
-                and 1
-                <= quote.maximum_output_tokens
-                <= _UPDATE_THREAD_FAKE_MAX_OUTPUT_TOKENS
+                and quote.pricing_revision == _UPDATE_THREAD_FAKE_PRICING_REVISION
+                and quote.input_usd_per_million_tokens == _UPDATE_THREAD_FAKE_INPUT_RATE
+                and quote.output_usd_per_million_tokens == _UPDATE_THREAD_FAKE_OUTPUT_RATE
+                and 1 <= quote.maximum_output_tokens <= _UPDATE_THREAD_FAKE_MAX_OUTPUT_TOKENS
             )
-            maximum_output = _UPDATE_THREAD_FAKE_MAX_OUTPUT_TOKENS
+            live_card = next(
+                (
+                    card
+                    for card in self._update_thread_rate_cards
+                    if card.provider == quote.provider
+                    and card.model == quote.model
+                    and card.pricing_revision == quote.pricing_revision
+                ),
+                None,
+            )
+            if fake_card:
+                valid_card = True
+                maximum_output = _UPDATE_THREAD_FAKE_MAX_OUTPUT_TOKENS
+                maximum_context = MAX_MODEL_CONTEXT_TOKENS
+            else:
+                valid_card = (
+                    live_card is not None
+                    and quote.input_usd_per_million_tokens
+                    == live_card.input_usd_per_million_tokens
+                    and quote.output_usd_per_million_tokens
+                    == live_card.output_usd_per_million_tokens
+                    and quote.maximum_output_tokens <= live_card.max_output_tokens
+                )
+                maximum_output = (
+                    live_card.max_output_tokens
+                    if live_card is not None
+                    else _UPDATE_THREAD_FAKE_MAX_OUTPUT_TOKENS
+                )
+                maximum_context = (
+                    live_card.max_context_tokens
+                    if live_card is not None
+                    else MAX_MODEL_CONTEXT_TOKENS
+                )
         else:
             raise TaskGenerationCostError("generation_operation_not_authorized")
+        context_limit = maximum_context
         if (
             quote.maximum_output_tokens > maximum_output
             or quote.maximum_input_tokens + quote.maximum_output_tokens
-            > MAX_MODEL_CONTEXT_TOKENS
+            > context_limit
             or not valid_card
         ):
             raise TaskGenerationCostError("generation_cost_quote_invalid")

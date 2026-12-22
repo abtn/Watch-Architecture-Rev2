@@ -34,6 +34,7 @@ from core.models import (
     Thread,
 )
 from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
+from core.update_thread import UPDATE_THREAD_ALLOWED_PROVIDERS
 
 if TYPE_CHECKING:
     from core.task_runtime import TerminalObservation, ThreadResolutionObservation
@@ -142,7 +143,7 @@ def _validate_update_thread_receipt_history(
             or not isinstance(payload.get("context_content_hash"), str)
             or payload.get("actor_type") != "model_worker"
             or payload.get("operation") != "update_thread"
-            or payload.get("provider") != "watch_test_fake"
+            or payload.get("provider") not in UPDATE_THREAD_ALLOWED_PROVIDERS
             or not isinstance(payload.get("model"), str)
             or not payload["model"]
             or not isinstance(payload.get("charge_id"), str)
@@ -174,7 +175,10 @@ def _update_thread_proposal_deadline(
     )
     if started is None:
         raise WorldMemoryError("update_thread_task_started_missing")
-    return started + timedelta(seconds=45)
+    deadline_seconds = task.budget.get("deadline_seconds")
+    if type(deadline_seconds) is not int:
+        raise WorldMemoryError("update_thread_task_budget_invalid")
+    return started + timedelta(seconds=deadline_seconds)
 
 
 def _validate_update_thread_proposal_deadline(
@@ -803,6 +807,8 @@ def _verify_snapshot(
     quote: str | None,
     start: int | None,
     end: int | None,
+    *,
+    offsets_are_utf8_bytes: bool = False,
 ) -> None:
     try:
         content = snapshot_store.read(reference)
@@ -816,7 +822,13 @@ def _verify_snapshot(
             decoded = content.decode("utf-8")
         except UnicodeDecodeError as error:
             raise WorldMemoryError("quoted_snapshot_not_utf8") from error
-        if start is None or end is None or decoded[start:end] != quote:
+        if start is None or end is None:
+            raise WorldMemoryError("quote_text_offset_mismatch")
+        if offsets_are_utf8_bytes:
+            matches = content[start:end] == quote.encode("utf-8")
+        else:
+            matches = decoded[start:end] == quote
+        if not matches:
             raise WorldMemoryError("quote_text_offset_mismatch")
 
 
@@ -857,7 +869,7 @@ def _verified_model_receipt(
     from core.update_thread import (
         GENERATION_RECEIPT_EVENT_TYPE,
         TASK_TYPE,
-        UPDATE_THREAD_TEST_PROVIDER,
+        UPDATE_THREAD_ALLOWED_PROVIDERS,
         UpdateThreadTaskError,
         load_pinned_policy,
         validate_update_thread_task_request,
@@ -972,7 +984,7 @@ def _verified_model_receipt(
         or receipt.get("context_content_hash") != verified_context.content_hash
         or receipt.get("actor_type") != "model_worker"
         or receipt.get("operation") != TASK_TYPE
-        or receipt.get("provider") != UPDATE_THREAD_TEST_PROVIDER
+        or receipt.get("provider") not in UPDATE_THREAD_ALLOWED_PROVIDERS
         or not isinstance(receipt.get("model"), str)
         or not receipt["model"]
         or not isinstance(receipt.get("charge_id"), str)
@@ -1065,7 +1077,7 @@ def load_model_update_thread_envelope(
 ) -> ModelUpdateThreadEnvelope:
     """Reconstruct one fully verified model proposal envelope from durable rows."""
     from core.update_thread import PROPOSALS_EVENT_TYPE
-    from core.update_thread_worker import _fingerprint, _parse_model_response
+    from core.update_thread_worker import _fingerprint, _resolve_model_proposals
 
     request, verified_context, receipt_event, charge = _verified_model_receipt(
         session, task, attempt, snapshot_store
@@ -1124,17 +1136,22 @@ def load_model_update_thread_envelope(
     ):
         raise WorldMemoryError("update_thread_proposals_event_invalid")
     try:
-        parsed = _parse_model_response(
+        parsed = _resolve_model_proposals(
             json.dumps(
                 {"proposals": proposal_payload["proposals"]},
                 ensure_ascii=False,
                 separators=(",", ":"),
-            )
+            ),
+            session,
+            task,
+            snapshot_store,
         )
         canonical_proposals = [
             proposal.model_dump(mode="json") for proposal in parsed.proposals
         ]
-        raw_parsed = _parse_model_response(receipt["raw_completion_text"])
+        raw_parsed = _resolve_model_proposals(
+            receipt["raw_completion_text"], session, task, snapshot_store
+        )
         if canonical_proposals != proposal_payload["proposals"] or [
             proposal.model_dump(mode="json") for proposal in raw_parsed.proposals
         ] != canonical_proposals:
@@ -1526,6 +1543,7 @@ def validate_model_update_thread_marker(
                     proposal.quote_text,
                     proposal.quote_start,
                     proposal.quote_end,
+                    offsets_are_utf8_bytes=True,
                 )
             except WorldMemoryError:
                 raise
@@ -1645,7 +1663,7 @@ def validate_model_update_thread_terminal(
         UpdateThreadTaskError,
         validate_update_thread_task_request,
     )
-    from core.update_thread_worker import _parse_model_response
+    from core.update_thread_worker import _resolve_model_proposals
 
     attempt = observation.attempt
     if task.attempt_count != attempt:
@@ -1843,7 +1861,9 @@ def validate_model_update_thread_terminal(
             return
         try:
             receipt = receipt_event.payload
-            _parse_model_response(receipt["raw_completion_text"])
+            _resolve_model_proposals(
+                receipt["raw_completion_text"], session, task, snapshot_store
+            )
         except (ValidationError, ValueError, TypeError):
             if observation.failure_reason in {
                 "update_thread_model_output_invalid",
@@ -2356,6 +2376,7 @@ class WorldMemoryCommitService:
                         proposal.quote_text,
                         proposal.quote_start,
                         proposal.quote_end,
+                        offsets_are_utf8_bytes=True,
                     )
                 except WorldMemoryError as error:
                     rejected[proposal.key] = error.reason
@@ -2875,7 +2896,7 @@ class WorldMemoryCommitService:
         from core.update_thread_context import UpdateThreadContextError
         from core.update_thread_worker import (
             _fingerprint,
-            _parse_model_response,
+            _resolve_model_proposals,
         )
 
         reference = recovery_at or datetime.now(timezone.utc)
@@ -3065,8 +3086,11 @@ class WorldMemoryCommitService:
                         failure_reason="update_thread_deadline_exceeded",
                     )
                 try:
-                    parsed = _parse_model_response(
-                        receipt["raw_completion_text"]
+                    parsed = _resolve_model_proposals(
+                        receipt["raw_completion_text"],
+                        session,
+                        task,
+                        self._snapshot_store,
                     )
                 except (ValidationError, ValueError, TypeError):
                     return TerminalObservation(

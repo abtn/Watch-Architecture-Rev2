@@ -8,6 +8,7 @@ retry policy belongs to the ordinary Task attempt boundary.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import os
@@ -628,5 +629,385 @@ class CloudflareWorkersAIGenerationProvider:
             usage=usage,
             elapsed_seconds=elapsed,
             request_id=response_id if isinstance(response_id, str) else None,
+            raw_content=content,
+        )
+
+
+@dataclass(frozen=True)
+class OpenAICompatibleGenerationConfig:
+    """Credentials and a pinned price/context card for OpenAI-compatible chat APIs."""
+
+    base_url: str
+    model: str
+    api_key: str
+    input_usd_per_million_tokens: Decimal
+    output_usd_per_million_tokens: Decimal
+    pricing_revision: str
+    context_window_tokens: int = 128_000
+    max_output_tokens: int = 4_096
+    timeout_seconds: float = 120.0
+    response_format_json_object: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.base_url, str):
+            raise ValueError("invalid_openai_compatible_base_url")
+        normalized_url = self.base_url.strip().rstrip("/")
+        try:
+            parsed = urlparse(normalized_url)
+            _ = parsed.port
+        except ValueError:
+            raise ValueError("invalid_openai_compatible_base_url") from None
+        hostname = parsed.hostname
+        valid_hostname = False
+        if isinstance(hostname, str) and hostname:
+            try:
+                ipaddress.ip_address(hostname)
+                valid_hostname = True
+            except ValueError:
+                try:
+                    ascii_hostname = hostname.encode("idna").decode("ascii")
+                except UnicodeError:
+                    ascii_hostname = ""
+                labels = ascii_hostname.rstrip(".").split(".")
+                valid_hostname = bool(labels) and all(
+                    0 < len(label) <= 63
+                    and label[0].isalnum()
+                    and label[-1].isalnum()
+                    and all(
+                        character.isalnum() or character == "-"
+                        for character in label
+                    )
+                    for label in labels
+                )
+        if (
+            parsed.scheme != "https"
+            or not valid_hostname
+            or any(character.isspace() for character in parsed.netloc)
+            or "?" in normalized_url
+            or "#" in normalized_url
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path.rstrip("/").endswith("/chat/completions")
+        ):
+            raise ValueError("invalid_openai_compatible_base_url")
+        if not isinstance(self.model, str) or not self.model.strip():
+            raise ValueError("empty_generation_model")
+        if not isinstance(self.api_key, str) or not self.api_key.strip():
+            raise ValueError("empty_generation_api_key")
+        if not isinstance(self.pricing_revision, str) or not self.pricing_revision.strip():
+            raise ValueError("invalid_generation_pricing_revision")
+        for value in (
+            self.input_usd_per_million_tokens,
+            self.output_usd_per_million_tokens,
+        ):
+            if (
+                not isinstance(value, Decimal)
+                or not value.is_finite()
+                or value <= 0
+            ):
+                raise ValueError("invalid_generation_price")
+        if (
+            type(self.context_window_tokens) is not int
+            or not 1_024 <= self.context_window_tokens <= 1_000_000
+        ):
+            raise ValueError("invalid_generation_context_window_tokens")
+        if (
+            type(self.max_output_tokens) is not int
+            or not 1 <= self.max_output_tokens <= 16_384
+            or self.max_output_tokens >= self.context_window_tokens
+        ):
+            raise ValueError("invalid_generation_max_output_tokens")
+        if (
+            isinstance(self.timeout_seconds, bool)
+            or not isinstance(self.timeout_seconds, (int, float))
+            or not math.isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+            or self.timeout_seconds > 300
+        ):
+            raise ValueError("invalid_generation_timeout")
+        if type(self.response_format_json_object) is not bool:
+            raise ValueError("invalid_generation_response_format")
+        object.__setattr__(self, "base_url", normalized_url)
+        object.__setattr__(self, "model", self.model.strip())
+        object.__setattr__(self, "api_key", self.api_key.strip())
+        object.__setattr__(self, "pricing_revision", self.pricing_revision.strip())
+        object.__setattr__(self, "timeout_seconds", float(self.timeout_seconds))
+
+    @classmethod
+    def from_environment(cls) -> OpenAICompatibleGenerationConfig:
+        if os.environ.get("WATCH_GENERATION_PROVIDER") != "openai_compatible":
+            raise ValueError("unsupported_generation_provider")
+        try:
+            input_rate = Decimal(
+                os.environ["WATCH_GENERATION_INPUT_USD_PER_MILLION_TOKENS"]
+            )
+            output_rate = Decimal(
+                os.environ["WATCH_GENERATION_OUTPUT_USD_PER_MILLION_TOKENS"]
+            )
+            context_window = int(
+                os.environ.get("WATCH_GENERATION_CONTEXT_WINDOW_TOKENS", "128000")
+            )
+            max_output = int(
+                os.environ.get("WATCH_GENERATION_MAX_OUTPUT_TOKENS", "4096")
+            )
+            timeout = float(
+                os.environ.get("WATCH_GENERATION_TIMEOUT_SECONDS", "120")
+            )
+        except (KeyError, TypeError, ValueError, ArithmeticError) as error:
+            raise ValueError("invalid_generation_environment_configuration") from error
+        json_format_raw = os.environ.get(
+            "WATCH_GENERATION_RESPONSE_FORMAT_JSON_OBJECT", "false"
+        ).strip().lower()
+        if json_format_raw not in {"true", "false"}:
+            raise ValueError("invalid_generation_response_format")
+        return cls(
+            base_url=os.environ.get("WATCH_GENERATION_BASE_URL", ""),
+            model=os.environ.get("WATCH_GENERATION_MODEL", ""),
+            api_key=os.environ.get("WATCH_GENERATION_API_KEY", ""),
+            input_usd_per_million_tokens=input_rate,
+            output_usd_per_million_tokens=output_rate,
+            pricing_revision=os.environ.get("WATCH_GENERATION_PRICING_REVISION", ""),
+            context_window_tokens=context_window,
+            max_output_tokens=max_output,
+            timeout_seconds=timeout,
+            response_format_json_object=json_format_raw == "true",
+        )
+
+
+class OpenAICompatibleGenerationProvider:
+    """One-request HTTPS OpenAI-compatible, non-streaming chat generator."""
+
+    provider_name = "openai_compatible"
+
+    def __init__(self, config: OpenAICompatibleGenerationConfig) -> None:
+        self._config = config
+        self._endpoint = config.base_url + "/chat/completions"
+
+    @property
+    def model(self) -> str:
+        return self._config.model
+
+    @classmethod
+    def from_environment(cls) -> OpenAICompatibleGenerationProvider:
+        return cls(OpenAICompatibleGenerationConfig.from_environment())
+
+    def maximum_request_cost(
+        self, *, system_prompt: str, user_prompt: str
+    ) -> GenerationCostQuote:
+        if not isinstance(system_prompt, str) or not system_prompt.strip():
+            raise ValueError("empty_generation_system_prompt")
+        if not isinstance(user_prompt, str) or not user_prompt.strip():
+            raise ValueError("empty_generation_user_prompt")
+        maximum_input_tokens = (
+            len(system_prompt.encode("utf-8"))
+            + len(user_prompt.encode("utf-8"))
+            + CHAT_TOKEN_OVERHEAD_TOKENS
+        )
+        if (
+            maximum_input_tokens + self._config.max_output_tokens
+            > self._config.context_window_tokens
+        ):
+            raise GenerationProviderError("generation_context_budget_exceeded")
+        return GenerationCostQuote(
+            provider=self.provider_name,
+            model=self._config.model,
+            maximum_input_tokens=maximum_input_tokens,
+            maximum_output_tokens=self._config.max_output_tokens,
+            input_usd_per_million_tokens=self._config.input_usd_per_million_tokens,
+            output_usd_per_million_tokens=self._config.output_usd_per_million_tokens,
+            pricing_revision=self._config.pricing_revision,
+        )
+
+    def generate_json(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.1,
+    ) -> GenerationResult:
+        result = self.generate_raw(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+        )
+        try:
+            parsed = json.loads(result.raw_content or "")
+        except json.JSONDecodeError:
+            raise GenerationProviderError(
+                "openai_compatible_output_not_valid_json"
+            ) from None
+        if not isinstance(parsed, dict):
+            raise GenerationProviderError(
+                "openai_compatible_output_not_json_object"
+            )
+        return GenerationResult(
+            content=parsed,
+            model=result.model,
+            usage=result.usage,
+            elapsed_seconds=result.elapsed_seconds,
+            request_id=result.request_id,
+            raw_content=result.raw_content,
+        )
+
+    def generate_raw(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.1,
+        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> GenerationResult:
+        if not isinstance(system_prompt, str) or not system_prompt.strip():
+            raise ValueError("empty_generation_system_prompt")
+        if not isinstance(user_prompt, str) or not user_prompt.strip():
+            raise ValueError("empty_generation_user_prompt")
+        if (
+            isinstance(temperature, bool)
+            or not isinstance(temperature, (int, float))
+            or not math.isfinite(temperature)
+            or not 0 <= temperature <= 2
+        ):
+            raise ValueError("invalid_generation_temperature")
+        if timeout_seconds is not None and (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("invalid_generation_timeout")
+        if deadline_monotonic is not None and (
+            isinstance(deadline_monotonic, bool)
+            or not isinstance(deadline_monotonic, (int, float))
+            or not math.isfinite(deadline_monotonic)
+        ):
+            raise ValueError("invalid_generation_deadline")
+        request_timeout = (
+            self._config.timeout_seconds
+            if timeout_seconds is None
+            else min(self._config.timeout_seconds, float(timeout_seconds))
+        )
+        now = time.monotonic()
+        request_deadline = (
+            now + request_timeout
+            if deadline_monotonic is None
+            else min(float(deadline_monotonic), now + request_timeout)
+        )
+        if now >= request_deadline:
+            raise GenerationProviderError(
+                "generation_deadline_exceeded", retryable=True
+            )
+        self.maximum_request_cost(
+            system_prompt=system_prompt, user_prompt=user_prompt
+        )
+        payload: dict[str, Any] = {
+            "model": self._config.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "max_tokens": self._config.max_output_tokens,
+            "temperature": temperature,
+            "stream": False,
+        }
+        if self._config.response_format_json_object:
+            payload["response_format"] = {"type": "json_object"}
+        request = Request(
+            self._endpoint,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self._config.api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        started = time.perf_counter()
+        try:
+            with _open_with_deadline(request, request_deadline) as response:
+                document = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            raise GenerationProviderError(
+                f"openai_compatible_http_{error.code}",
+                retryable=error.code in _RETRYABLE_HTTP_CODES,
+            ) from None
+        except URLError as error:
+            if isinstance(error.reason, _DNSResolverCapacityError):
+                raise GenerationProviderError(
+                    "generation_dns_resolver_capacity_exhausted",
+                    retryable=True,
+                ) from None
+            raise GenerationProviderError(
+                "openai_compatible_connection_or_timeout",
+                retryable=True,
+            ) from None
+        except (TimeoutError, OSError, IncompleteRead):
+            raise GenerationProviderError(
+                "openai_compatible_connection_or_timeout",
+                retryable=True,
+            ) from None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise GenerationProviderError(
+                "openai_compatible_invalid_json_response"
+            ) from None
+        elapsed = time.perf_counter() - started
+        if not isinstance(document, dict):
+            raise GenerationProviderError(
+                "openai_compatible_invalid_response_shape"
+            )
+        response_model = document.get("model")
+        if response_model != self._config.model:
+            raise GenerationProviderError("openai_compatible_model_mismatch")
+        choices = document.get("choices")
+        if (
+            not isinstance(choices, list)
+            or not choices
+            or not isinstance(choices[0], dict)
+        ):
+            raise GenerationProviderError(
+                "openai_compatible_missing_completion_choice"
+            )
+        message = choices[0].get("message")
+        if not isinstance(message, dict):
+            raise GenerationProviderError(
+                "openai_compatible_missing_completion_message"
+            )
+        content = message.get("content")
+        if not isinstance(content, str):
+            raise GenerationProviderError("openai_compatible_completion_not_text")
+        usage_document = document.get("usage")
+        if not isinstance(usage_document, dict):
+            raise GenerationProviderError("generation_usage_missing")
+        input_tokens = usage_document.get("prompt_tokens")
+        output_tokens = usage_document.get("completion_tokens")
+        if (
+            type(input_tokens) is not int
+            or input_tokens < 0
+            or type(output_tokens) is not int
+            or output_tokens < 0
+        ):
+            raise GenerationProviderError("generation_usage_invalid")
+        total_tokens = usage_document.get("total_tokens")
+        if total_tokens is not None and (
+            type(total_tokens) is not int
+            or total_tokens != input_tokens + output_tokens
+        ):
+            raise GenerationProviderError("generation_usage_inconsistent")
+        estimated_cost = (
+            Decimal(input_tokens) * self._config.input_usd_per_million_tokens
+            + Decimal(output_tokens) * self._config.output_usd_per_million_tokens
+        ) / Decimal(1_000_000)
+        request_id = document.get("id")
+        return GenerationResult(
+            content={},
+            model=response_model,
+            usage=GenerationUsage(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                estimated_cost_usd=estimated_cost,
+            ),
+            elapsed_seconds=elapsed,
+            request_id=request_id if isinstance(request_id, str) else None,
             raw_content=content,
         )
