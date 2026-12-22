@@ -348,7 +348,7 @@ def _writer_proposals(context: DecayWriterContext) -> list[object]:
             key="rw5-confidence-step-two",
             hypothesis_id=context.hypothesis_id,
             evidence_link_id=context.evidence_link_ids[1],
-            to_confidence="high",
+            to_confidence="low",
         ),
     ]
 

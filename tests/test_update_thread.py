@@ -188,6 +188,11 @@ def rw3_fixture(
                 )
             )
             session.execute(
+                delete(ConfidenceChange).where(
+                    ConfidenceChange.team_id == team_id
+                )
+            )
+            session.execute(
                 delete(EvidenceLink).where(EvidenceLink.team_id == team_id)
             )
             session.execute(
@@ -239,6 +244,8 @@ def _seed_hypothesis_and_link(
     hypothesis_id: UUID | None = None,
     evidence_id: UUID | None = None,
     created_at: datetime | None = None,
+    confidence: str = "low",
+    stance: str = "supports",
     signal_id: UUID | None = None,
     quote_start: int | None = None,
     quote_end: int | None = None,
@@ -254,7 +261,7 @@ def _seed_hypothesis_and_link(
                 thread_id=fixture.thread_id,
                 statement="Supply is increasing.",
                 status="active",
-                confidence="low",
+                confidence=confidence,
                 created_at=now,
                 last_touched_at=now,
             )
@@ -273,7 +280,7 @@ def _seed_hypothesis_and_link(
                 signal_id=signal_id if signal_id is not None else fixture.signal_id,
                 snapshot_ref=fixture.snapshot_ref,
                 snapshot_hash=fixture.snapshot_hash,
-                stance="supports",
+                stance=stance,
                 quote_text=_QUOTE,
                 quote_start=(
                     quote_start
@@ -5972,3 +5979,170 @@ def test_p2_13_14_snapshot_or_event_failure_leaves_no_context_event(
             )
             is None
         )
+
+
+@pytest.mark.parametrize(
+    ("initial_confidence", "stance", "to_confidence", "expected_reason"),
+    [
+        (
+            "low",
+            "challenges",
+            "moderate",
+            "challenges_evidence_cannot_raise_confidence",
+        ),
+        (
+            "moderate",
+            "supports",
+            "low",
+            "supports_evidence_cannot_lower_confidence",
+        ),
+    ],
+)
+def test_update_thread_rejects_confidence_change_with_wrong_evidence_polarity(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    initial_confidence: str,
+    stance: str,
+    to_confidence: str,
+    expected_reason: str,
+) -> None:
+    hypothesis_id, evidence_id = _seed_hypothesis_and_link(
+        session_factory,
+        rw3_fixture,
+        confidence=initial_confidence,
+        stance=stance,
+    )
+    with session_factory() as session:
+        revision_before = session.scalar(
+            select(Team.world_memory_revision).where(
+                Team.id == rw3_fixture.team_id
+            )
+        )
+    _, created = _create_task(session_factory, rw3_fixture)
+    provider = _FakeUpdateThreadProvider(
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "kind": "confidence_change",
+                        "key": "wrong-confidence-polarity",
+                        "hypothesis_id": str(hypothesis_id),
+                        "evidence_link_id": str(evidence_id),
+                        "to_confidence": to_confidence,
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        )
+    )
+
+    UpdateThreadWorker(session_factory, snapshot_store, provider).run(
+        created.task_id
+    )
+
+    assert provider.calls == 1
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        hypothesis = session.get(Hypothesis, hypothesis_id)
+        rejection = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_proposal_rejected",
+            )
+        )
+        failure = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "task_failed",
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert hypothesis is not None
+        assert hypothesis.confidence == initial_confidence
+        assert rejection is not None
+        assert rejection.payload["reason"] == expected_reason
+        assert failure is not None
+        assert failure.payload["failure_reason"] == (
+            "all_update_thread_proposals_rejected"
+        )
+        assert session.scalar(
+            select(ConfidenceChange.id).where(
+                ConfidenceChange.created_by_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(Team.world_memory_revision).where(
+                Team.id == rw3_fixture.team_id
+            )
+        ) == revision_before
+
+
+def test_model_marker_validator_rejects_tampered_confidence_polarity(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from core.world_memory import (
+        WorldMemoryError,
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    hypothesis_id, evidence_id = _seed_hypothesis_and_link(
+        session_factory, rw3_fixture, confidence="low", stance="supports"
+    )
+    _, created = _create_task(session_factory, rw3_fixture)
+    provider = _FakeUpdateThreadProvider(
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "kind": "confidence_change",
+                        "key": "valid-supporting-step",
+                        "hypothesis_id": str(hypothesis_id),
+                        "evidence_link_id": str(evidence_id),
+                        "to_confidence": "moderate",
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        )
+    )
+    UpdateThreadWorker(session_factory, snapshot_store, provider).run(
+        created.task_id
+    )
+
+    with session_factory.begin() as session:
+        session.connection().exec_driver_sql("SET LOCAL ROLE watch_owner")
+        session.connection().exec_driver_sql(
+            "ALTER TABLE public.evidence_links DISABLE TRIGGER USER"
+        )
+        session.execute(
+            update(EvidenceLink)
+            .where(EvidenceLink.id == evidence_id)
+            .values(stance="challenges")
+        )
+        session.connection().exec_driver_sql(
+            "ALTER TABLE public.evidence_links ENABLE TRIGGER USER"
+        )
+
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert task is not None and marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, task.attempt_count, snapshot_store
+        )
+        with pytest.raises(
+            WorldMemoryError,
+            match="update_thread_confidence_cause_invalid",
+        ):
+            validate_model_update_thread_marker(
+                session, task, envelope, marker, snapshot_store
+            )
