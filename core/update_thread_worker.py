@@ -262,10 +262,11 @@ def _resolve_model_proposals(
                 signal_id = UUID(source_id)
             except (TypeError, ValueError) as error:
                 raise ValueError("update_thread_evidence_source_invalid") from error
-            source = session.get(Signal, signal_id)
-            if source is None or source.domain != team.domain:
+            signal = session.get(Signal, signal_id)
+            if signal is None or signal.domain != team.domain:
                 raise ValueError("update_thread_evidence_source_invalid")
-            source_ref, source_hash = source.snapshot_ref, source.content_hash
+            source_ref = signal.snapshot_ref
+            source_hash = signal.content_hash
         elif source_kind == "outcome":
             source_id = proposal.get("outcome_id")
             if (
@@ -277,16 +278,16 @@ def _resolve_model_proposals(
                 outcome_id = UUID(source_id)
             except (TypeError, ValueError) as error:
                 raise ValueError("update_thread_evidence_source_invalid") from error
-            source = session.get(Outcome, outcome_id)
+            outcome = session.get(Outcome, outcome_id)
             if (
-                source is None
-                or source.team_id != task.team_id
-                or source.observation_snapshot_ref is None
-                or source.observation_hash is None
+                outcome is None
+                or outcome.team_id != task.team_id
+                or outcome.observation_snapshot_ref is None
+                or outcome.observation_hash is None
             ):
                 raise ValueError("update_thread_evidence_source_invalid")
-            source_ref = source.observation_snapshot_ref
-            source_hash = source.observation_hash
+            source_ref = outcome.observation_snapshot_ref
+            source_hash = outcome.observation_hash
         else:
             raise ValueError("update_thread_evidence_source_invalid")
         supplied_ref = proposal.get("snapshot_ref")
