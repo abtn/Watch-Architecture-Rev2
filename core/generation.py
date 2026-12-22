@@ -696,7 +696,10 @@ class OpenAICompatibleGenerationConfig:
             raise ValueError("empty_generation_model")
         if not isinstance(self.api_key, str) or not self.api_key.strip():
             raise ValueError("empty_generation_api_key")
-        if not isinstance(self.pricing_revision, str) or not self.pricing_revision.strip():
+        if (
+            not isinstance(self.pricing_revision, str)
+            or not self.pricing_revision.strip()
+        ):
             raise ValueError("invalid_generation_pricing_revision")
         for value in (
             self.input_usd_per_million_tokens,

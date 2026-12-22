@@ -122,6 +122,7 @@ class AuthorizedUpdateThreadRateCard:
             max_context_tokens=config.context_window_tokens,
         )
 
+
 class TaskGenerationCostService:
     """Reserve and settle one generation call per Task attempt.
 
@@ -498,9 +499,13 @@ class TaskGenerationCostService:
                 quote.provider == _UPDATE_THREAD_FAKE_PROVIDER
                 and quote.model == _UPDATE_THREAD_FAKE_MODEL
                 and quote.pricing_revision == _UPDATE_THREAD_FAKE_PRICING_REVISION
-                and quote.input_usd_per_million_tokens == _UPDATE_THREAD_FAKE_INPUT_RATE
-                and quote.output_usd_per_million_tokens == _UPDATE_THREAD_FAKE_OUTPUT_RATE
-                and 1 <= quote.maximum_output_tokens <= _UPDATE_THREAD_FAKE_MAX_OUTPUT_TOKENS
+                and quote.input_usd_per_million_tokens
+                == _UPDATE_THREAD_FAKE_INPUT_RATE
+                and quote.output_usd_per_million_tokens
+                == _UPDATE_THREAD_FAKE_OUTPUT_RATE
+                and 1
+                <= quote.maximum_output_tokens
+                <= _UPDATE_THREAD_FAKE_MAX_OUTPUT_TOKENS
             )
             live_card = next(
                 (

@@ -141,7 +141,6 @@ def validate_update_thread_policy(policy: TeamPolicy, team_id: UUID) -> None:
 
 
 
-
 def _valid_update_thread_budget(budget: object) -> bool:
     if not isinstance(budget, dict) or set(budget) != {
         "max_tool_calls",
@@ -149,10 +148,16 @@ def _valid_update_thread_budget(budget: object) -> bool:
         "deadline_seconds",
     }:
         return False
-    if type(budget.get("max_tool_calls")) is not int or budget["max_tool_calls"] != 0:
+    if (
+        type(budget.get("max_tool_calls")) is not int
+        or budget["max_tool_calls"] != 0
+    ):
         return False
     deadline = budget.get("deadline_seconds")
-    if type(deadline) is not int or not 1 <= deadline <= MAX_LIVE_DEADLINE_SECONDS:
+    if (
+        type(deadline) is not int
+        or not 1 <= deadline <= MAX_LIVE_DEADLINE_SECONDS
+    ):
         return False
     cost = budget.get("max_cost_usd")
     if type(cost) not in {int, float}:
@@ -161,9 +166,13 @@ def _valid_update_thread_budget(budget: object) -> bool:
         decimal_cost = Decimal(str(cost))
     except (InvalidOperation, ValueError):
         return False
-    return decimal_cost.is_finite() and Decimal("0") < decimal_cost <= Decimal(
-        str(MAX_LIVE_COST_USD)
+    return (
+        decimal_cost.is_finite()
+        and Decimal("0") < decimal_cost <= Decimal(
+            str(MAX_LIVE_COST_USD)
+        )
     )
+
 
 def validate_update_thread_task_request(
     session: Session, task: Task

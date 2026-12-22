@@ -954,7 +954,7 @@ def test_openai_compatible_config_rejects_unsafe_values(
         _openai_config(**overrides)
 
 
-def test_openai_compatible_from_environment_requires_explicit_provider_and_parses_boolean(
+def test_openai_compatible_environment_requires_provider_and_parses_boolean(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     env = {
@@ -1080,7 +1080,9 @@ def test_openai_compatible_provider_rejects_model_mismatch(
         "_open_with_deadline",
         lambda *_args, **_kwargs: nullcontext(FakeHTTPResponse(document)),
     )
-    with pytest.raises(GenerationProviderError, match="openai_compatible_model_mismatch"):
+    with pytest.raises(
+        GenerationProviderError, match="openai_compatible_model_mismatch"
+    ):
         OpenAICompatibleGenerationProvider(config).generate_raw(
             system_prompt="System.",
             user_prompt="User.",

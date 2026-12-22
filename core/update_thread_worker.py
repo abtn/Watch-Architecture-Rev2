@@ -182,7 +182,6 @@ def _parse_model_response(raw_completion: str) -> UpdateThreadModelResponse:
 
 
 
-
 def _find_unique_utf8_span(text: str, quote: str) -> tuple[int, int]:
     """Return the one unique quote span as UTF-8 byte offsets, including overlaps."""
     if not isinstance(text, str) or not isinstance(quote, str) or not quote:
@@ -215,11 +214,16 @@ def _resolve_model_proposals(
         object_pairs_hook=_unique_json_object,
         parse_constant=_reject_json_constant,
     )
-    if not isinstance(document, dict) or not isinstance(document.get("proposals"), list):
+    if not isinstance(document, dict) or not isinstance(
+        document.get("proposals"), list
+    ):
         raise ValueError("update_thread_model_output_invalid")
     team: Team | None = None
     for proposal in document["proposals"]:
-        if not isinstance(proposal, dict) or proposal.get("kind") != "evidence_link_add":
+        if (
+            not isinstance(proposal, dict)
+            or proposal.get("kind") != "evidence_link_add"
+        ):
             continue
         hypothesis_raw = proposal.get("hypothesis_id")
         if not isinstance(hypothesis_raw, str):
@@ -230,10 +234,17 @@ def _resolve_model_proposals(
             raise ValueError("update_thread_evidence_hypothesis_invalid") from error
         if str(hypothesis_id) != hypothesis_raw:
             raise ValueError("update_thread_evidence_hypothesis_invalid")
-        if proposal.get("quote_start") is not None or proposal.get("quote_end") is not None:
+        if (
+            proposal.get("quote_start") is not None
+            or proposal.get("quote_end") is not None
+        ):
             continue
         quote = proposal.get("quote_text")
-        if not isinstance(quote, str) or not quote.strip() or not 60 <= len(quote) <= 300:
+        if (
+            not isinstance(quote, str)
+            or not quote.strip()
+            or not 60 <= len(quote) <= 300
+        ):
             raise ValueError("update_thread_quote_length_invalid")
         if team is None:
             team = session.get(Team, task.team_id)
@@ -242,7 +253,10 @@ def _resolve_model_proposals(
         source_kind = proposal.get("source_kind")
         if source_kind == "signal":
             source_id = proposal.get("signal_id")
-            if proposal.get("outcome_id") is not None or not isinstance(source_id, str):
+            if (
+                proposal.get("outcome_id") is not None
+                or not isinstance(source_id, str)
+            ):
                 raise ValueError("update_thread_evidence_source_invalid")
             try:
                 signal_id = UUID(source_id)
@@ -254,7 +268,10 @@ def _resolve_model_proposals(
             source_ref, source_hash = source.snapshot_ref, source.content_hash
         elif source_kind == "outcome":
             source_id = proposal.get("outcome_id")
-            if proposal.get("signal_id") is not None or not isinstance(source_id, str):
+            if (
+                proposal.get("signal_id") is not None
+                or not isinstance(source_id, str)
+            ):
                 raise ValueError("update_thread_evidence_source_invalid")
             try:
                 outcome_id = UUID(source_id)
