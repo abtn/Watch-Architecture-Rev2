@@ -1571,6 +1571,445 @@ class UpdateThreadContextAssembler:
 
         raise UpdateThreadContextError("update_thread_source_kind_invalid")
 
+
+    def _prior_context_v2(
+        self,
+        *,
+        session: Session,
+        task: Task,
+        request: UpdateThreadTaskEnvelope,
+        attempt: int,
+        event: Event,
+        payload: dict[str, Any],
+        document: Any,
+        request_event_id: UUID | None,
+    ) -> AssembledUpdateThreadContext:
+        manifest = payload.get("manifest")
+        expected_document_keys = {
+            "schema_version",
+            "task",
+            "team",
+            "thread",
+            "policy",
+            "hypotheses",
+            "evidence_links",
+            "confidence_changes",
+            "incoming_signals",
+            "team_experience",
+            "source_snapshots",
+            "manifest",
+        }
+        expected_manifest_keys = {
+            "schema_version",
+            "task_id",
+            "team_id",
+            "thread_id",
+            "attempt",
+            "policy_version",
+            "request_event_id",
+            "assembled_at",
+            "hypothesis_ids",
+            "evidence_link_ids",
+            "source_snapshot_refs",
+            "source_snapshot_hashes",
+            "evidence_characters",
+            "total_evidence_link_count",
+            "evidence_links_truncated",
+            "confidence_change_ids",
+            "total_confidence_change_count",
+            "confidence_changes_truncated",
+            "incoming_signal_ids",
+            "incoming_signal_hashes",
+            "incoming_signal_characters",
+            "total_incoming_signal_count",
+            "incoming_signals_truncated",
+            "team_experience_chunk_ids",
+            "team_experience_item_ids",
+            "team_experience_query_hash",
+            "team_experience_truncated",
+        }
+
+        def uuid_text(value: Any) -> bool:
+            if not isinstance(value, str):
+                return False
+            try:
+                return str(UUID(value)) == value
+            except ValueError:
+                return False
+
+        def hash_text(value: Any) -> bool:
+            return isinstance(value, str) and bool(
+                re.fullmatch(r"sha256:[0-9a-f]{64}", value)
+            )
+
+        def timestamp_text(value: Any) -> bool:
+            return isinstance(value, str) and bool(value)
+
+        def string_list(value: Any, *, ids: bool = False) -> bool:
+            return isinstance(value, list) and all(
+                uuid_text(item) if ids else isinstance(item, str)
+                for item in value
+            )
+
+        try:
+            manifest_matches = (
+                isinstance(document, dict)
+                and isinstance(document.get("manifest"), dict)
+                and isinstance(manifest, dict)
+                and _canonical_json(document["manifest"]) == _canonical_json(manifest)
+            )
+        except (TypeError, ValueError):
+            manifest_matches = False
+
+        if (
+            not isinstance(document, dict)
+            or set(document) != expected_document_keys
+            or document.get("schema_version") != CONTEXT_SCHEMA_VERSION_V2
+            or not isinstance(manifest, dict)
+            or set(manifest) != expected_manifest_keys
+            or not manifest_matches
+            or not isinstance(payload.get("snapshot_ref"), str)
+            or not isinstance(payload.get("content_hash"), str)
+            or not hash_text(payload.get("content_hash"))
+            or request_event_id is None
+        ):
+            raise UpdateThreadContextError("update_thread_context_manifest_corrupt")
+
+        task_doc = document["task"]
+        team_doc = document["team"]
+        thread_doc = document["thread"]
+        policy_doc = document["policy"]
+        hypotheses = document["hypotheses"]
+        evidence_links = document["evidence_links"]
+        confidence_changes = document["confidence_changes"]
+        incoming_signals = document["incoming_signals"]
+        team_experience = document["team_experience"]
+        source_snapshots = document["source_snapshots"]
+
+        if (
+            not isinstance(task_doc, dict)
+            or set(task_doc) != {
+                "id", "type", "team_id", "thread_id", "attempt", "policy_version"
+            }
+            or task_doc.get("id") != str(task.id)
+            or task_doc.get("type") != task.task_type
+            or task_doc.get("team_id") != str(task.team_id)
+            or task_doc.get("thread_id") != str(request.thread_id)
+            or not _is_exact_int(task_doc.get("attempt"))
+            or task_doc.get("attempt") != attempt
+            or not _is_exact_int(task_doc.get("policy_version"))
+            or task_doc.get("policy_version") != task.policy_version
+            or not isinstance(team_doc, dict)
+            or set(team_doc) != {"id", "domain"}
+            or team_doc.get("id") != str(task.team_id)
+            or not isinstance(team_doc.get("domain"), str)
+            or not isinstance(thread_doc, dict)
+            or set(thread_doc) != {
+                "id", "domain", "title", "status", "created_at", "last_updated_at"
+            }
+            or thread_doc.get("id") != str(request.thread_id)
+            or not all(
+                isinstance(thread_doc.get(key), str)
+                for key in ("domain", "title", "status")
+            )
+            or not timestamp_text(thread_doc.get("created_at"))
+            or not timestamp_text(thread_doc.get("last_updated_at"))
+            or not isinstance(policy_doc, dict)
+            or set(policy_doc) != {"version", "schema_version", "rules"}
+            or not _is_exact_int(policy_doc.get("version"))
+            or policy_doc.get("version") != task.policy_version
+            or not _is_exact_int(policy_doc.get("schema_version"))
+            or not isinstance(policy_doc.get("rules"), dict)
+        ):
+            raise UpdateThreadContextError("update_thread_context_manifest_corrupt")
+
+        if (
+            not isinstance(hypotheses, list)
+            or len(hypotheses) > V2_MAX_HYPOTHESES
+            or not isinstance(evidence_links, list)
+            or len(evidence_links) > V2_MAX_EVIDENCE_LINKS
+            or not isinstance(confidence_changes, list)
+            or len(confidence_changes) > V2_MAX_CONFIDENCE_CHANGES
+            or not isinstance(incoming_signals, list)
+            or len(incoming_signals) > V2_MAX_INCOMING_SIGNALS
+            or not isinstance(team_experience, list)
+            or len(team_experience) > V2_MAX_TEAM_EXPERIENCE_PASSAGES
+            or not isinstance(source_snapshots, list)
+        ):
+            raise UpdateThreadContextError("update_thread_context_manifest_corrupt")
+
+        for item in hypotheses:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {
+                    "id", "statement", "status", "confidence",
+                    "created_at", "last_touched_at"
+                }
+                or not uuid_text(item.get("id"))
+                or not isinstance(item.get("statement"), str)
+                or not item["statement"]
+                or item.get("status") != "active"
+                or item.get("confidence") not in {"low", "moderate", "high"}
+                or not timestamp_text(item.get("created_at"))
+                or not timestamp_text(item.get("last_touched_at"))
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_context_manifest_corrupt"
+                )
+
+        for item in evidence_links:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {
+                    "id", "hypothesis_id", "source_kind", "signal_id",
+                    "outcome_id", "stance", "snapshot_ref", "snapshot_hash",
+                    "quote_text", "quote_start", "quote_end", "created_at"
+                }
+                or not uuid_text(item.get("id"))
+                or not uuid_text(item.get("hypothesis_id"))
+                or item.get("source_kind") not in {"signal", "outcome"}
+                or (
+                    item.get("signal_id") is not None
+                    and not uuid_text(item.get("signal_id"))
+                )
+                or (
+                    item.get("outcome_id") is not None
+                    and not uuid_text(item.get("outcome_id"))
+                )
+                or item.get("stance") not in {"supports", "challenges", "mentions"}
+                or not isinstance(item.get("snapshot_ref"), str)
+                or not hash_text(item.get("snapshot_hash"))
+                or (
+                    item.get("quote_text") is None
+                    and (
+                        item.get("quote_start") is not None
+                        or item.get("quote_end") is not None
+                    )
+                )
+                or (
+                    item.get("quote_text") is not None
+                    and (
+                        not isinstance(item.get("quote_text"), str)
+                        or not item.get("quote_text")
+                        or not _is_exact_int(item.get("quote_start"))
+                        or not _is_exact_int(item.get("quote_end"))
+                        or item["quote_start"] < 0
+                        or item["quote_end"] <= item["quote_start"]
+                    )
+                )
+                or not timestamp_text(item.get("created_at"))
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_context_manifest_corrupt"
+                )
+
+        for item in confidence_changes:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {
+                    "id", "hypothesis_id", "from_confidence", "to_confidence",
+                    "cause_kind", "evidence_link_id", "team_revision",
+                    "transition_ordinal", "created_at"
+                }
+                or not uuid_text(item.get("id"))
+                or not uuid_text(item.get("hypothesis_id"))
+                or item.get("from_confidence") not in {"low", "moderate", "high"}
+                or item.get("to_confidence") not in {"low", "moderate", "high"}
+                or item.get("cause_kind") not in {"evidence", "decay"}
+                or (
+                    item.get("evidence_link_id") is not None
+                    and not uuid_text(item.get("evidence_link_id"))
+                )
+                or not _is_exact_int(item.get("team_revision"))
+                or item["team_revision"] < 0
+                or (
+                    item.get("transition_ordinal") is not None
+                    and (
+                        not _is_exact_int(item.get("transition_ordinal"))
+                        or item["transition_ordinal"] < 1
+                    )
+                )
+                or not timestamp_text(item.get("created_at"))
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_context_manifest_corrupt"
+                )
+
+        signal_character_total = 0
+        for item in incoming_signals:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {
+                    "signal_id", "origin_url", "source_type", "fetched_at",
+                    "snapshot_ref", "snapshot_hash", "text", "truncated",
+                    "total_characters", "included_characters", "selection_source"
+                }
+                or not uuid_text(item.get("signal_id"))
+                or not isinstance(item.get("origin_url"), str)
+                or not isinstance(item.get("source_type"), str)
+                or not timestamp_text(item.get("fetched_at"))
+                or not isinstance(item.get("snapshot_ref"), str)
+                or not hash_text(item.get("snapshot_hash"))
+                or not isinstance(item.get("text"), str)
+                or type(item.get("truncated")) is not bool
+                or not _is_exact_int(item.get("total_characters"))
+                or item["total_characters"] < 0
+                or not _is_exact_int(item.get("included_characters"))
+                or item["included_characters"] != len(item["text"])
+                or item["included_characters"] > item["total_characters"]
+                or item.get("selection_source") not in {"request", "triage_matched"}
+                or item["truncated"]
+                != (item["included_characters"] < item["total_characters"])
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_context_manifest_corrupt"
+                )
+            signal_character_total += item["included_characters"]
+        if signal_character_total > V2_MAX_TOTAL_SIGNAL_CHARACTERS:
+            raise UpdateThreadContextError("update_thread_context_manifest_corrupt")
+
+        experience_character_total = 0
+        for item in team_experience:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {
+                    "knowledge_item_id", "knowledge_item_version", "content_hash",
+                    "origin_learning_change_id", "current_learning_change_id",
+                    "content_hash_scheme", "chunk_id", "chunk_index", "chunk_hash",
+                    "text", "score"
+                }
+                or not uuid_text(item.get("knowledge_item_id"))
+                or not _is_exact_int(item.get("knowledge_item_version"))
+                or item["knowledge_item_version"] < 1
+                or not hash_text(item.get("content_hash"))
+                or not uuid_text(item.get("origin_learning_change_id"))
+                or not uuid_text(item.get("current_learning_change_id"))
+                or not isinstance(item.get("content_hash_scheme"), str)
+                or not uuid_text(item.get("chunk_id"))
+                or not _is_exact_int(item.get("chunk_index"))
+                or item["chunk_index"] < 0
+                or not hash_text(item.get("chunk_hash"))
+                or not isinstance(item.get("text"), str)
+                or not item["text"]
+                or isinstance(item.get("score"), bool)
+                or not isinstance(item.get("score"), (int, float))
+                or not math.isfinite(item["score"])
+                or item["score"] < 0
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_context_manifest_corrupt"
+                )
+            experience_character_total += len(item["text"])
+        if experience_character_total > V2_MAX_TEAM_EXPERIENCE_CHARACTERS:
+            raise UpdateThreadContextError("update_thread_context_manifest_corrupt")
+
+        for item in source_snapshots:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {"snapshot_ref", "snapshot_hash"}
+                or not isinstance(item.get("snapshot_ref"), str)
+                or not hash_text(item.get("snapshot_hash"))
+            ):
+                raise UpdateThreadContextError(
+                    "update_thread_context_manifest_corrupt"
+                )
+
+        evidence_characters = sum(
+            len(item["quote_text"])
+            for item in evidence_links if item["quote_text"] is not None
+        )
+        source_refs = [item["snapshot_ref"] for item in source_snapshots]
+        source_hashes = {
+            item["snapshot_ref"]: item["snapshot_hash"] for item in source_snapshots
+        }
+        evidence_ids = [item["id"] for item in evidence_links]
+        confidence_ids = [item["id"] for item in confidence_changes]
+        signal_ids = [item["signal_id"] for item in incoming_signals]
+        experience_chunk_ids = [item["chunk_id"] for item in team_experience]
+        experience_item_ids = sorted({
+            item["knowledge_item_id"] for item in team_experience
+        })
+
+        if (
+            not _is_exact_int(manifest.get("schema_version"))
+            or manifest["schema_version"] != CONTEXT_SCHEMA_VERSION_V2
+            or manifest.get("task_id") != str(task.id)
+            or manifest.get("team_id") != str(task.team_id)
+            or manifest.get("thread_id") != str(request.thread_id)
+            or not _is_exact_int(manifest.get("attempt"))
+            or manifest["attempt"] != attempt
+            or not _is_exact_int(manifest.get("policy_version"))
+            or manifest["policy_version"] != task.policy_version
+            or manifest.get("request_event_id") != str(request_event_id)
+            or not timestamp_text(manifest.get("assembled_at"))
+            or not string_list(manifest.get("hypothesis_ids"), ids=True)
+            or manifest["hypothesis_ids"]
+            != [item["id"] for item in hypotheses]
+            or not string_list(manifest.get("evidence_link_ids"), ids=True)
+            or manifest["evidence_link_ids"] != evidence_ids
+            or not string_list(manifest.get("source_snapshot_refs"))
+            or manifest["source_snapshot_refs"] != sorted(source_refs)
+            or not isinstance(manifest.get("source_snapshot_hashes"), dict)
+            or manifest["source_snapshot_hashes"] != source_hashes
+            or not _is_exact_int(manifest.get("evidence_characters"))
+            or manifest["evidence_characters"] != evidence_characters
+            or evidence_characters > V2_MAX_EVIDENCE_CHARACTERS
+            or not _is_exact_int(manifest.get("total_evidence_link_count"))
+            or manifest["total_evidence_link_count"] < len(evidence_links)
+            or type(manifest.get("evidence_links_truncated")) is not bool
+            or manifest["evidence_links_truncated"]
+            != (len(evidence_links) < manifest["total_evidence_link_count"])
+            or not string_list(manifest.get("confidence_change_ids"), ids=True)
+            or manifest["confidence_change_ids"] != confidence_ids
+            or not _is_exact_int(manifest.get("total_confidence_change_count"))
+            or manifest["total_confidence_change_count"] < len(confidence_changes)
+            or type(manifest.get("confidence_changes_truncated")) is not bool
+            or manifest["confidence_changes_truncated"]
+            != (len(confidence_changes) < manifest["total_confidence_change_count"])
+            or not string_list(manifest.get("incoming_signal_ids"), ids=True)
+            or manifest["incoming_signal_ids"] != signal_ids
+            or not isinstance(manifest.get("incoming_signal_hashes"), dict)
+            or manifest["incoming_signal_hashes"]
+            != {
+                item["signal_id"]: item["snapshot_hash"]
+                for item in incoming_signals
+            }
+            or not isinstance(manifest.get("incoming_signal_characters"), list)
+            or manifest["incoming_signal_characters"]
+            != [item["included_characters"] for item in incoming_signals]
+            or not _is_exact_int(manifest.get("total_incoming_signal_count"))
+            or manifest["total_incoming_signal_count"] < len(incoming_signals)
+            or type(manifest.get("incoming_signals_truncated")) is not bool
+            or (
+                len(incoming_signals) < manifest["total_incoming_signal_count"]
+                and not manifest["incoming_signals_truncated"]
+            )
+            or not string_list(manifest.get("team_experience_chunk_ids"), ids=True)
+            or manifest["team_experience_chunk_ids"] != experience_chunk_ids
+            or not string_list(manifest.get("team_experience_item_ids"), ids=True)
+            or manifest["team_experience_item_ids"] != experience_item_ids
+            or (
+                manifest.get("team_experience_query_hash") is not None
+                and not hash_text(manifest.get("team_experience_query_hash"))
+            )
+            or type(manifest.get("team_experience_truncated")) is not bool
+        ):
+            raise UpdateThreadContextError("update_thread_context_manifest_corrupt")
+
+        return AssembledUpdateThreadContext(
+            task_id=task.id,
+            team_id=task.team_id,
+            thread_id=request.thread_id,
+            attempt=attempt,
+            snapshot_ref=payload["snapshot_ref"],
+            content_hash=payload["content_hash"],
+            event_id=event.id,
+            manifest=manifest,
+            document=document,
+            replayed=True,
+        )
+
+    def _prior_context(
     def _prior_context(
         self,
         session: Session,
@@ -1656,6 +2095,27 @@ class UpdateThreadContextAssembler:
                 Event.type == REQUEST_EVENT_TYPE,
             )
         )
+        if isinstance(document, dict):
+            document_version = document.get("schema_version")
+            if document_version == CONTEXT_SCHEMA_VERSION_V2:
+                return self._prior_context_v2(
+                    session=session,
+                    task=task,
+                    request=request,
+                    attempt=attempt,
+                    event=event,
+                    payload=payload,
+                    document=document,
+                    request_event_id=request_event_id,
+                )
+            if document_version != CONTEXT_SCHEMA_VERSION:
+                raise UpdateThreadContextError(
+                    "update_thread_context_manifest_corrupt"
+                )
+        else:
+            raise UpdateThreadContextError(
+                "update_thread_context_manifest_corrupt"
+            )
         task_document = (
             document.get("task") if isinstance(document, dict) else None
         )
