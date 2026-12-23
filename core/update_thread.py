@@ -56,6 +56,8 @@ class UpdateThreadTaskRequest:
 
     thread_id: UUID
     idempotency_key: UUID
+    signal_id: UUID | None = None
+    budget: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class UpdateThreadTaskEnvelope:
     requested_by_operator_id: str
     idempotency_key_hash: str
     request_fingerprint: str
+    signal_id: UUID | None = None
 
 
 def task_id_for_request(team_id: UUID, idempotency_key: UUID) -> UUID:
@@ -103,13 +106,15 @@ def build_request_event_payload(
     policy_version: int,
     requested_by_operator_id: str,
     idempotency_key: UUID,
+    signal_id: UUID | None = None,
 ) -> dict[str, object]:
     """Build the exact versioned request Event; never persist the raw key."""
     idempotency_key_hash = (
         "sha256:" + hashlib.sha256(str(idempotency_key).encode("ascii")).hexdigest()
     )
+    schema_version = 1 if signal_id is None else 2
     payload: dict[str, object] = {
-        "schema_version": 1,
+        "schema_version": schema_version,
         "task_id": str(task_id),
         "team_id": str(team_id),
         "thread_id": str(thread_id),
@@ -117,8 +122,14 @@ def build_request_event_payload(
         "requested_by_operator_id": requested_by_operator_id,
         "idempotency_key_hash": idempotency_key_hash,
     }
+    if signal_id is not None:
+        payload["signal_id"] = str(signal_id)
     fingerprint_basis = {
-        "domain": "watch.rw3.update-thread-request.v1",
+        "domain": (
+            "watch.rw3.update-thread-request.v1"
+            if signal_id is None
+            else "watch.rw3.update-thread-request.v2"
+        ),
         **payload,
     }
     payload["request_fingerprint"] = _sha256_json(fingerprint_basis)
@@ -174,6 +185,9 @@ def _valid_update_thread_budget(budget: object) -> bool:
     )
 
 
+valid_update_thread_budget = _valid_update_thread_budget
+
+
 def validate_update_thread_task_request(
     session: Session, task: Task
 ) -> UpdateThreadTaskEnvelope:
@@ -210,7 +224,7 @@ def validate_update_thread_task_request(
         raise UpdateThreadTaskError("update_thread_request_event_invalid")
 
     payload = events[0].payload
-    expected_keys = {
+    v1_keys = {
         "schema_version",
         "task_id",
         "team_id",
@@ -220,11 +234,19 @@ def validate_update_thread_task_request(
         "idempotency_key_hash",
         "request_fingerprint",
     }
+    v2_keys = v1_keys | {"signal_id"}
+    schema_version = payload.get("schema_version")
+    if schema_version == 1 and type(schema_version) is int:
+        expected_keys = v1_keys
+        fingerprint_domain = "watch.rw3.update-thread-request.v1"
+    elif schema_version == 2 and type(schema_version) is int:
+        expected_keys = v2_keys
+        fingerprint_domain = "watch.rw3.update-thread-request.v2"
+    else:
+        raise UpdateThreadTaskError("update_thread_request_event_invalid")
+
     if (
         set(payload) != expected_keys
-        or isinstance(payload.get("schema_version"), bool)
-        or not isinstance(payload.get("schema_version"), int)
-        or payload.get("schema_version") != 1
         or payload.get("task_id") != str(task.id)
         or payload.get("team_id") != str(task.team_id)
         or isinstance(payload.get("policy_version"), bool)
@@ -240,6 +262,19 @@ def validate_update_thread_task_request(
         or not _HASH_PATTERN.fullmatch(payload["request_fingerprint"])
     ):
         raise UpdateThreadTaskError("update_thread_request_event_invalid")
+
+    signal_id: UUID | None = None
+    if schema_version == 2:
+        if not isinstance(payload.get("signal_id"), str):
+            raise UpdateThreadTaskError("update_thread_request_event_invalid")
+        try:
+            signal_id = UUID(payload["signal_id"])
+        except (TypeError, ValueError) as error:
+            raise UpdateThreadTaskError(
+                "update_thread_request_event_invalid"
+            ) from error
+        if str(signal_id) != payload["signal_id"]:
+            raise UpdateThreadTaskError("update_thread_request_event_invalid")
 
     try:
         thread_id = UUID(payload["thread_id"])
@@ -261,8 +296,12 @@ def validate_update_thread_task_request(
         raise UpdateThreadTaskError("update_thread_request_thread_invalid")
 
     fingerprint_basis = {
-        "domain": "watch.rw3.update-thread-request.v1",
-        **{key: payload[key] for key in expected_keys if key != "request_fingerprint"},
+        "domain": fingerprint_domain,
+        **{
+            key: payload[key]
+            for key in expected_keys
+            if key != "request_fingerprint"
+        },
     }
     if _sha256_json(fingerprint_basis) != payload["request_fingerprint"]:
         raise UpdateThreadTaskError("update_thread_request_fingerprint_invalid")
@@ -275,6 +314,7 @@ def validate_update_thread_task_request(
         requested_by_operator_id=payload["requested_by_operator_id"],
         idempotency_key_hash=payload["idempotency_key_hash"],
         request_fingerprint=payload["request_fingerprint"],
+        signal_id=signal_id,
     )
 
 
