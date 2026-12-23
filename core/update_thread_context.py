@@ -433,11 +433,16 @@ class UpdateThreadContextAssembler:
         str | None,
         bool,
     ]:
+        session_factory = self._session_factory
+        if session_factory is None:
+            raise UpdateThreadContextError(
+                "update_thread_context_session_factory_required"
+            )
         retriever = self._team_experience_retriever
         if retriever is None:
             return None, (), None, False
 
-        with self._session_factory() as session:
+        with session_factory() as session:
             task = session.scalar(select(Task).where(Task.id == task_id))
             if (
                 task is None
