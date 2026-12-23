@@ -893,8 +893,18 @@ class UpdateThreadContextAssembler:
             source_text, _ = cached
             quote = link.quote_text
             if (
-                (quote is None and (link.quote_start is not None or link.quote_end is not None))
-                or (quote is not None and (link.quote_start is None or link.quote_end is None))
+                (
+                    quote is None
+                    and (
+                        link.quote_start is not None or link.quote_end is not None
+                    )
+                )
+                or (
+                    quote is not None
+                    and (
+                        link.quote_start is None or link.quote_end is None
+                    )
+                )
             ):
                 raise UpdateThreadContextError(
                     "update_thread_evidence_quote_shape_invalid"
@@ -2029,7 +2039,6 @@ class UpdateThreadContextAssembler:
             replayed=True,
         )
 
-    def _prior_context(
     def _prior_context(
         self,
         session: Session,

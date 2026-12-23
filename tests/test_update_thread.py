@@ -15,10 +15,10 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingSpace
 from core.knowledge_index import TeamExperienceIndexer
-from sqlalchemy.orm import Session, sessionmaker
 
 import core.update_thread_worker as worker_module
 from core.generation import (
@@ -43,10 +43,10 @@ from core.models import (
     Signal,
     SignalDisposition,
     Task,
-    TeamExperienceChunk,
-    TeamExperienceIndexState,
     TaskGenerationCharge,
     Team,
+    TeamExperienceChunk,
+    TeamExperienceIndexState,
     TeamPolicy,
     Thread,
 )
@@ -7144,7 +7144,9 @@ def test_p1b_v2_request_signal_budget_replay_and_live_worker_context(
             )
             assert envelope.task_id == created.task_id
             assert envelope.proposals[0].quote_start == signal_text.index(quote)
-            assert envelope.proposals[0].quote_end == signal_text.index(quote) + len(quote)
+            assert envelope.proposals[0].quote_end == (
+                signal_text.index(quote) + len(quote)
+            )
     finally:
         with session_factory.begin() as session:
             session.execute(
