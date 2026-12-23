@@ -263,6 +263,7 @@ def _seed_probe_rows(
                 rules={},
             )
         )
+        session.flush()
         session.add(
             Task(
                 id=source_task_id,
