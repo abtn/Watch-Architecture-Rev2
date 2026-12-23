@@ -6487,6 +6487,7 @@ def test_openai_update_thread_non_ascii_quote_uses_character_offsets_across_turn
     ).assemble(turn2_created.task_id, 1)
     assert turn2_context.thread_id == rw3_fixture.thread_id
 
+
 @pytest.mark.parametrize(
     ("snapshot_text", "expected_reason"),
     [

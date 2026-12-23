@@ -77,7 +77,7 @@ Allowed proposal schemas (include only the listed fields):
    source_kind="signal" with only signal_id, OR source_kind="outcome" with only
    outcome_id; stance="supports"|"challenges"|"mentions"; quote_text containing
    one exact, verbatim, unique 1-300 character excerpt from that source snapshot.
-   Omit quote_start and quote_end; Watch resolves the unique UTF-8 byte span.
+   Omit quote_start and quote_end; Watch resolves the unique character span.
    snapshot_ref and snapshot_hash may be included only when copied together
    from the matching source in Context.
 3. confidence_change: kind="confidence_change", key, hypothesis_id,

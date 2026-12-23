@@ -2370,7 +2370,7 @@ class WorldMemoryCommitService:
                         proposal.quote_text,
                         proposal.quote_start,
                         proposal.quote_end,
-                        )
+                    )
                 except WorldMemoryError as error:
                     rejected[proposal.key] = error.reason
                     continue
