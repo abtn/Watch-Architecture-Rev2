@@ -555,13 +555,13 @@ def _verify_runtime_privileges(cursor: psycopg.Cursor[Any]) -> None:
             """
             SELECT has_column_privilege(
                        'watch_runtime',
-                       format('%%I.%%I', 'public', %s),
+                       format('%%I.%%I', 'public', %s::text),
                        %s,
                        'INSERT'
                    ),
                    has_column_privilege(
                        'watch_runtime',
-                       format('%%I.%%I', 'public', %s),
+                       format('%%I.%%I', 'public', %s::text),
                        %s,
                        'UPDATE'
                    )
@@ -588,12 +588,12 @@ def _verify_runtime_privileges(cursor: psycopg.Cursor[Any]) -> None:
                 """
                 SELECT has_table_privilege(
                            'watch_runtime',
-                           format('%%I.%%I', 'public', %s),
+                           format('%%I.%%I', 'public', %s::text),
                            'UPDATE'
                        ),
                        has_any_column_privilege(
                            'watch_runtime',
-                           format('%%I.%%I', 'public', %s),
+                           format('%%I.%%I', 'public', %s::text),
                            'UPDATE'
                        )
                 """,
