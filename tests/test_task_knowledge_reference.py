@@ -116,7 +116,7 @@ def test_migration_round_trip_single_head_and_read_only_role_grants(
         database_engine.url.render_as_string(hide_password=False),
     )
     assert ScriptDirectory.from_config(config).get_heads() == [
-        "0028_rw4_ku_claim_attribution"
+        "0029_f1_runtime_lock_helpers"
     ]
 
     with database_engine.begin() as connection:

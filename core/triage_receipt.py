@@ -592,6 +592,9 @@ def _lock_signal(session: Session, signal_id: UUID) -> Signal:
             "SELECT * FROM watch_test_locks.lock_signal_mode(:id, :lock_mode)"
         ),
         params={"id": signal_id, "lock_mode": RowLockMode.SHARE.value},
+        runtime_lock_sql=(
+            "SELECT * FROM watch_runtime_locks.lock_signal_mode(:id, :lock_mode)"
+        ),
     )
     if signal is None:
         raise _corrupt("triage_consulted_signal_missing")

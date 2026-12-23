@@ -549,6 +549,9 @@ class PlanService:
                 "SELECT * FROM watch_test_locks.lock_event(:id, :exclusive)"
             ),
             params={"id": event_id, "exclusive": exclusive},
+            runtime_lock_sql=(
+                "SELECT * FROM watch_runtime_locks.lock_event(:id, :exclusive)"
+            ),
         )
         proposal = StrategyService.reconstruct_in_session(session, event_id)
         if event is None:
