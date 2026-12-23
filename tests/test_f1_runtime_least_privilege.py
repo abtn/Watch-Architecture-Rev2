@@ -22,7 +22,13 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
-from core.generation import GenerationCostQuote, GenerationResult, GenerationUsage
+from core.generation import (
+    INPUT_USD_PER_MILLION_TOKENS,
+    OUTPUT_USD_PER_MILLION_TOKENS,
+    GenerationCostQuote,
+    GenerationResult,
+    GenerationUsage,
+)
 from core.knowledge_index import SignalIndexer
 from core.models import (
     ConfidenceChange,
@@ -85,7 +91,7 @@ class _F1EmbeddingProvider:
 
 class _F1UpdateThreadProvider:
     provider_name = "watch_test_fake"
-    model = "watch-f1-update-thread-fake"
+    model = "watch-rw3-update-thread-fake"
 
     def __init__(self) -> None:
         self.calls = 0
@@ -103,9 +109,9 @@ class _F1UpdateThreadProvider:
             model=self.model,
             maximum_input_tokens=input_tokens,
             maximum_output_tokens=128,
-            input_usd_per_million_tokens=Decimal("0.152"),
-            output_usd_per_million_tokens=Decimal("0.287"),
-            pricing_revision="watch-f1-fake-price-v1",
+            input_usd_per_million_tokens=INPUT_USD_PER_MILLION_TOKENS,
+            output_usd_per_million_tokens=OUTPUT_USD_PER_MILLION_TOKENS,
+            pricing_revision="watch-rw3-update-thread-fake-v1",
         )
 
     def generate_raw(
