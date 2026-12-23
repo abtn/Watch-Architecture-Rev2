@@ -555,10 +555,15 @@ class TaskContextAssembler:
             .limit(1)
         )
         if lock:
-            # The Team is mutable and uses its bounded UPDATE grant. Immutable
-            # TeamPolicy uses the owner-controlled lock capability instead.
+            # Preserve the established Team → Objective → TeamPolicy lock
+            # order. Team and Objective have bounded UPDATE grants; immutable
+            # TeamPolicy is locked through the owner-controlled capability.
             team_query = team_query.with_for_update()
             objective_query = objective_query.with_for_update(read=True)
+
+        team = session.scalar(team_query)
+        objective = session.scalar(objective_query)
+        if lock:
             policy = scalar_with_lock(
                 session,
                 policy_query,
@@ -576,9 +581,6 @@ class TaskContextAssembler:
             )
         else:
             policy = session.scalar(policy_query)
-
-        team = session.scalar(team_query)
-        objective = session.scalar(objective_query)
         if team is None or team.status != "active" or not team.domain.strip():
             raise TaskContextError("team_not_active")
         if (
