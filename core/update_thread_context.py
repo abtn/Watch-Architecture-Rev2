@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -604,10 +605,16 @@ class UpdateThreadContextAssembler:
                     raise UpdateThreadContextError(
                         "update_thread_target_not_available"
                     )
-                try:
-                    policy = load_pinned_policy(
-                        session, task.team_id, task.policy_version
+                policy = session.scalar(
+                    select(TeamPolicy).where(
+                        TeamPolicy.team_id == task.team_id,
+                        TeamPolicy.version == task.policy_version,
                     )
+                )
+                if policy is None:
+                    raise UpdateThreadContextError("update_thread_policy_missing")
+                try:
+                    validate_update_thread_policy(policy, task.team_id)
                 except UpdateThreadTaskError as error:
                     raise UpdateThreadContextError(error.reason) from error
                 prior = self._prior_context(session, task, request, attempt)
@@ -1931,8 +1938,7 @@ class UpdateThreadContextAssembler:
         })
 
         if (
-            not _is_exact_int(manifest.get("schema_version"))
-            or manifest["schema_version"] != CONTEXT_SCHEMA_VERSION_V2
+            manifest.get("schema_version") != CONTEXT_SCHEMA_VERSION_V2
             or manifest.get("task_id") != str(task.id)
             or manifest.get("team_id") != str(task.team_id)
             or manifest.get("thread_id") != str(request.thread_id)
