@@ -665,11 +665,9 @@ def _provision(
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT current_user, current_database(),
-                           rolsuper
-                    FROM pg_roles
-                    JOIN (SELECT current_user AS role_name) AS current_role
-                      ON pg_roles.rolname = current_role.role_name
+                    SELECT current_user, current_database(), rol.rolsuper
+                    FROM pg_roles AS rol
+                    WHERE rol.rolname = current_user
                     """
                 )
                 current_user, database_name, is_superuser = cursor.fetchone()
