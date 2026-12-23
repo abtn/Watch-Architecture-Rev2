@@ -7054,8 +7054,15 @@ def test_p1b_v2_request_signal_budget_replay_and_live_worker_context(
             session_factory, rw3_fixture
         )
         _admit_fixture_task(session_factory, created.task_id)
+        with pytest.raises(
+            UpdateThreadContextError,
+            match="update_thread_context_v1_disallows_signal_id",
+        ):
+            UpdateThreadContextAssembler(
+                session_factory, snapshot_store, context_version="v1"
+            ).assemble(created.task_id, 1)
         context_assembler = UpdateThreadContextAssembler(
-            session_factory, snapshot_store, context_version="v2"
+            session_factory, snapshot_store
         )
         raw_completion = _evidence_response(hypothesis_id, signal_id, quote)
         provider = _OpenAIUpdateThreadProvider(raw_completion)
@@ -7729,3 +7736,133 @@ def test_p1b_v2_validates_canonical_team_experience_and_skips_retrieval_on_repla
             )
         )
         session.execute(delete(Task).where(Task.id.in_(task_ids)))
+
+
+def test_p1b_v2_rejects_cross_team_team_experience_projection(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    foreign = TeamExperienceEnv(
+        session_factory=session_factory,
+        snapshot_store=snapshot_store,
+    )
+    foreign.create()
+    item_id = foreign.add_accepted_item()
+    TeamExperienceIndexer(
+        session_factory, FakeEmbeddingProvider()
+    ).index_knowledge_item(item_id)
+    try:
+        with session_factory() as session:
+            chunk = session.scalar(
+                select(TeamExperienceChunk).where(
+                    TeamExperienceChunk.knowledge_item_id == item_id
+                )
+            )
+            assert chunk is not None
+            passage = SimpleNamespace(
+                signal_id=None,
+                source_url=None,
+                source_type=None,
+                snapshot_ref=None,
+                content_hash=chunk.item_content_hash,
+                chunk_id=chunk.id,
+                chunk_index=chunk.chunk_index,
+                text=chunk.chunk_text,
+                chunk_hash=chunk.chunk_hash,
+                score=0.85,
+                lexical_rank=1,
+                vector_rank=1,
+                embedding_space_key=chunk.embedding_space_key,
+                embedding_provider=chunk.embedding_provider,
+                embedding_model=chunk.embedding_model,
+                embedding_revision=chunk.embedding_revision,
+                embedding_configuration=chunk.embedding_configuration,
+                embedding_dimensions=chunk.embedding_dimensions,
+                truncated=False,
+                logical_core="team_experience",
+                knowledge_item_id=chunk.knowledge_item_id,
+                knowledge_item_version=chunk.item_version,
+                origin_learning_change_id=chunk.origin_learning_change_id,
+                current_learning_change_id=chunk.current_learning_change_id,
+                content_hash_scheme=chunk.content_hash_scheme,
+            )
+
+        class ForeignRetriever:
+            def retrieve(self, team_id: UUID, query: str):
+                return (passage,)
+
+        _, created = _create_task(session_factory, rw3_fixture)
+        _admit_fixture_task(session_factory, created.task_id)
+        with pytest.raises(
+            UpdateThreadContextError,
+            match="team_experience_item_not_current_or_eligible",
+        ):
+            UpdateThreadContextAssembler(
+                session_factory,
+                snapshot_store,
+                context_version="v2",
+                team_experience_retriever=ForeignRetriever(),
+            ).assemble(created.task_id, 1)
+        with session_factory() as session:
+            assert session.scalar(
+                select(Event.id).where(
+                    Event.task_id == created.task_id,
+                    Event.type == CONTEXT_EVENT_TYPE,
+                )
+            ) is None
+    finally:
+        with session_factory.begin() as session:
+            item_ids = list(foreign.item_ids)
+            task_ids = list(foreign.task_ids)
+            session.execute(
+                delete(TeamExperienceChunk).where(
+                    TeamExperienceChunk.team_id == foreign.team_id
+                )
+            )
+            session.execute(
+                delete(TeamExperienceIndexState).where(
+                    TeamExperienceIndexState.team_id == foreign.team_id
+                )
+            )
+            session.execute(
+                delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
+            )
+            session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
+            session.execute(
+                delete(KnowledgeItem).where(
+                    KnowledgeItem.id.in_(item_ids)
+                )
+            )
+            session.execute(
+                delete(LearningChange).where(
+                    LearningChange.id.in_(foreign.learning_change_ids)
+                )
+            )
+            session.execute(delete(Task).where(Task.id.in_(task_ids)))
+            session.execute(
+                delete(TeamPolicy).where(TeamPolicy.team_id == foreign.team_id)
+            )
+            session.execute(delete(Team).where(Team.id == foreign.team_id))
+
+
+def test_p1b_operator_boundary_rejects_invalid_request_budget(
+    session_factory: sessionmaker[Session],
+    rw3_fixture: Fixture,
+) -> None:
+    request = UpdateThreadTaskRequest(
+        thread_id=rw3_fixture.thread_id,
+        idempotency_key=uuid4(),
+        budget={
+            "max_tool_calls": 1,
+            "max_cost_usd": 0.05,
+            "deadline_seconds": 120,
+        },
+    )
+    with pytest.raises(
+        OperatorApplicationError,
+        match="invalid_update_thread_budget",
+    ):
+        OperatorApplicationAdapter(session_factory).create_update_thread_task(
+            _principal(rw3_fixture.team_id), request
+        )
