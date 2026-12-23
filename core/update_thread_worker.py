@@ -243,11 +243,15 @@ def _build_output_diagnostic(
         }
     if isinstance(error, ValidationError):
         errors = error.errors(include_url=False, include_input=False)
-        first = errors[0] if errors else {}
-        loc_tuple = first.get("loc", ())
+        first = errors[0] if errors else None
+        loc_tuple = first.get("loc", ()) if first is not None else ()
         if not isinstance(loc_tuple, (tuple, list)):
             loc_tuple = ()
-        err_type = str(first.get("type", "validation_error"))[:64]
+        err_type = (
+            str(first.get("type", "validation_error"))[:64]
+            if first is not None
+            else "validation_error"
+        )
         loc_text = ".".join(str(part) for part in loc_tuple)
         proposal_index = (
             loc_tuple[1]
