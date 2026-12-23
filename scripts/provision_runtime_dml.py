@@ -431,6 +431,43 @@ def _grant_runtime_dml(cursor: psycopg.Cursor[Any]) -> None:
     )
 
 
+def _revoke_trigger_function_execute(
+    cursor: psycopg.Cursor[Any],
+) -> None:
+    """Remove default PUBLIC execution from trigger-only functions."""
+    cursor.execute(
+        """
+        DO $block$
+        DECLARE
+            trigger_function record;
+        BEGIN
+            FOR trigger_function IN
+                SELECT
+                    n.nspname AS schema_name,
+                    p.proname AS function_name,
+                    pg_get_function_identity_arguments(p.oid) AS identity_arguments
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public'
+                  AND p.prorettype IN (
+                      'pg_catalog.trigger'::regtype,
+                      'pg_catalog.event_trigger'::regtype
+                  )
+            LOOP
+                EXECUTE format(
+                    'REVOKE EXECUTE ON FUNCTION %I.%I(%s) '
+                    'FROM PUBLIC, watch_runtime',
+                    trigger_function.schema_name,
+                    trigger_function.function_name,
+                    trigger_function.identity_arguments
+                );
+            END LOOP;
+        END;
+        $block$
+        """
+    )
+
+
 def _verify_runtime_privileges(cursor: psycopg.Cursor[Any]) -> None:
     cursor.execute(
         """
@@ -708,6 +745,7 @@ def _provision(
 
                 _verify_runtime_lock_helpers(cursor)
                 _grant_runtime_dml(cursor)
+                _revoke_trigger_function_execute(cursor)
                 _verify_runtime_privileges(cursor)
             connection.commit()
     except RuntimeDmlProvisionError:
