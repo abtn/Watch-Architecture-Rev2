@@ -82,8 +82,8 @@ from core.update_thread import (
     validate_update_thread_task_request,
 )
 from core.update_thread_context import (
-    AssembledUpdateThreadContext,
     CONTEXT_EVENT_TYPE,
+    AssembledUpdateThreadContext,
     UpdateThreadContextAssembler,
     UpdateThreadContextError,
 )
