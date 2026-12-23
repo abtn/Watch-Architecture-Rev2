@@ -70,7 +70,9 @@ def _sanitize_diagnostic_token(
     if not isinstance(value, str):
         return None
     normalized = " ".join(value.split())
-    printable = "".join(character for character in normalized if character.isprintable())
+    printable = "".join(
+        character for character in normalized if character.isprintable()
+    )
     normalized = " ".join(printable.split())
     if not normalized:
         return None
