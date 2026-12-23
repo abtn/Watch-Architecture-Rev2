@@ -691,7 +691,7 @@ def _provision(
         or not url.database
     ):
         raise RuntimeDmlProvisionError("named_postgresql_database_required")
-    if url.database == "watch" and not allow_persistent_watch:
+    if url.database.casefold() == "watch" and not allow_persistent_watch:
         raise RuntimeDmlProvisionError("persistent_watch_database_refused")
 
     connection_url = url.set(drivername="postgresql").render_as_string(

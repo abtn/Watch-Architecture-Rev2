@@ -87,6 +87,7 @@ from core.update_thread_context import (
     UpdateThreadContextError,
 )
 from core.update_thread_worker import (
+    OUTPUT_REJECTED_EVENT_TYPE,
     PROPOSALS_EVENT_TYPE,
     RECEIPT_EVENT_TYPE,
     UpdateThreadProposalPersistencePending,
@@ -6711,6 +6712,290 @@ def test_openai_update_thread_rejects_missing_or_ambiguous_quote_without_writes(
                 EvidenceLink.originating_task_id == task_id
             )
         ) is None
+
+
+
+def _run_output_rejected_worker(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    task_id: UUID,
+    raw_completion: str,
+) -> UpdateThreadWorkerError:
+    provider = _OpenAIUpdateThreadProvider(raw_completion)
+    cost_service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        UpdateThreadWorker(
+            session_factory,
+            snapshot_store,
+            provider,
+            cost_service=cost_service,
+        ).run(task_id)
+    return caught.value
+
+
+def _single_output_rejected_event(
+    session_factory: sessionmaker[Session], task_id: UUID
+) -> Event:
+    with session_factory() as session:
+        events = list(
+            session.scalars(
+                select(Event).where(
+                    Event.task_id == task_id,
+                    Event.type == OUTPUT_REJECTED_EVENT_TYPE,
+                )
+            )
+        )
+        assert len(events) == 1
+        return events[0]
+
+
+def test_update_thread_output_rejection_records_missing_quote_diagnostic(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    raw_quote = "RAW_QUOTE_MUST_NOT_ENTER_DIAGNOSTIC_EVENT_84721"
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, _, _ = _seed_live_snapshot_and_hypothesis(
+        session_factory,
+        snapshot_store,
+        rw3_fixture,
+        b"This snapshot does not contain the requested exact quotation.",
+    )
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "hypothesis_create",
+                    "key": "baseline",
+                    "hypothesis_id": str(uuid4()),
+                    "statement": "A bounded baseline hypothesis.",
+                    "confidence": "low",
+                },
+                {
+                    "kind": "evidence_link_add",
+                    "key": "missing-span",
+                    "hypothesis_id": str(hypothesis_id),
+                    "source_kind": "signal",
+                    "signal_id": str(rw3_fixture.signal_id),
+                    "stance": "supports",
+                    "quote_text": raw_quote,
+                },
+            ]
+        },
+        separators=(",", ":"),
+    )
+
+    error = _run_output_rejected_worker(
+        session_factory, snapshot_store, task_id, raw_completion
+    )
+
+    assert error.reason == "update_thread_model_output_invalid"
+    assert error.diagnostic == {
+        "category": "update_thread_quote_not_found",
+        "proposal_index": 1,
+        "proposal_key": "missing-span",
+        "detail": "match_count=0",
+    }
+    event = _single_output_rejected_event(session_factory, task_id)
+    assert set(event.payload) == {
+        "schema_version",
+        "task_id",
+        "team_id",
+        "thread_id",
+        "attempt",
+        "receipt_event_id",
+        "reason",
+        "category",
+        "proposal_index",
+        "proposal_key",
+        "detail",
+    }
+    assert event.payload["schema_version"] == 1
+    assert event.payload["task_id"] == str(task_id)
+    assert event.payload["team_id"] == str(rw3_fixture.team_id)
+    assert event.payload["thread_id"] == str(rw3_fixture.thread_id)
+    assert event.payload["attempt"] == 1
+    assert event.payload["reason"] == "update_thread_model_output_invalid"
+    assert event.payload["category"] == "update_thread_quote_not_found"
+    assert event.payload["proposal_index"] == 1
+    assert event.payload["proposal_key"] == "missing-span"
+    assert event.payload["detail"] == "match_count=0"
+    assert raw_quote not in repr(event.payload)
+    with session_factory() as session:
+        receipt = session.scalar(
+            select(Event).where(
+                Event.id == UUID(event.payload["receipt_event_id"]),
+                Event.task_id == task_id,
+                Event.type == RECEIPT_EVENT_TYPE,
+            )
+        )
+        assert receipt is not None
+
+
+def test_update_thread_output_rejection_records_ambiguous_quote_diagnostic(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    raw_quote = "ambiguous exact evidence quotation"
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, _, _ = _seed_live_snapshot_and_hypothesis(
+        session_factory,
+        snapshot_store,
+        rw3_fixture,
+        (raw_quote + " and again " + raw_quote).encode("utf-8"),
+    )
+    raw_completion = _evidence_response(
+        hypothesis_id, rw3_fixture.signal_id, raw_quote
+    )
+    raw_document = json.loads(raw_completion)
+    raw_document["proposals"][0]["key"] = "ambiguous-span"
+    raw_completion = json.dumps(raw_document, separators=(",", ":"))
+
+    error = _run_output_rejected_worker(
+        session_factory, snapshot_store, task_id, raw_completion
+    )
+
+    assert error.reason == "update_thread_model_output_invalid"
+    assert error.diagnostic == {
+        "category": "update_thread_quote_ambiguous",
+        "proposal_index": 0,
+        "proposal_key": "ambiguous-span",
+        "detail": "match_count>=2",
+    }
+    event = _single_output_rejected_event(session_factory, task_id)
+    assert event.payload["category"] == "update_thread_quote_ambiguous"
+    assert event.payload["proposal_index"] == 0
+    assert event.payload["proposal_key"] == "ambiguous-span"
+    assert event.payload["detail"] == "match_count>=2"
+    assert raw_quote not in repr(event.payload)
+
+
+def test_update_thread_output_rejection_rejects_nine_proposals_before_snapshot_read(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, _, _ = _seed_live_snapshot_and_hypothesis(
+        session_factory,
+        snapshot_store,
+        rw3_fixture,
+        (_QUOTE + " appears here once.").encode("utf-8"),
+    )
+    read_count = 0
+    original_read = snapshot_store.read
+
+    def counted_read(snapshot_ref: str) -> bytes:
+        nonlocal read_count
+        read_count += 1
+        return original_read(snapshot_ref)
+
+    monkeypatch.setattr(snapshot_store, "read", counted_read)
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "evidence_link_add",
+                    "key": f"too-many-{index}",
+                    "hypothesis_id": str(hypothesis_id),
+                    "source_kind": "signal",
+                    "signal_id": str(rw3_fixture.signal_id),
+                    "stance": "supports",
+                    "quote_text": _QUOTE,
+                }
+                for index in range(9)
+            ]
+        },
+        separators=(",", ":"),
+    )
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        assert task is not None
+        with pytest.raises(worker_module._ModelOutputValidationError) as caught:
+            worker_module._resolve_model_proposals(
+                raw_completion, session, task, snapshot_store
+            )
+
+    assert caught.value.category == "update_thread_too_many_proposals"
+    assert caught.value.detail == "count=9;max=8"
+    assert read_count == 0
+
+
+def test_update_thread_output_rejection_records_content_free_pydantic_diagnostic(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "evidence_link_add",
+                    "key": "bad-stance",
+                    "hypothesis_id": str(uuid4()),
+                    "source_kind": "signal",
+                    "signal_id": str(rw3_fixture.signal_id),
+                    "stance": "unknown",
+                    "quote_text": None,
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+
+    error = _run_output_rejected_worker(
+        session_factory, snapshot_store, task_id, raw_completion
+    )
+
+    assert error.reason == "update_thread_model_output_invalid"
+    assert error.diagnostic is not None
+    assert error.diagnostic["category"] == "pydantic_validation_error"
+    assert error.diagnostic["proposal_index"] == 0
+    assert error.diagnostic["proposal_key"] == "bad-stance"
+    assert isinstance(error.diagnostic["detail"], str)
+    assert "proposals.0.stance" in error.diagnostic["detail"]
+    assert "unknown" not in error.diagnostic["detail"]
+    event = _single_output_rejected_event(session_factory, task_id)
+    assert event.payload["category"] == "pydantic_validation_error"
+    assert event.payload["proposal_index"] == 0
+    assert event.payload["proposal_key"] == "bad-stance"
+    assert "proposals.0.stance" in str(event.payload["detail"])
+    assert "unknown" not in repr(event.payload)
+
+
+def test_update_thread_output_rejection_records_malformed_json_diagnostic(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    raw_completion = '{"proposals": []} trailing prose'
+
+    error = _run_output_rejected_worker(
+        session_factory, snapshot_store, task_id, raw_completion
+    )
+
+    assert error.reason == "update_thread_model_output_invalid"
+    assert error.diagnostic is not None
+    assert error.diagnostic["category"] == "json_decode_error"
+    assert error.diagnostic["proposal_index"] is None
+    assert error.diagnostic["proposal_key"] is None
+    assert isinstance(error.diagnostic["detail"], str)
+    assert error.diagnostic["detail"].startswith("line=1;col=")
+    event = _single_output_rejected_event(session_factory, task_id)
+    assert event.payload["category"] == "json_decode_error"
+    assert event.payload["proposal_index"] is None
+    assert event.payload["proposal_key"] is None
+    assert isinstance(event.payload["detail"], str)
+    assert event.payload["detail"].startswith("line=1;col=")
+
 
 
 def test_quote_resolver_does_not_overwrite_explicit_offsets(
