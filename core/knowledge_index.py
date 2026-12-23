@@ -14,7 +14,6 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, load_only, sessionmaker
 
 from core.database_locking import RowLockMode, scalar_with_lock
-
 from core.embeddings import EmbeddingBatch, EmbeddingProvider, EmbeddingSpace
 from core.learning_history import (
     KNOWLEDGE_CONTENT_HASH_SCHEME,
@@ -226,7 +225,8 @@ class SignalIndexer:
                 ),
                 params={"id": signal_id, "lock_mode": RowLockMode.UPDATE.value},
                 runtime_lock_sql=(
-                    "SELECT * FROM watch_runtime_locks.lock_signal_mode(:id, :lock_mode)"
+                    "SELECT * FROM watch_runtime_locks."
+                    "lock_signal_mode(:id, :lock_mode)"
                 ),
             )
             if current_signal is None:

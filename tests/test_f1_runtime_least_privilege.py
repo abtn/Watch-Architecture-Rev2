@@ -158,7 +158,11 @@ def _assert_sqlstate(
             )
 
 
-def _wait_for_blocker(admin_engine, waiter_pid: int, timeout_seconds: float = 8.0) -> bool:
+def _wait_for_blocker(
+    admin_engine,
+    waiter_pid: int,
+    timeout_seconds: float = 8.0,
+) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         with admin_engine.connect() as connection:

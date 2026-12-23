@@ -520,7 +520,14 @@ def _verify_runtime_privileges(cursor: psycopg.Cursor[Any]) -> None:
         """
     )
     table_rows = cursor.fetchall()
-    for table_name, table_insert, table_update, table_delete, truncate, trigger in table_rows:
+    for (
+        table_name,
+        table_insert,
+        table_update,
+        table_delete,
+        truncate,
+        trigger,
+    ) in table_rows:
         if table_insert or table_update or truncate or trigger:
             raise RuntimeDmlProvisionError(
                 f"table_level_privilege_invalid:{table_name}"
@@ -676,7 +683,11 @@ def _provision(
                     SELECT
                       EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'watch_owner'),
                       EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'watch_runtime'),
-                      EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'watch_runtime_locks'),
+                      EXISTS (
+                          SELECT 1
+                          FROM pg_namespace
+                          WHERE nspname = 'watch_runtime_locks'
+                      ),
                       (
                         SELECT n.nspowner = owner.oid
                         FROM pg_namespace AS n
@@ -686,7 +697,12 @@ def _provision(
                       )
                     """
                 )
-                owner_exists, runtime_exists, schema_exists, schema_owned = cursor.fetchone()
+                (
+                    owner_exists,
+                    runtime_exists,
+                    schema_exists,
+                    schema_owned,
+                ) = cursor.fetchone()
                 if not owner_exists or not runtime_exists:
                     raise RuntimeDmlProvisionError("required_runtime_roles_missing")
                 if not schema_exists or not schema_owned:
