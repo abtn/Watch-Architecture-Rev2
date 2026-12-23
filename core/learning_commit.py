@@ -12,6 +12,7 @@ import uuid
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import RowLockMode, scalar_with_lock
 from core.experience_distiller import (
     ExperienceDistiller,
     ExperienceDistillerError,
@@ -345,12 +346,23 @@ class LearningCommitService:
             if team is None or team.status != "active":
                 raise LearningCommitError("team_not_active")
 
-            current_policy = session.scalar(
+            current_policy = scalar_with_lock(
+                session,
                 select(TeamPolicy)
                 .where(TeamPolicy.team_id == team.id)
                 .order_by(TeamPolicy.version.desc())
-                .limit(1)
-                .with_for_update(read=True)
+                .limit(1),
+                model=TeamPolicy,
+                lock_mode=RowLockMode.SHARE,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
+                params={"team_id": team.id, "version": 0},
+                runtime_lock_sql=(
+                    "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
             )
             if current_policy is None or current_policy.version != task.policy_version:
                 raise LearningCommitError("approval_task_policy_is_stale")

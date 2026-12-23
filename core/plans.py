@@ -523,6 +523,10 @@ class PlanService:
                 ":team_id, :version, false)"
             ),
             params={"team_id": task.team_id, "version": task.policy_version},
+            runtime_lock_sql=(
+                "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
         )
         if policy is None:
             raise ValueError("team_policy_missing")
@@ -549,6 +553,9 @@ class PlanService:
                 "SELECT * FROM watch_test_locks.lock_event(:id, :exclusive)"
             ),
             params={"id": event_id, "exclusive": exclusive},
+            runtime_lock_sql=(
+                "SELECT * FROM watch_runtime_locks.lock_event(:id, :exclusive)"
+            ),
         )
         proposal = StrategyService.reconstruct_in_session(session, event_id)
         if event is None:

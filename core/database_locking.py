@@ -16,6 +16,7 @@ from core.models import Hypothesis, Task, Team, Thread
 
 _ModelT = TypeVar("_ModelT")
 _TEST_LOCK_HELPERS_INFO_KEY = "watch_test_lock_helpers"
+_RUNTIME_LOCK_HELPERS_INFO_KEY = "watch_runtime_lock_helpers"
 _LOCK_REGISTRY_INFO_KEY = "watch_canonical_row_lock_registry"
 
 
@@ -47,6 +48,7 @@ def scalar_with_lock(
     lock_mode: RowLockMode,
     test_lock_sql: str | None = None,
     params: Mapping[str, Any] | None = None,
+    runtime_lock_sql: str | None = None,
 ) -> _ModelT | None:
     """Load one row under an explicit lock and refresh ORM identity-map state.
 
@@ -67,6 +69,17 @@ def scalar_with_lock(
         )
         return session.scalar(locked_statement, dict(params or {}))
 
+    if (
+        session.info.get(_RUNTIME_LOCK_HELPERS_INFO_KEY)
+        and runtime_lock_sql is not None
+    ):
+        locked_statement = (
+            select(model)
+            .from_statement(text(runtime_lock_sql))
+            .execution_options(populate_existing=True)
+        )
+        return session.scalar(locked_statement, dict(params or {}))
+
     return session.scalar(
         statement.with_for_update(read=read, key_share=key_share).execution_options(
             populate_existing=True
@@ -82,6 +95,7 @@ def scalars_with_lock(
     lock_mode: RowLockMode,
     test_lock_sql: str | None = None,
     params: Mapping[str, Any] | None = None,
+    runtime_lock_sql: str | None = None,
 ) -> ScalarResult[_ModelT]:
     """Load a row set under an explicit lock mode and refresh ORM state."""
     read, key_share = _for_update_options(lock_mode)
@@ -93,6 +107,17 @@ def scalars_with_lock(
         locked_statement = (
             select(model)
             .from_statement(text(test_lock_sql))
+            .execution_options(populate_existing=True)
+        )
+        return session.scalars(locked_statement, dict(params or {}))
+
+    if (
+        session.info.get(_RUNTIME_LOCK_HELPERS_INFO_KEY)
+        and runtime_lock_sql is not None
+    ):
+        locked_statement = (
+            select(model)
+            .from_statement(text(runtime_lock_sql))
             .execution_options(populate_existing=True)
         )
         return session.scalars(locked_statement, dict(params or {}))
@@ -112,6 +137,7 @@ def scalar_for_update(
     read: bool = False,
     test_lock_sql: str | None = None,
     params: Mapping[str, Any] | None = None,
+    runtime_lock_sql: str | None = None,
 ) -> _ModelT | None:
     """Backward-compatible Boolean wrapper for existing callers."""
     return scalar_with_lock(
@@ -121,6 +147,7 @@ def scalar_for_update(
         lock_mode=RowLockMode.SHARE if read else RowLockMode.UPDATE,
         test_lock_sql=test_lock_sql,
         params=params,
+        runtime_lock_sql=runtime_lock_sql,
     )
 
 
@@ -132,6 +159,7 @@ def scalars_for_update(
     read: bool = False,
     test_lock_sql: str | None = None,
     params: Mapping[str, Any] | None = None,
+    runtime_lock_sql: str | None = None,
 ) -> ScalarResult[_ModelT]:
     """Backward-compatible Boolean wrapper for existing callers."""
     return scalars_with_lock(
@@ -141,6 +169,7 @@ def scalars_for_update(
         lock_mode=RowLockMode.SHARE if read else RowLockMode.UPDATE,
         test_lock_sql=test_lock_sql,
         params=params,
+        runtime_lock_sql=runtime_lock_sql,
     )
 
 

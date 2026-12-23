@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, load_only, sessionmaker
 
+from core.database_locking import RowLockMode, scalar_with_lock
 from core.embeddings import EmbeddingBatch, EmbeddingProvider, EmbeddingSpace
 from core.learning_history import (
     KNOWLEDGE_CONTENT_HASH_SCHEME,
@@ -214,10 +215,19 @@ class SignalIndexer:
         # Canonical state and the derived projection use separate transactions. The
         # Signal is locked/rechecked before the old projection is replaced atomically.
         with self._session_factory.begin() as session:
-            current_signal = session.scalar(
-                select(Signal)
-                .where(Signal.id == signal_id)
-                .with_for_update()
+            current_signal = scalar_with_lock(
+                session,
+                select(Signal).where(Signal.id == signal_id),
+                model=Signal,
+                lock_mode=RowLockMode.UPDATE,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_signal_mode(:id, :lock_mode)"
+                ),
+                params={"id": signal_id, "lock_mode": RowLockMode.UPDATE.value},
+                runtime_lock_sql=(
+                    "SELECT * FROM watch_runtime_locks."
+                    "lock_signal_mode(:id, :lock_mode)"
+                ),
             )
             if current_signal is None:
                 raise KnowledgeIndexError("signal_disappeared_during_indexing")

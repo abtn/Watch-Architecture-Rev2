@@ -335,6 +335,10 @@ def load_pinned_policy(
             ":team_id, :version, false)"
         ),
         params={"team_id": team_id, "version": policy_version},
+        runtime_lock_sql=(
+            "SELECT * FROM watch_runtime_locks.lock_team_policy("
+            ":team_id, :version, false)"
+        ),
     )
     if policy is None:
         raise UpdateThreadTaskError("update_thread_policy_missing")

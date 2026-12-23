@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import RowLockMode, scalar_with_lock
 from core.embeddings import EmbeddingSpace
 from core.knowledge_index import (
     CHUNK_MAX_CHARACTERS,
@@ -554,16 +555,32 @@ class TaskContextAssembler:
             .limit(1)
         )
         if lock:
-            # FOR UPDATE conflicts with the FK key-share lock used by a new
-            # TeamPolicy row, preventing a newer policy from being published
-            # between the current-policy check and the Context manifest commit.
+            # Preserve the established Team → Objective → TeamPolicy lock
+            # order. Team and Objective have bounded UPDATE grants; immutable
+            # TeamPolicy is locked through the owner-controlled capability.
             team_query = team_query.with_for_update()
             objective_query = objective_query.with_for_update(read=True)
-            policy_query = policy_query.with_for_update(read=True)
 
         team = session.scalar(team_query)
         objective = session.scalar(objective_query)
-        policy = session.scalar(policy_query)
+        if lock:
+            policy = scalar_with_lock(
+                session,
+                policy_query,
+                model=TeamPolicy,
+                lock_mode=RowLockMode.SHARE,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
+                params={"team_id": task.team_id, "version": 0},
+                runtime_lock_sql=(
+                    "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
+            )
+        else:
+            policy = session.scalar(policy_query)
         if team is None or team.status != "active" or not team.domain.strip():
             raise TaskContextError("team_not_active")
         if (

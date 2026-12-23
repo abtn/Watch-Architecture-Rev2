@@ -384,12 +384,23 @@ class OperatorApplicationAdapter:
                     replayed=True,
                 )
 
-            policy = session.scalar(
+            policy = scalar_with_lock(
+                session,
                 select(TeamPolicy)
                 .where(TeamPolicy.team_id == team_id)
                 .order_by(TeamPolicy.version.desc())
-                .limit(1)
-                .with_for_update(read=True)
+                .limit(1),
+                model=TeamPolicy,
+                lock_mode=RowLockMode.SHARE,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
+                params={"team_id": team_id, "version": 0},
+                runtime_lock_sql=(
+                    "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
             )
             if policy is None:
                 raise OperatorApplicationError("team_policy_missing")
@@ -653,12 +664,23 @@ class OperatorApplicationAdapter:
 
             # TeamPolicy has immutable versioned rows and no active-version
             # pointer; the latest version is the current policy pin.
-            policy = session.scalar(
+            policy = scalar_with_lock(
+                session,
                 select(TeamPolicy)
                 .where(TeamPolicy.team_id == team_id)
                 .order_by(TeamPolicy.version.desc())
-                .limit(1)
-                .with_for_update(read=True)
+                .limit(1),
+                model=TeamPolicy,
+                lock_mode=RowLockMode.SHARE,
+                test_lock_sql=(
+                    "SELECT * FROM watch_test_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
+                params={"team_id": team_id, "version": 0},
+                runtime_lock_sql=(
+                    "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                    ":team_id, :version, true)"
+                ),
             )
             if policy is None:
                 raise OperatorApplicationError("team_policy_missing")
@@ -867,6 +889,10 @@ class OperatorApplicationAdapter:
                         ":team_id, :version, true)"
                     ),
                     params={"team_id": team_id, "version": 0},
+                    runtime_lock_sql=(
+                        "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                        ":team_id, :version, true)"
+                    ),
                 )
                 if policy is None:
                     raise OperatorApplicationError("team_policy_missing")
