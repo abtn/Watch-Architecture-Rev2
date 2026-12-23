@@ -130,7 +130,7 @@ class UpdateThreadContextAssembler:
         context_version: Literal["v1", "v2"] | None = None,
         team_experience_retriever: KnowledgeRetriever | None = None,
     ) -> None:
-        if context_version not in {None, "v1", "v2"}:
+        if context_version is not None and context_version not in ("v1", "v2"):
             raise UpdateThreadContextError("update_thread_context_version_invalid")
         if context_version == "v1" and team_experience_retriever is not None:
             raise UpdateThreadContextError(
@@ -510,6 +510,20 @@ class UpdateThreadContextAssembler:
                 not isinstance(passage.text, str)
                 or not passage.text
                 or len(passage.text) > CHUNK_MAX_CHARACTERS
+                or type(passage.chunk_index) is not int
+                or passage.chunk_index < 0
+                or type(passage.truncated) is not bool
+                or not isinstance(passage.chunk_hash, str)
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", passage.chunk_hash)
+                or not isinstance(passage.content_hash, str)
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", passage.content_hash)
+                or not isinstance(passage.knowledge_item_id, UUID)
+                or type(passage.knowledge_item_version) is not int
+                or passage.knowledge_item_version < 1
+                or not isinstance(passage.origin_learning_change_id, UUID)
+                or not isinstance(passage.current_learning_change_id, UUID)
+                or not isinstance(passage.content_hash_scheme, str)
+                or not passage.content_hash_scheme
                 or isinstance(passage.score, bool)
                 or not isinstance(passage.score, (int, float))
                 or not math.isfinite(passage.score)

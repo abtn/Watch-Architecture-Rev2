@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 
 from core.embeddings import EmbeddingSpace
+from core.knowledge_index import TeamExperienceIndexer
 from sqlalchemy.orm import Session, sessionmaker
 
 import core.update_thread_worker as worker_module
@@ -36,10 +37,14 @@ from core.models import (
     Event,
     EvidenceLink,
     Hypothesis,
+    KnowledgeItem,
+    LearningChange,
     Outcome,
     Signal,
     SignalDisposition,
     Task,
+    TeamExperienceChunk,
+    TeamExperienceIndexState,
     TaskGenerationCharge,
     Team,
     TeamPolicy,
@@ -90,6 +95,7 @@ from core.update_thread_worker import (
     UpdateThreadWorkerError,
 )
 from core.world_memory import HypothesisCreateProposal, OperatorUpdateRequest
+from test_team_experience import FakeEmbeddingProvider, TeamExperienceEnv
 
 _CONTENT = b"Market report: supply increased by 5 percent."
 _QUOTE = "supply increased by 5 percent"
@@ -7152,6 +7158,7 @@ def test_p1b_v2_includes_matched_dispositions_without_request_signal_duplicates(
     now = datetime.now(timezone.utc)
     request_signal_id, matched_signal_id = uuid4(), uuid4()
     ids = [request_signal_id, matched_signal_id]
+    triage_task_ids: list[UUID] = []
     content = b"P1b incoming signal disposition fixture."
     snapshot_ref, snapshot_hash = snapshot_store.put(content)
     try:
@@ -7172,6 +7179,7 @@ def test_p1b_v2_includes_matched_dispositions_without_request_signal_duplicates(
             )
             for signal_id in ids:
                 triage_task_id = uuid4()
+                triage_task_ids.append(triage_task_id)
                 session.add(
                     Task(
                         id=triage_task_id,
@@ -7234,6 +7242,7 @@ def test_p1b_v2_includes_matched_dispositions_without_request_signal_duplicates(
                     SignalDisposition.team_id == rw3_fixture.team_id
                 )
             )
+            session.execute(delete(Task).where(Task.id.in_(triage_task_ids)))
             session.execute(delete(Signal).where(Signal.id.in_(ids)))
 
 
@@ -7585,3 +7594,138 @@ def test_p1b_v1_context_replays_through_v2_configured_assembler(
             context_version="v1",
             team_experience_retriever=SimpleNamespace(),
         )
+
+
+def test_p1b_v2_validates_canonical_team_experience_and_skips_retrieval_on_replay(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    experience = TeamExperienceEnv(
+        session_factory=session_factory,
+        snapshot_store=snapshot_store,
+        team_id=rw3_fixture.team_id,
+        policy_version=1,
+        schema_version=1,
+    )
+    item_id = experience.add_accepted_item(
+        title="P1b retained source review",
+        statement="Use the retained checklist to review incoming science sources.",
+        body="Preserve provenance, limitations, and counterexamples in every review.",
+    )
+    TeamExperienceIndexer(
+        session_factory, FakeEmbeddingProvider()
+    ).index_knowledge_item(item_id)
+    with session_factory() as session:
+        chunk = session.scalar(
+            select(TeamExperienceChunk).where(
+                TeamExperienceChunk.knowledge_item_id == item_id
+            )
+        )
+        assert chunk is not None
+        passage = SimpleNamespace(
+            signal_id=None,
+            source_url=None,
+            source_type=None,
+            snapshot_ref=None,
+            content_hash=chunk.item_content_hash,
+            chunk_id=chunk.id,
+            chunk_index=chunk.chunk_index,
+            text=chunk.chunk_text,
+            chunk_hash=chunk.chunk_hash,
+            score=0.91,
+            lexical_rank=1,
+            vector_rank=1,
+            embedding_space_key=chunk.embedding_space_key,
+            embedding_provider=chunk.embedding_provider,
+            embedding_model=chunk.embedding_model,
+            embedding_revision=chunk.embedding_revision,
+            embedding_configuration=chunk.embedding_configuration,
+            embedding_dimensions=chunk.embedding_dimensions,
+            truncated=False,
+            logical_core="team_experience",
+            knowledge_item_id=chunk.knowledge_item_id,
+            knowledge_item_version=chunk.item_version,
+            origin_learning_change_id=chunk.origin_learning_change_id,
+            current_learning_change_id=chunk.current_learning_change_id,
+            content_hash_scheme=chunk.content_hash_scheme,
+        )
+
+    class StubRetriever:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def retrieve(self, team_id: UUID, query: str):
+            self.calls += 1
+            return (
+                SimpleNamespace(logical_core="domain_knowledge"),
+                passage,
+            )
+
+    retriever = StubRetriever()
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    assembler = UpdateThreadContextAssembler(
+        session_factory,
+        snapshot_store,
+        context_version="v2",
+        team_experience_retriever=retriever,
+    )
+    first = assembler.assemble(created.task_id, 1)
+    assert retriever.calls == 1
+    assert len(first.document["team_experience"]) == 1
+    entry = first.document["team_experience"][0]
+    assert entry["knowledge_item_id"] == str(item_id)
+    assert entry["knowledge_item_version"] == chunk.item_version
+    assert entry["content_hash"] == chunk.item_content_hash
+    assert entry["origin_learning_change_id"] == str(
+        chunk.origin_learning_change_id
+    )
+    assert entry["current_learning_change_id"] == str(
+        chunk.current_learning_change_id
+    )
+    assert entry["chunk_id"] == str(chunk.id)
+    assert entry["chunk_hash"] == chunk.chunk_hash
+    assert entry["text"] == chunk.chunk_text
+    assert entry["score"] == 0.91
+    assert first.manifest["team_experience_chunk_ids"] == [str(chunk.id)]
+    assert first.manifest["team_experience_item_ids"] == [str(item_id)]
+
+    # Replay is authoritative and must not re-run retrieval or revalidate an
+    # index projection that has since become unavailable.
+    with session_factory.begin() as session:
+        index_state = session.scalar(
+            select(TeamExperienceIndexState).where(
+                TeamExperienceIndexState.knowledge_item_id == item_id
+            )
+        )
+        assert index_state is not None
+        index_state.status = "ineligible"
+    replayed = assembler.assemble(created.task_id, 1)
+    assert replayed.replayed is True
+    assert replayed.snapshot_ref == first.snapshot_ref
+    assert retriever.calls == 1
+
+    with session_factory.begin() as session:
+        task_ids = list(experience.task_ids)
+        session.execute(
+            delete(TeamExperienceChunk).where(
+                TeamExperienceChunk.knowledge_item_id == item_id
+            )
+        )
+        session.execute(
+            delete(TeamExperienceIndexState).where(
+                TeamExperienceIndexState.knowledge_item_id == item_id
+            )
+        )
+        session.execute(
+            delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
+        )
+        session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
+        session.execute(delete(KnowledgeItem).where(KnowledgeItem.id == item_id))
+        session.execute(
+            delete(LearningChange).where(
+                LearningChange.id.in_(experience.learning_change_ids)
+            )
+        )
+        session.execute(delete(Task).where(Task.id.in_(task_ids)))

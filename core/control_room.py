@@ -168,9 +168,12 @@ def create_update_thread_task(
         _valid_update_thread_budget,
     )
 
-    task_budget = dict(TASK_BUDGET) if budget is None else dict(budget)
-    if not _valid_update_thread_budget(task_budget):
-        raise ValueError("update_thread_task_budget_invalid")
+    if budget is None:
+        task_budget = dict(TASK_BUDGET)
+    else:
+        if not _valid_update_thread_budget(budget):
+            raise ValueError("update_thread_task_budget_invalid")
+        task_budget = dict(budget)
 
     inserted_id = session.scalar(
         pg_insert(Task)
