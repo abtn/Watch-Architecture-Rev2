@@ -37,7 +37,6 @@ from core.models import (
     Event,
     EvidenceLink,
     Hypothesis,
-    KnowledgeItem,
     LearningChange,
     Outcome,
     Signal,
