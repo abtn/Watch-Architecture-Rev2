@@ -16,11 +16,10 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
-
-from core.embeddings import EmbeddingSpace
-from core.knowledge_index import TeamExperienceIndexer
+from test_team_experience import FakeEmbeddingProvider, TeamExperienceEnv
 
 import core.update_thread_worker as worker_module
+from core.embeddings import EmbeddingSpace
 from core.generation import (
     GenerationCostQuote,
     GenerationProviderError,
@@ -32,6 +31,7 @@ from core.generation_cost import (
     GenerationCostReservation,
     TaskGenerationCostService,
 )
+from core.knowledge_index import TeamExperienceIndexer
 from core.models import (
     ConfidenceChange,
     Event,
@@ -95,7 +95,6 @@ from core.update_thread_worker import (
     UpdateThreadWorkerError,
 )
 from core.world_memory import HypothesisCreateProposal, OperatorUpdateRequest
-from test_team_experience import FakeEmbeddingProvider, TeamExperienceEnv
 
 _CONTENT = b"Market report: supply increased by 5 percent."
 _QUOTE = "supply increased by 5 percent"
