@@ -6500,7 +6500,9 @@ def test_openai_update_thread_accepts_unquoted_evidence_link(
     snapshot_store: SnapshotStore,
     rw3_fixture: Fixture,
 ) -> None:
-    snapshot_text = "Source snapshot: a verified observation without a selected excerpt."
+    snapshot_text = (
+        "Source snapshot: a verified observation without a selected excerpt."
+    )
     content = snapshot_text.encode("utf-8")
     task_id = _prepare_live_task(session_factory, rw3_fixture)
     hypothesis_id, snapshot_ref, snapshot_hash = _seed_live_snapshot_and_hypothesis(
