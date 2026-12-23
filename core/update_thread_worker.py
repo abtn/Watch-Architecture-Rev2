@@ -76,7 +76,7 @@ Allowed proposal schemas (include only the listed fields):
 2. evidence_link_add: kind="evidence_link_add", key, hypothesis_id,
    source_kind="signal" with only signal_id, OR source_kind="outcome" with only
    outcome_id; stance="supports"|"challenges"|"mentions"; quote_text containing
-   one exact, verbatim, unique 60-300 character excerpt from that source snapshot.
+   one exact, verbatim, unique 1-300 character excerpt from that source snapshot.
    Omit quote_start and quote_end; Watch resolves the unique UTF-8 byte span.
    snapshot_ref and snapshot_hash may be included only when copied together
    from the matching source in Context.
@@ -182,8 +182,8 @@ def _parse_model_response(raw_completion: str) -> UpdateThreadModelResponse:
 
 
 
-def _find_unique_utf8_span(text: str, quote: str) -> tuple[int, int]:
-    """Return the one unique quote span as UTF-8 byte offsets, including overlaps."""
+def _find_unique_text_span(text: str, quote: str) -> tuple[int, int]:
+    """Return the unique quote span as Python Unicode character offsets."""
     if not isinstance(text, str) or not isinstance(quote, str) or not quote:
         raise ValueError("update_thread_quote_not_found")
     matches: list[int] = []
@@ -198,8 +198,8 @@ def _find_unique_utf8_span(text: str, quote: str) -> tuple[int, int]:
         position = found + 1
     if not matches:
         raise ValueError("update_thread_quote_not_found")
-    start = len(text[: matches[0]].encode("utf-8"))
-    return start, start + len(quote.encode("utf-8"))
+    start = matches[0]
+    return start, start + len(quote)
 
 
 def _resolve_model_proposals(
@@ -243,7 +243,7 @@ def _resolve_model_proposals(
         if (
             not isinstance(quote, str)
             or not quote.strip()
-            or not 60 <= len(quote) <= 300
+            or not 1 <= len(quote) <= 300
         ):
             raise ValueError("update_thread_quote_length_invalid")
         if team is None:
@@ -311,7 +311,7 @@ def _resolve_model_proposals(
             decoded = content.decode("utf-8")
         except UnicodeDecodeError as error:
             raise ValueError("update_thread_snapshot_not_utf8") from error
-        start, end = _find_unique_utf8_span(decoded, quote)
+        start, end = _find_unique_text_span(decoded, quote)
         proposal["quote_start"] = start
         proposal["quote_end"] = end
     normalized = json.dumps(

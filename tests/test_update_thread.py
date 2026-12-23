@@ -6371,8 +6371,8 @@ def test_openai_update_thread_resolves_unique_utf8_quote_and_replays_receipt(
         cost_service=cost_service,
     ).run(task_id)
 
-    expected_start = len(prefix.encode("utf-8"))
-    expected_end = expected_start + len(_LIVE_QUOTE_TEXT.encode("utf-8"))
+    expected_start = len(prefix)
+    expected_end = expected_start + len(_LIVE_QUOTE_TEXT)
     assert result.task_id == task_id
     assert provider.calls == 1
     assert provider.timeout_seconds is not None
@@ -6417,6 +6417,75 @@ def test_openai_update_thread_resolves_unique_utf8_quote_and_replays_receipt(
         assert evidence.quote_start == expected_start
         assert evidence.quote_end == expected_end
 
+
+
+
+def test_openai_update_thread_non_ascii_quote_uses_character_offsets_across_turns(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    snapshot_text = "DESI DR2 finds Ω_m = 0.295 ± 0.015 — tension with ΛCDM."
+    quote_text = "tension with ΛCDM"
+    content = snapshot_text.encode("utf-8")
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, snapshot_ref, snapshot_hash = _seed_live_snapshot_and_hypothesis(
+        session_factory, snapshot_store, rw3_fixture, content
+    )
+    raw_completion = _evidence_response(
+        hypothesis_id, rw3_fixture.signal_id, quote_text
+    )
+    provider = _OpenAIUpdateThreadProvider(raw_completion)
+    cost_service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+
+    result = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        cost_service=cost_service,
+    ).run(task_id)
+
+    expected_start = snapshot_text.index(quote_text)
+    expected_end = expected_start + len(quote_text)
+    assert result.task_id == task_id
+    with session_factory() as session:
+        turn1_task = session.get(Task, task_id)
+        link = session.scalar(
+            select(EvidenceLink).where(
+                EvidenceLink.originating_task_id == task_id
+            )
+        )
+        assert turn1_task is not None and turn1_task.status == "done"
+        assert link is not None
+        assert link.quote_text == quote_text
+        assert link.quote_start == expected_start
+        assert link.quote_end == expected_end
+        assert snapshot_text[link.quote_start:link.quote_end] == quote_text
+        assert link.quote_start != len(
+            snapshot_text[:link.quote_start].encode("utf-8")
+        )
+        assert link.snapshot_ref == snapshot_ref
+        assert link.snapshot_hash == snapshot_hash
+
+        from core.world_memory import load_model_update_thread_envelope
+
+        envelope = load_model_update_thread_envelope(
+            session, turn1_task, 1, snapshot_store
+        )
+        evidence = envelope.proposals[0]
+        assert evidence.quote_start == expected_start
+        assert evidence.quote_end == expected_end
+
+    # Turn 2 targets the same Thread and must be able to consume Turn 1's link.
+    _, turn2_created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, turn2_created.task_id)
+    turn2_context = UpdateThreadContextAssembler(
+        session_factory, snapshot_store
+    ).assemble(turn2_created.task_id, 1)
+    assert turn2_context.thread_id == rw3_fixture.thread_id
 
 @pytest.mark.parametrize(
     ("snapshot_text", "expected_reason"),
@@ -6516,17 +6585,17 @@ def test_quote_resolver_does_not_overwrite_explicit_offsets(
     assert resolved.proposals[0].quote_end == 13 + len(_LIVE_QUOTE_TEXT)
 
 
-def test_quote_span_search_handles_utf8_and_overlapping_occurrences() -> None:
-    assert worker_module._find_unique_utf8_span(
+def test_quote_span_search_handles_unicode_character_offsets_and_overlaps() -> None:
+    assert worker_module._find_unique_text_span(
         "café " + _LIVE_QUOTE_TEXT, _LIVE_QUOTE_TEXT
     ) == (
-        len("café ".encode("utf-8")),
-        len(("café " + _LIVE_QUOTE_TEXT).encode("utf-8")),
+        len("café "),
+        len("café ") + len(_LIVE_QUOTE_TEXT),
     )
     with pytest.raises(ValueError, match="update_thread_quote_not_found"):
-        worker_module._find_unique_utf8_span("abcdef", "missing")
+        worker_module._find_unique_text_span("abcdef", "missing")
     with pytest.raises(ValueError, match="update_thread_quote_ambiguous"):
-        worker_module._find_unique_utf8_span("abababa", "ababa")
+        worker_module._find_unique_text_span("abababa", "ababa")
 
 
 def test_quote_resolver_rejects_foreign_signal_before_snapshot_read(
