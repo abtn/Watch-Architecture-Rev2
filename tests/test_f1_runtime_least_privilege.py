@@ -314,6 +314,7 @@ def _seed_probe_rows(
                 last_touched_at=now,
             )
         )
+        session.flush()
         session.add(
             EvidenceLink(
                 id=evidence_id,
