@@ -34,7 +34,7 @@ from core.knowledge_approval import (
     KnowledgeApprovalBindingError,
     build_approval_binding,
 )
-from core.models import Event, LearningChange, Task, Team, TeamPolicy, Thread
+from core.models import Event, LearningChange, Signal, Task, Team, TeamPolicy, Thread
 from core.operator_approval import (
     _STALE_OPERATOR_APPROVAL_REASONS,
     OperatorApprovalValidationError,
@@ -250,9 +250,11 @@ class OperatorApplicationAdapter:
         """
         from core.update_thread import (
             REQUEST_EVENT_TYPE,
+            TASK_BUDGET,
             UpdateThreadTaskError,
             UpdateThreadTaskRequest,
             UpdateThreadTaskResult,
+            _valid_update_thread_budget,
             build_request_event_payload,
             load_pinned_policy,
             task_id_for_request,
@@ -265,8 +267,19 @@ class OperatorApplicationAdapter:
         if (
             not isinstance(request.thread_id, UUID)
             or not isinstance(request.idempotency_key, UUID)
+            or (
+                request.signal_id is not None
+                and not isinstance(request.signal_id, UUID)
+            )
         ):
             raise OperatorApplicationError("invalid_update_thread_request")
+        if request.budget is not None and not _valid_update_thread_budget(
+            request.budget
+        ):
+            raise OperatorApplicationError("invalid_update_thread_budget")
+        expected_budget = (
+            dict(TASK_BUDGET) if request.budget is None else dict(request.budget)
+        )
         operator_id = _canonical_operator_identity(principal)
 
         with self._session_factory.begin() as session:
@@ -319,6 +332,12 @@ class OperatorApplicationAdapter:
                 raise OperatorApplicationError(
                     "update_thread_target_not_available"
                 )
+            if request.signal_id is not None:
+                signal = session.get(Signal, request.signal_id)
+                if signal is None or signal.domain != team.domain:
+                    raise OperatorApplicationError(
+                        "update_thread_signal_not_available"
+                    )
 
             task_id = task_id_for_request(team_id, request.idempotency_key)
             existing = session.get(Task, task_id)
@@ -339,6 +358,7 @@ class OperatorApplicationAdapter:
                     policy_version=existing.policy_version,
                     requested_by_operator_id=operator_id,
                     idempotency_key=request.idempotency_key,
+                    signal_id=request.signal_id,
                 )
                 stored_event = session.scalar(
                     select(Event).where(
@@ -349,6 +369,8 @@ class OperatorApplicationAdapter:
                 if (
                     envelope.requested_by_operator_id != operator_id
                     or envelope.thread_id != request.thread_id
+                    or envelope.signal_id != request.signal_id
+                    or existing.budget != expected_budget
                     or stored_event is None
                     or stored_event.payload != expected_payload
                 ):
@@ -383,6 +405,7 @@ class OperatorApplicationAdapter:
                 policy_version=policy.version,
                 requested_by_operator_id=operator_id,
                 idempotency_key=request.idempotency_key,
+                signal_id=request.signal_id,
             )
             inserted_id = create_update_thread_task(
                 session,
@@ -390,6 +413,7 @@ class OperatorApplicationAdapter:
                 team_id=team_id,
                 policy_version=policy.version,
                 event_payload=event_payload,
+                budget=request.budget,
             )
             if inserted_id is None:
                 existing = session.get(Task, task_id)
@@ -411,6 +435,7 @@ class OperatorApplicationAdapter:
                     policy_version=existing.policy_version,
                     requested_by_operator_id=operator_id,
                     idempotency_key=request.idempotency_key,
+                    signal_id=request.signal_id,
                 )
                 stored_event = session.scalar(
                     select(Event).where(
@@ -421,6 +446,8 @@ class OperatorApplicationAdapter:
                 if (
                     envelope.thread_id != request.thread_id
                     or envelope.requested_by_operator_id != operator_id
+                    or envelope.signal_id != request.signal_id
+                    or existing.budget != expected_budget
                     or stored_event is None
                     or stored_event.payload != expected_payload
                 ):

@@ -116,6 +116,120 @@ class _TaskContextScope:
     budget_json: str
 
 
+def validate_team_experience_passage(
+    session: Session,
+    *,
+    team_id: UUID,
+    passage: RetrievedPassage,
+    now_utc: datetime,
+) -> None:
+    if (
+        passage.signal_id is not None
+        or passage.source_url is not None
+        or passage.source_type is not None
+        or passage.snapshot_ref is not None
+        or passage.knowledge_item_id is None
+        or passage.knowledge_item_version is None
+        or passage.origin_learning_change_id is None
+        or passage.current_learning_change_id is None
+        or passage.content_hash_scheme is None
+    ):
+        raise TaskContextError("invalid_team_experience_provenance")
+
+    item = session.get(KnowledgeItem, passage.knowledge_item_id)
+    if (
+        item is None
+        or item.team_id != team_id
+        or item.version != passage.knowledge_item_version
+        or item.origin_learning_change_id != passage.origin_learning_change_id
+        or not _review_date_is_eligible(item, now_utc)
+    ):
+        raise TaskContextError("team_experience_item_not_current_or_eligible")
+    learning_change = session.get(
+        LearningChange, item.current_learning_change_id
+    )
+    if (
+        learning_change is None
+        or not _accepted_learning_change_is_canonical(
+            session, item, learning_change
+        )
+        or not knowledge_item_committed_state_matches(item, learning_change)
+    ):
+        raise TaskContextError("team_experience_canonical_state_invalid")
+    current_hash = knowledge_item_content_hash(item)
+    if passage.content_hash != current_hash:
+        raise TaskContextError("team_experience_content_hash_mismatch")
+    if not _supersession_publication_is_visible(session, item, {}):
+        raise TaskContextError("team_experience_supersession_not_visible")
+
+    index_state = session.scalar(
+        select(TeamExperienceIndexState).where(
+            TeamExperienceIndexState.knowledge_item_id == item.id,
+            TeamExperienceIndexState.team_id == item.team_id,
+        )
+    )
+    if (
+        index_state is None
+        or index_state.status != "published"
+        or index_state.item_version != item.version
+        or index_state.item_content_hash != current_hash
+        or index_state.origin_learning_change_id
+        != item.origin_learning_change_id
+        or index_state.current_learning_change_id != item.current_learning_change_id
+        or passage.current_learning_change_id != item.current_learning_change_id
+        or index_state.content_hash_scheme != KNOWLEDGE_CONTENT_HASH_SCHEME
+        or passage.content_hash_scheme != KNOWLEDGE_CONTENT_HASH_SCHEME
+        or index_state.embedding_space_key != passage.embedding_space_key
+        or index_state.chunk_count <= passage.chunk_index
+    ):
+        raise TaskContextError("team_experience_index_not_published")
+
+    try:
+        chunks = chunk_source_text(
+            knowledge_item_text(item).encode("utf-8")
+        )
+    except KnowledgeIndexError as error:
+        raise TaskContextError("team_experience_text_invalid") from error
+    if (
+        passage.chunk_index < 0
+        or passage.chunk_index >= len(chunks)
+        or text_hash(chunks[passage.chunk_index]) != passage.chunk_hash
+    ):
+        raise TaskContextError("team_experience_chunk_not_current")
+    expected_text = chunks[passage.chunk_index]
+    if passage.truncated:
+        if not expected_text.startswith(passage.text):
+            raise TaskContextError("team_experience_chunk_not_current")
+    elif expected_text != passage.text:
+        raise TaskContextError("team_experience_chunk_not_current")
+
+    chunk = session.get(TeamExperienceChunk, passage.chunk_id)
+    if (
+        chunk is None
+        or chunk.knowledge_item_id != item.id
+        or chunk.team_id != item.team_id
+        or chunk.item_version != item.version
+        or chunk.item_content_hash != current_hash
+        or chunk.origin_learning_change_id != item.origin_learning_change_id
+        or chunk.current_learning_change_id != item.current_learning_change_id
+        or chunk.current_learning_change_id != passage.current_learning_change_id
+        or chunk.content_hash_scheme != KNOWLEDGE_CONTENT_HASH_SCHEME
+        or chunk.content_hash_scheme != passage.content_hash_scheme
+        or chunk.chunk_index != passage.chunk_index
+        or chunk.chunk_text != expected_text
+        or chunk.chunk_hash != passage.chunk_hash
+        or chunk.chunking_version != CHUNKING_VERSION
+        or chunk.embedding_provider != passage.embedding_provider
+        or chunk.embedding_model != passage.embedding_model
+        or chunk.embedding_revision != passage.embedding_revision
+        or chunk.embedding_configuration != passage.embedding_configuration
+        or chunk.embedding_dimensions != passage.embedding_dimensions
+        or chunk.embedding_space_key != passage.embedding_space_key
+        or len(chunk.embedding) != passage.embedding_dimensions
+    ):
+        raise TaskContextError("team_experience_projection_not_current")
+
+
 class TaskContextAssembler:
     """Assemble one bounded Context and commit only its Task-scoped K effects.
 
@@ -650,111 +764,12 @@ class TaskContextAssembler:
         passage: RetrievedPassage,
         now_utc: datetime,
     ) -> None:
-        if (
-            passage.signal_id is not None
-            or passage.source_url is not None
-            or passage.source_type is not None
-            or passage.snapshot_ref is not None
-            or passage.knowledge_item_id is None
-            or passage.knowledge_item_version is None
-            or passage.origin_learning_change_id is None
-            or passage.current_learning_change_id is None
-            or passage.content_hash_scheme is None
-        ):
-            raise TaskContextError("invalid_team_experience_provenance")
-
-        item = session.get(KnowledgeItem, passage.knowledge_item_id)
-        if (
-            item is None
-            or item.team_id != scope.team_id
-            or item.version != passage.knowledge_item_version
-            or item.origin_learning_change_id != passage.origin_learning_change_id
-            or not _review_date_is_eligible(item, now_utc)
-        ):
-            raise TaskContextError("team_experience_item_not_current_or_eligible")
-        learning_change = session.get(
-            LearningChange, item.current_learning_change_id
+        validate_team_experience_passage(
+            session,
+            team_id=scope.team_id,
+            passage=passage,
+            now_utc=now_utc,
         )
-        if (
-            learning_change is None
-            or not _accepted_learning_change_is_canonical(
-                session, item, learning_change
-            )
-            or not knowledge_item_committed_state_matches(item, learning_change)
-        ):
-            raise TaskContextError("team_experience_canonical_state_invalid")
-        current_hash = knowledge_item_content_hash(item)
-        if passage.content_hash != current_hash:
-            raise TaskContextError("team_experience_content_hash_mismatch")
-        if not _supersession_publication_is_visible(session, item, {}):
-            raise TaskContextError("team_experience_supersession_not_visible")
-
-        index_state = session.scalar(
-            select(TeamExperienceIndexState).where(
-                TeamExperienceIndexState.knowledge_item_id == item.id,
-                TeamExperienceIndexState.team_id == item.team_id,
-            )
-        )
-        if (
-            index_state is None
-            or index_state.status != "published"
-            or index_state.item_version != item.version
-            or index_state.item_content_hash != current_hash
-            or index_state.origin_learning_change_id
-            != item.origin_learning_change_id
-            or index_state.current_learning_change_id != item.current_learning_change_id
-            or passage.current_learning_change_id != item.current_learning_change_id
-            or index_state.content_hash_scheme != KNOWLEDGE_CONTENT_HASH_SCHEME
-            or passage.content_hash_scheme != KNOWLEDGE_CONTENT_HASH_SCHEME
-            or index_state.embedding_space_key != passage.embedding_space_key
-            or index_state.chunk_count <= passage.chunk_index
-        ):
-            raise TaskContextError("team_experience_index_not_published")
-
-        try:
-            chunks = chunk_source_text(
-                knowledge_item_text(item).encode("utf-8")
-            )
-        except KnowledgeIndexError as error:
-            raise TaskContextError("team_experience_text_invalid") from error
-        if (
-            passage.chunk_index < 0
-            or passage.chunk_index >= len(chunks)
-            or text_hash(chunks[passage.chunk_index]) != passage.chunk_hash
-        ):
-            raise TaskContextError("team_experience_chunk_not_current")
-        expected_text = chunks[passage.chunk_index]
-        if passage.truncated:
-            if not expected_text.startswith(passage.text):
-                raise TaskContextError("team_experience_chunk_not_current")
-        elif expected_text != passage.text:
-            raise TaskContextError("team_experience_chunk_not_current")
-
-        chunk = session.get(TeamExperienceChunk, passage.chunk_id)
-        if (
-            chunk is None
-            or chunk.knowledge_item_id != item.id
-            or chunk.team_id != item.team_id
-            or chunk.item_version != item.version
-            or chunk.item_content_hash != current_hash
-            or chunk.origin_learning_change_id != item.origin_learning_change_id
-            or chunk.current_learning_change_id != item.current_learning_change_id
-            or chunk.current_learning_change_id != passage.current_learning_change_id
-            or chunk.content_hash_scheme != KNOWLEDGE_CONTENT_HASH_SCHEME
-            or chunk.content_hash_scheme != passage.content_hash_scheme
-            or chunk.chunk_index != passage.chunk_index
-            or chunk.chunk_text != expected_text
-            or chunk.chunk_hash != passage.chunk_hash
-            or chunk.chunking_version != CHUNKING_VERSION
-            or chunk.embedding_provider != passage.embedding_provider
-            or chunk.embedding_model != passage.embedding_model
-            or chunk.embedding_revision != passage.embedding_revision
-            or chunk.embedding_configuration != passage.embedding_configuration
-            or chunk.embedding_dimensions != passage.embedding_dimensions
-            or chunk.embedding_space_key != passage.embedding_space_key
-            or len(chunk.embedding) != passage.embedding_dimensions
-        ):
-            raise TaskContextError("team_experience_projection_not_current")
 
     @staticmethod
     def _world_memory_timestamp(value: datetime | None) -> str | None:

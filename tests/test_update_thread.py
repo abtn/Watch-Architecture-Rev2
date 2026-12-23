@@ -16,8 +16,10 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
+from test_team_experience import FakeEmbeddingProvider, TeamExperienceEnv
 
 import core.update_thread_worker as worker_module
+from core.embeddings import EmbeddingSpace
 from core.generation import (
     GenerationCostQuote,
     GenerationProviderError,
@@ -29,16 +31,21 @@ from core.generation_cost import (
     GenerationCostReservation,
     TaskGenerationCostService,
 )
+from core.knowledge_index import TeamExperienceIndexer
 from core.models import (
     ConfidenceChange,
     Event,
     EvidenceLink,
     Hypothesis,
+    LearningChange,
     Outcome,
     Signal,
+    SignalDisposition,
     Task,
     TaskGenerationCharge,
     Team,
+    TeamExperienceChunk,
+    TeamExperienceIndexState,
     TeamPolicy,
     Thread,
 )
@@ -75,6 +82,7 @@ from core.update_thread import (
 )
 from core.update_thread_context import (
     CONTEXT_EVENT_TYPE,
+    AssembledUpdateThreadContext,
     UpdateThreadContextAssembler,
     UpdateThreadContextError,
 )
@@ -178,34 +186,51 @@ def rw3_fixture(
         yield fixture
     finally:
         with session_factory.begin() as session:
-            task_ids = select(Task.id).where(Task.team_id == team_id)
-            session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
-            session.execute(
-                delete(Outcome).where(Outcome.recorded_by_task_id.in_(task_ids))
+            immutable_disposition_id = session.scalar(
+                select(SignalDisposition.id)
+                .where(SignalDisposition.team_id == team_id)
+                .limit(1)
             )
-            session.execute(
-                delete(TaskGenerationCharge).where(
-                    TaskGenerationCharge.task_id.in_(task_ids)
+            immutable_learning_change_id = session.scalar(
+                select(LearningChange.id)
+                .where(LearningChange.team_id == team_id)
+                .limit(1)
+            )
+            if (
+                immutable_disposition_id is None
+                and immutable_learning_change_id is None
+            ):
+                task_ids = select(Task.id).where(Task.team_id == team_id)
+                session.execute(delete(Event).where(Event.task_id.in_(task_ids)))
+                session.execute(
+                    delete(Outcome).where(
+                        Outcome.recorded_by_task_id.in_(task_ids)
+                    )
                 )
-            )
-            session.execute(
-                delete(ConfidenceChange).where(
-                    ConfidenceChange.team_id == team_id
+                session.execute(
+                    delete(TaskGenerationCharge).where(
+                        TaskGenerationCharge.task_id.in_(task_ids)
+                    )
                 )
-            )
-            session.execute(
-                delete(EvidenceLink).where(EvidenceLink.team_id == team_id)
-            )
-            session.execute(
-                delete(Hypothesis).where(Hypothesis.team_id == team_id)
-            )
-            session.execute(delete(Thread).where(Thread.team_id == team_id))
-            session.execute(delete(Signal).where(Signal.id == signal_id))
-            session.execute(delete(Task).where(Task.team_id == team_id))
-            session.execute(
-                delete(TeamPolicy).where(TeamPolicy.team_id == team_id)
-            )
-            session.execute(delete(Team).where(Team.id == team_id))
+                session.execute(
+                    delete(ConfidenceChange).where(
+                        ConfidenceChange.team_id == team_id
+                    )
+                )
+                session.execute(
+                    delete(EvidenceLink).where(EvidenceLink.team_id == team_id)
+                )
+                session.execute(
+                    delete(Hypothesis).where(Hypothesis.team_id == team_id)
+                )
+                session.execute(delete(Thread).where(Thread.team_id == team_id))
+                session.execute(delete(Signal).where(Signal.id == signal_id))
+                session.execute(delete(Task).where(Task.team_id == team_id))
+                session.execute(
+                    delete(TeamPolicy).where(TeamPolicy.team_id == team_id)
+                )
+                session.execute(delete(Team).where(Team.id == team_id))
+            # Immutable history remains until the isolated test database is dropped.
 
 
 def _principal(
@@ -6929,3 +6954,907 @@ def test_quote_resolver_rejects_outcome_from_another_team_before_snapshot_read(
     finally:
         with session_factory.begin() as session:
             session.execute(delete(Team).where(Team.id == foreign_team_id))
+
+
+def test_p1b_v2_request_signal_budget_replay_and_live_worker_context(
+    monkeypatch: pytest.MonkeyPatch,
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    quote = "The latest observation supports the revised supply estimate."
+    signal_text = "Incoming signal: " + quote + " " + ("extended-source " * 1_100)
+    assert len(signal_text) > 16_000
+    signal_bytes = signal_text.encode("utf-8")
+    signal_ref, signal_hash = snapshot_store.put(signal_bytes)
+    signal_id, conflicting_signal_id, foreign_signal_id = (
+        uuid4() for _ in range(3)
+    )
+    now = datetime.now(timezone.utc)
+    new_signal_ids = [signal_id, conflicting_signal_id, foreign_signal_id]
+    try:
+        with session_factory.begin() as session:
+            session.add_all(
+                [
+                    Signal(
+                        id=signal_id,
+                        domain="rw3_test",
+                        source_type="fixture",
+                        origin_url=f"https://example.test/p1b/{signal_id}",
+                        fetched_at=now,
+                        content_hash=signal_hash,
+                        snapshot_ref=signal_ref,
+                    ),
+                    Signal(
+                        id=conflicting_signal_id,
+                        domain="rw3_test",
+                        source_type="fixture",
+                        origin_url=(
+                            f"https://example.test/p1b/{conflicting_signal_id}"
+                        ),
+                        fetched_at=now + timedelta(seconds=1),
+                        content_hash=signal_hash,
+                        snapshot_ref=signal_ref,
+                    ),
+                    Signal(
+                        id=foreign_signal_id,
+                        domain="another_domain",
+                        source_type="fixture",
+                        origin_url=f"https://foreign.example/{foreign_signal_id}",
+                        fetched_at=now,
+                        content_hash=signal_hash,
+                        snapshot_ref=signal_ref,
+                    ),
+                ]
+            )
+
+        budget = {
+            "max_tool_calls": 0,
+            "max_cost_usd": 0.05,
+            "deadline_seconds": 120,
+        }
+        request = UpdateThreadTaskRequest(
+            thread_id=rw3_fixture.thread_id,
+            idempotency_key=uuid4(),
+            signal_id=signal_id,
+            budget=budget,
+        )
+        adapter = OperatorApplicationAdapter(session_factory)
+        created = adapter.create_update_thread_task(
+            _principal(rw3_fixture.team_id), request
+        )
+        replay = adapter.create_update_thread_task(
+            _principal(rw3_fixture.team_id), request
+        )
+        assert created.replayed is False
+        assert replay.task_id == created.task_id
+        assert replay.replayed is True
+
+        conflicting_signal_request = replace(
+            request, signal_id=conflicting_signal_id
+        )
+        with pytest.raises(
+            OperatorTaskRequestConflict,
+            match="update_thread_idempotency_key_reused",
+        ):
+            adapter.create_update_thread_task(
+                _principal(rw3_fixture.team_id), conflicting_signal_request
+            )
+        conflicting_budget_request = replace(
+            request,
+            budget={**budget, "max_cost_usd": 0.04},
+        )
+        with pytest.raises(
+            OperatorTaskRequestConflict,
+            match="update_thread_idempotency_key_reused",
+        ):
+            adapter.create_update_thread_task(
+                _principal(rw3_fixture.team_id), conflicting_budget_request
+            )
+        with pytest.raises(
+            OperatorApplicationError,
+            match="update_thread_signal_not_available",
+        ):
+            adapter.create_update_thread_task(
+                _principal(rw3_fixture.team_id),
+                UpdateThreadTaskRequest(
+                    thread_id=rw3_fixture.thread_id,
+                    idempotency_key=uuid4(),
+                    signal_id=foreign_signal_id,
+                    budget=budget,
+                ),
+            )
+
+        hypothesis_id, _ = _seed_hypothesis_and_link(
+            session_factory, rw3_fixture
+        )
+        context_assembler = UpdateThreadContextAssembler(
+            session_factory, snapshot_store
+        )
+        raw_completion = _evidence_response(hypothesis_id, signal_id, quote)
+        provider = _OpenAIUpdateThreadProvider(raw_completion)
+        captured_prompts: list[str] = []
+        original_generate_raw = provider.generate_raw
+
+        def capture_generate_raw(**kwargs):
+            captured_prompts.append(kwargs["user_prompt"])
+            return original_generate_raw(**kwargs)
+
+        monkeypatch.setattr(provider, "generate_raw", capture_generate_raw)
+        cost_service = TaskGenerationCostService(
+            session_factory,
+            update_thread_rate_cards=(_authorized_live_rate_card(),),
+        )
+        result = UpdateThreadWorker(
+            session_factory,
+            snapshot_store,
+            provider,
+            context_assembler=context_assembler,
+            cost_service=cost_service,
+        ).run(created.task_id)
+
+        assert result.task_id == created.task_id
+        assert len(captured_prompts) == 1
+        assert quote in captured_prompts[0]
+        assert "incoming_signals" in captured_prompts[0]
+        with session_factory() as session:
+            task = session.get(Task, created.task_id)
+            context_event = session.scalar(
+                select(Event).where(
+                    Event.task_id == created.task_id,
+                    Event.type == CONTEXT_EVENT_TYPE,
+                )
+            )
+            evidence = session.scalar(
+                select(EvidenceLink).where(
+                    EvidenceLink.originating_task_id == created.task_id
+                )
+            )
+            assert task is not None and task.status == "done"
+            assert task.budget == budget
+            assert context_event is not None
+            assert evidence is not None
+            assert evidence.quote_text == quote
+            assert evidence.quote_start == signal_text.index(quote)
+            assert evidence.quote_end == signal_text.index(quote) + len(quote)
+            document = json.loads(
+                snapshot_store.read(context_event.payload["snapshot_ref"])
+            )
+            incoming = document["incoming_signals"]
+            assert len(incoming) == 1
+            assert incoming[0]["signal_id"] == str(signal_id)
+            assert incoming[0]["selection_source"] == "request"
+            assert incoming[0]["text"] == signal_text[:16_000]
+            assert incoming[0]["truncated"] is True
+            assert incoming[0]["total_characters"] == len(signal_text)
+            assert incoming[0]["included_characters"] == 16_000
+            artifact = AssembledUpdateThreadContext(
+                task_id=task.id,
+                team_id=task.team_id,
+                thread_id=rw3_fixture.thread_id,
+                attempt=1,
+                snapshot_ref=context_event.payload["snapshot_ref"],
+                content_hash=context_event.payload["content_hash"],
+                event_id=context_event.id,
+                manifest=context_event.payload["manifest"],
+                document=document,
+            )
+            verified = context_assembler.verify_context_in_session(
+                session, task, artifact
+            )
+            assert verified.replayed is True
+
+            from core.world_memory import load_model_update_thread_envelope
+
+            envelope = load_model_update_thread_envelope(
+                session, task, 1, snapshot_store
+            )
+            assert envelope.task_id == created.task_id
+            assert envelope.proposals[0].quote_start == signal_text.index(quote)
+            assert envelope.proposals[0].quote_end == (
+                signal_text.index(quote) + len(quote)
+            )
+    finally:
+        with session_factory.begin() as session:
+            session.execute(
+                delete(EvidenceLink).where(
+                    EvidenceLink.team_id == rw3_fixture.team_id
+                )
+            )
+            session.execute(
+                delete(Signal).where(Signal.id.in_(new_signal_ids))
+            )
+
+
+def test_p1b_v2_includes_matched_dispositions_without_request_signal_duplicates(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    now = datetime.now(timezone.utc)
+    request_signal_id, matched_signal_id = uuid4(), uuid4()
+    ids = [request_signal_id, matched_signal_id]
+    content = b"P1b incoming signal disposition fixture."
+    snapshot_ref, snapshot_hash = snapshot_store.put(content)
+    with session_factory.begin() as session:
+        session.add_all(
+            [
+                Signal(
+                    id=signal_id,
+                    domain="rw3_test",
+                    source_type="fixture",
+                    origin_url=f"https://example.test/matched/{signal_id}",
+                    fetched_at=now,
+                    content_hash=snapshot_hash,
+                    snapshot_ref=snapshot_ref,
+                )
+                for signal_id in ids
+            ]
+        )
+        session.flush()
+        for signal_id in ids:
+            triage_task_id = uuid4()
+            session.add(
+                Task(
+                    id=triage_task_id,
+                    team_id=rw3_fixture.team_id,
+                    task_type="triage_signal",
+                    signal_id=signal_id,
+                    identity_version="triage_identity_v1",
+                    status="done",
+                    attempt_count=1,
+                    policy_version=1,
+                    allowed_writes=["SignalDisposition"],
+                    budget=dict(TASK_BUDGET),
+                    completed_at=now,
+                )
+            )
+            session.flush()
+            session.add(
+                SignalDisposition(
+                    id=uuid4(),
+                    team_id=rw3_fixture.team_id,
+                    signal_id=signal_id,
+                    disposition="matched",
+                    thread_id=rw3_fixture.thread_id,
+                    duplicate_of_signal_id=None,
+                    reason_code=None,
+                    decided_by_task_id=triage_task_id,
+                    identity_version="triage_identity_v1",
+                )
+            )
+
+    request = UpdateThreadTaskRequest(
+        thread_id=rw3_fixture.thread_id,
+        idempotency_key=uuid4(),
+        signal_id=request_signal_id,
+    )
+    created = OperatorApplicationAdapter(session_factory).create_update_thread_task(
+        _principal(rw3_fixture.team_id), request
+    )
+    _admit_fixture_task(session_factory, created.task_id)
+    context = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    ).assemble(created.task_id, 1)
+
+    assert [item["signal_id"] for item in context.document["incoming_signals"]] == [
+        str(request_signal_id),
+        str(matched_signal_id),
+    ]
+    assert [
+        item["selection_source"] for item in context.document["incoming_signals"]
+    ] == ["request", "triage_matched"]
+    assert context.manifest["total_incoming_signal_count"] == 2
+    assert context.manifest["incoming_signal_ids"] == [
+        str(request_signal_id),
+        str(matched_signal_id),
+    ]
+
+
+def test_p1b_v2_uses_newest_evidence_window_and_character_budget(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, first_created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, first_created.task_id)
+    hypothesis_id = uuid4()
+    first_now = datetime.now(timezone.utc)
+    first_signal_ids: list[UUID] = []
+    first_link_ids: list[UUID] = []
+    with session_factory.begin() as session:
+        session.add(
+            Hypothesis(
+                id=hypothesis_id,
+                team_id=rw3_fixture.team_id,
+                thread_id=rw3_fixture.thread_id,
+                statement="The ten-source synthesis remains current.",
+                status="active",
+                confidence="low",
+                created_at=first_now,
+                last_touched_at=first_now,
+            )
+        )
+        session.flush()
+        for index in range(10):
+            signal_id = uuid4()
+            content = f"Unique source snapshot number {index}.".encode("utf-8")
+            snapshot_ref, snapshot_hash = snapshot_store.put(content)
+            signal_ids = first_signal_ids
+            signal_ids.append(signal_id)
+            session.add(
+                Signal(
+                    id=signal_id,
+                    domain="rw3_test",
+                    source_type="fixture",
+                    origin_url=f"https://example.test/ten/{signal_id}",
+                    fetched_at=first_now + timedelta(microseconds=index),
+                    content_hash=snapshot_hash,
+                    snapshot_ref=snapshot_ref,
+                )
+            )
+            session.flush()
+            link_id = uuid4()
+            first_link_ids.append(link_id)
+            session.add(
+                EvidenceLink(
+                    id=link_id,
+                    team_id=rw3_fixture.team_id,
+                    subject_kind="hypothesis",
+                    evaluation_id=None,
+                    hypothesis_id=hypothesis_id,
+                    originating_task_id=rw3_fixture.source_task_id,
+                    source_kind="signal",
+                    outcome_id=None,
+                    signal_id=signal_id,
+                    snapshot_ref=snapshot_ref,
+                    snapshot_hash=snapshot_hash,
+                    stance="mentions",
+                    quote_text=None,
+                    quote_start=None,
+                    quote_end=None,
+                    reference_key=f"p1b-ten:{link_id}",
+                    created_at=first_now + timedelta(microseconds=index),
+                )
+            )
+
+    with pytest.raises(
+        UpdateThreadContextError,
+        match="update_thread_evidence_link_bound_exceeded",
+    ):
+        UpdateThreadContextAssembler(
+            session_factory, snapshot_store
+        ).assemble(first_created.task_id, 1)
+
+    first_context = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    ).assemble(first_created.task_id, 1)
+    first_ids = [item["id"] for item in first_context.document["evidence_links"]]
+    assert len(first_ids) == 10
+    assert set(first_ids) == {str(value) for value in first_link_ids}
+    assert len(first_context.document["source_snapshots"]) == 10
+    first_times = [
+        item["created_at"] for item in first_context.document["evidence_links"]
+    ]
+    assert first_times == sorted(first_times)
+    assert first_context.manifest["evidence_links_truncated"] is False
+
+    _, second_created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, second_created.task_id)
+    large_now = first_now + timedelta(seconds=1)
+    large_link_ids: list[UUID] = []
+    large_signal_ids: list[UUID] = []
+    with session_factory.begin() as session:
+        for index in range(40):
+            signal_id = uuid4()
+            quote = f"{index:03d}" + chr(65 + (index % 26)) * 697
+            snapshot_text = quote + " source tail"
+            snapshot_ref, snapshot_hash = snapshot_store.put(
+                snapshot_text.encode("utf-8")
+            )
+            large_signal_ids.append(signal_id)
+            session.add(
+                Signal(
+                    id=signal_id,
+                    domain="rw3_test",
+                    source_type="fixture",
+                    origin_url=f"https://example.test/large/{signal_id}",
+                    fetched_at=large_now + timedelta(microseconds=index),
+                    content_hash=snapshot_hash,
+                    snapshot_ref=snapshot_ref,
+                )
+            )
+            session.flush()
+            link_id = uuid4()
+            large_link_ids.append(link_id)
+            session.add(
+                EvidenceLink(
+                    id=link_id,
+                    team_id=rw3_fixture.team_id,
+                    subject_kind="hypothesis",
+                    evaluation_id=None,
+                    hypothesis_id=hypothesis_id,
+                    originating_task_id=rw3_fixture.source_task_id,
+                    source_kind="signal",
+                    outcome_id=None,
+                    signal_id=signal_id,
+                    snapshot_ref=snapshot_ref,
+                    snapshot_hash=snapshot_hash,
+                    stance="supports",
+                    quote_text=quote,
+                    quote_start=0,
+                    quote_end=len(quote),
+                    reference_key=f"p1b-large:{link_id}",
+                    created_at=large_now + timedelta(microseconds=index),
+                )
+            )
+
+    large_context = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    ).assemble(second_created.task_id, 1)
+    large_links = large_context.document["evidence_links"]
+    assert len(large_links) == 22
+    assert large_context.manifest["total_evidence_link_count"] == 50
+    assert large_context.manifest["evidence_characters"] == 22 * 700
+    assert large_context.manifest["evidence_links_truncated"] is True
+    assert set(item["id"] for item in large_links) == {
+        str(item) for item in large_link_ids[-22:]
+    }
+    chronological = [item["created_at"] for item in large_links]
+    assert chronological == sorted(chronological)
+    assert len(large_context.document["source_snapshots"]) == 22
+    with session_factory.begin() as session:
+        session.execute(
+            delete(EvidenceLink).where(
+                EvidenceLink.id.in_(first_link_ids + large_link_ids)
+            )
+        )
+        session.execute(
+            delete(Signal).where(
+                Signal.id.in_(first_signal_ids + large_signal_ids)
+            )
+        )
+
+
+def test_p1b_v2_confidence_changes_are_chronological_not_uuid_sorted(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    hypothesis_id, evidence_id = _seed_hypothesis_and_link(
+        session_factory, rw3_fixture
+    )
+    older_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    newer_at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    older_id = UUID(int=9_000)
+    newer_id = UUID(int=1_000)
+    with session_factory.begin() as session:
+        session.add_all(
+            [
+                ConfidenceChange(
+                    id=older_id,
+                    team_id=rw3_fixture.team_id,
+                    hypothesis_id=hypothesis_id,
+                    from_confidence="low",
+                    to_confidence="moderate",
+                    cause_kind="evidence",
+                    evidence_link_id=evidence_id,
+                    created_by_task_id=rw3_fixture.source_task_id,
+                    idempotency_key="p1b-older-confidence",
+                    team_revision=0,
+                    epoch_id=None,
+                    accepted_at=None,
+                    transition_ordinal=None,
+                    created_at=older_at,
+                ),
+                ConfidenceChange(
+                    id=newer_id,
+                    team_id=rw3_fixture.team_id,
+                    hypothesis_id=hypothesis_id,
+                    from_confidence="moderate",
+                    to_confidence="high",
+                    cause_kind="evidence",
+                    evidence_link_id=evidence_id,
+                    created_by_task_id=rw3_fixture.source_task_id,
+                    idempotency_key="p1b-newer-confidence",
+                    team_revision=0,
+                    epoch_id=None,
+                    accepted_at=None,
+                    transition_ordinal=None,
+                    created_at=newer_at,
+                ),
+            ]
+        )
+    context = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    ).assemble(created.task_id, 1)
+    changes = context.document["confidence_changes"]
+    assert [item["id"] for item in changes] == [str(older_id), str(newer_id)]
+    assert [item["created_at"] for item in changes] == sorted(
+        item["created_at"] for item in changes
+    )
+    assert context.manifest["confidence_change_ids"] == [
+        str(older_id), str(newer_id)
+    ]
+    assert context.manifest["total_confidence_change_count"] == 2
+    assert context.manifest["confidence_changes_truncated"] is False
+
+
+def test_p1b_v2_team_experience_filtering_and_replay_skip_retrieval(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    class StubRetriever:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.queries: list[str] = []
+
+        def retrieve(self, team_id: UUID, query: str):
+            self.calls += 1
+            self.queries.append(query)
+            return (SimpleNamespace(logical_core="domain_knowledge"),)
+
+    retriever = StubRetriever()
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    assembler = UpdateThreadContextAssembler(
+        session_factory,
+        snapshot_store,
+        team_experience_retriever=retriever,
+    )
+    first = assembler.assemble(created.task_id, 1)
+    assert retriever.calls == 1
+    assert retriever.queries == ["Supply conditions"]
+    assert first.document["team_experience"] == []
+    assert first.manifest["team_experience_query_hash"] is not None
+    replayed = assembler.assemble(created.task_id, 1)
+    assert replayed.replayed is True
+    assert replayed.snapshot_ref == first.snapshot_ref
+    assert retriever.calls == 1
+
+
+def test_p1b_v2_rejects_stale_team_experience_passages(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    class StaleRetriever:
+        def retrieve(self, team_id: UUID, query: str):
+            space = EmbeddingSpace(
+                provider="p1b-test",
+                model="p1b-model",
+                revision="p1b-r1",
+                dimensions=4,
+                configuration="p1b-test-v1",
+            )
+            return (
+                SimpleNamespace(
+                    logical_core="team_experience",
+                    signal_id=None,
+                    source_url=None,
+                    source_type=None,
+                    snapshot_ref=None,
+                    content_hash="sha256:" + "a" * 64,
+                    chunk_id=uuid4(),
+                    chunk_index=0,
+                    text="A stale retained-experience passage.",
+                    chunk_hash="sha256:" + "b" * 64,
+                    score=0.8,
+                    embedding_space_key=space.key,
+                    embedding_provider=space.provider,
+                    embedding_model=space.model,
+                    embedding_revision=space.revision,
+                    embedding_configuration=space.configuration,
+                    embedding_dimensions=space.dimensions,
+                    truncated=False,
+                    knowledge_item_id=uuid4(),
+                    knowledge_item_version=1,
+                    origin_learning_change_id=uuid4(),
+                    current_learning_change_id=uuid4(),
+                    content_hash_scheme="watch.r7b.knowledge-content.v2",
+                ),
+            )
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    with pytest.raises(
+        UpdateThreadContextError,
+        match="team_experience_item_not_current_or_eligible",
+    ):
+        UpdateThreadContextAssembler(
+            session_factory,
+            snapshot_store,
+            team_experience_retriever=StaleRetriever(),
+        ).assemble(created.task_id, 1)
+    with session_factory() as session:
+        assert session.scalar(
+            select(Event.id).where(
+                Event.task_id == created.task_id,
+                Event.type == CONTEXT_EVENT_TYPE,
+            )
+        ) is None
+
+
+def test_p1b_v1_context_replays_through_v2_configured_assembler(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    v1_assembler = UpdateThreadContextAssembler(session_factory, snapshot_store)
+    original = v1_assembler.assemble(created.task_id, 1)
+    assert original.document["schema_version"] == "rw3-update-thread-context-v1"
+
+    v2_assembler = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    )
+    replayed = v2_assembler.assemble(created.task_id, 1)
+    assert replayed.replayed is True
+    assert replayed.snapshot_ref == original.snapshot_ref
+    assert replayed.content_hash == original.content_hash
+    assert replayed.document["schema_version"] == "rw3-update-thread-context-v1"
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        verified = v2_assembler.verify_context_in_session(
+            session, task, original
+        )
+        assert verified.replayed is True
+    with pytest.raises(
+        UpdateThreadContextError,
+        match="update_thread_context_v1_disallows_team_experience",
+    ):
+        UpdateThreadContextAssembler(
+            session_factory,
+            snapshot_store,
+            context_version="v1",
+            team_experience_retriever=SimpleNamespace(),
+        )
+
+
+def test_p1b_v2_validates_canonical_team_experience_and_skips_retrieval_on_replay(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    experience = TeamExperienceEnv(
+        session_factory=session_factory,
+        snapshot_store=snapshot_store,
+        team_id=rw3_fixture.team_id,
+        policy_version=2,
+        schema_version=2,
+    )
+    with session_factory.begin() as session:
+        session.add(
+            TeamPolicy(
+                id=experience.policy_id,
+                team_id=rw3_fixture.team_id,
+                version=2,
+                schema_version=2,
+                rules={
+                    "sources": [],
+                    "review": {"knowledge_item_interval_days": 30},
+                },
+            )
+        )
+    item_id = experience.add_accepted_item(
+        title="P1b retained source review",
+        statement="Use the retained checklist to review incoming science sources.",
+        body="Preserve provenance, limitations, and counterexamples in every review.",
+    )
+    TeamExperienceIndexer(
+        session_factory, FakeEmbeddingProvider()
+    ).index_knowledge_item(item_id)
+    with session_factory() as session:
+        chunk = session.scalar(
+            select(TeamExperienceChunk).where(
+                TeamExperienceChunk.knowledge_item_id == item_id
+            )
+        )
+        assert chunk is not None
+        passage = SimpleNamespace(
+            signal_id=None,
+            source_url=None,
+            source_type=None,
+            snapshot_ref=None,
+            content_hash=chunk.item_content_hash,
+            chunk_id=chunk.id,
+            chunk_index=chunk.chunk_index,
+            text=chunk.chunk_text,
+            chunk_hash=chunk.chunk_hash,
+            score=0.91,
+            lexical_rank=1,
+            vector_rank=1,
+            embedding_space_key=chunk.embedding_space_key,
+            embedding_provider=chunk.embedding_provider,
+            embedding_model=chunk.embedding_model,
+            embedding_revision=chunk.embedding_revision,
+            embedding_configuration=chunk.embedding_configuration,
+            embedding_dimensions=chunk.embedding_dimensions,
+            truncated=False,
+            logical_core="team_experience",
+            knowledge_item_id=chunk.knowledge_item_id,
+            knowledge_item_version=chunk.item_version,
+            origin_learning_change_id=chunk.origin_learning_change_id,
+            current_learning_change_id=chunk.current_learning_change_id,
+            content_hash_scheme=chunk.content_hash_scheme,
+        )
+
+    class StubRetriever:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def retrieve(self, team_id: UUID, query: str):
+            self.calls += 1
+            return (
+                SimpleNamespace(logical_core="domain_knowledge"),
+                passage,
+            )
+
+    retriever = StubRetriever()
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    assembler = UpdateThreadContextAssembler(
+        session_factory,
+        snapshot_store,
+        context_version="v2",
+        team_experience_retriever=retriever,
+    )
+    first = assembler.assemble(created.task_id, 1)
+    assert retriever.calls == 1
+    assert len(first.document["team_experience"]) == 1
+    entry = first.document["team_experience"][0]
+    assert entry["knowledge_item_id"] == str(item_id)
+    assert entry["knowledge_item_version"] == chunk.item_version
+    assert entry["content_hash"] == chunk.item_content_hash
+    assert entry["origin_learning_change_id"] == str(
+        chunk.origin_learning_change_id
+    )
+    assert entry["current_learning_change_id"] == str(
+        chunk.current_learning_change_id
+    )
+    assert entry["chunk_id"] == str(chunk.id)
+    assert entry["chunk_hash"] == chunk.chunk_hash
+    assert entry["text"] == chunk.chunk_text
+    assert entry["score"] == 0.91
+    assert first.manifest["team_experience_chunk_ids"] == [str(chunk.id)]
+    assert first.manifest["team_experience_item_ids"] == [str(item_id)]
+
+    # Replay is authoritative and must not re-run retrieval or revalidate an
+    # index projection that has since become unavailable.
+    with session_factory.begin() as session:
+        index_state = session.scalar(
+            select(TeamExperienceIndexState).where(
+                TeamExperienceIndexState.knowledge_item_id == item_id
+            )
+        )
+        assert index_state is not None
+        index_state.status = "ineligible"
+    replayed = assembler.assemble(created.task_id, 1)
+    assert replayed.replayed is True
+    assert replayed.snapshot_ref == first.snapshot_ref
+    assert retriever.calls == 1
+
+
+
+def test_p1b_v2_rejects_cross_team_team_experience_projection(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    foreign = TeamExperienceEnv(
+        session_factory=session_factory,
+        snapshot_store=snapshot_store,
+    )
+    foreign.create()
+    item_id = foreign.add_accepted_item()
+    TeamExperienceIndexer(
+        session_factory, FakeEmbeddingProvider()
+    ).index_knowledge_item(item_id)
+    with session_factory() as session:
+        chunk = session.scalar(
+            select(TeamExperienceChunk).where(
+                TeamExperienceChunk.knowledge_item_id == item_id
+            )
+        )
+        assert chunk is not None
+        passage = SimpleNamespace(
+            signal_id=None,
+            source_url=None,
+            source_type=None,
+            snapshot_ref=None,
+            content_hash=chunk.item_content_hash,
+            chunk_id=chunk.id,
+            chunk_index=chunk.chunk_index,
+            text=chunk.chunk_text,
+            chunk_hash=chunk.chunk_hash,
+            score=0.85,
+            lexical_rank=1,
+            vector_rank=1,
+            embedding_space_key=chunk.embedding_space_key,
+            embedding_provider=chunk.embedding_provider,
+            embedding_model=chunk.embedding_model,
+            embedding_revision=chunk.embedding_revision,
+            embedding_configuration=chunk.embedding_configuration,
+            embedding_dimensions=chunk.embedding_dimensions,
+            truncated=False,
+            logical_core="team_experience",
+            knowledge_item_id=chunk.knowledge_item_id,
+            knowledge_item_version=chunk.item_version,
+            origin_learning_change_id=chunk.origin_learning_change_id,
+            current_learning_change_id=chunk.current_learning_change_id,
+            content_hash_scheme=chunk.content_hash_scheme,
+        )
+
+    class ForeignRetriever:
+        def retrieve(self, team_id: UUID, query: str):
+            return (passage,)
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    with pytest.raises(
+        UpdateThreadContextError,
+        match="team_experience_item_not_current_or_eligible",
+    ):
+        UpdateThreadContextAssembler(
+            session_factory,
+            snapshot_store,
+            context_version="v2",
+            team_experience_retriever=ForeignRetriever(),
+        ).assemble(created.task_id, 1)
+    with session_factory() as session:
+        assert session.scalar(
+            select(Event.id).where(
+                Event.task_id == created.task_id,
+                Event.type == CONTEXT_EVENT_TYPE,
+            )
+        ) is None
+
+
+def test_p1b_v1_mode_rejects_request_signal_id(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    request = UpdateThreadTaskRequest(
+        thread_id=rw3_fixture.thread_id,
+        idempotency_key=uuid4(),
+        signal_id=rw3_fixture.signal_id,
+    )
+    created = OperatorApplicationAdapter(session_factory).create_update_thread_task(
+        _principal(rw3_fixture.team_id), request
+    )
+    _admit_fixture_task(session_factory, created.task_id)
+    with pytest.raises(
+        UpdateThreadContextError,
+        match="update_thread_context_v1_disallows_signal_id",
+    ):
+        UpdateThreadContextAssembler(
+            session_factory, snapshot_store, context_version="v1"
+        ).assemble(created.task_id, 1)
+
+
+def test_p1b_operator_boundary_rejects_invalid_request_budget(
+    session_factory: sessionmaker[Session],
+    rw3_fixture: Fixture,
+) -> None:
+    request = UpdateThreadTaskRequest(
+        thread_id=rw3_fixture.thread_id,
+        idempotency_key=uuid4(),
+        budget={
+            "max_tool_calls": 1,
+            "max_cost_usd": 0.05,
+            "deadline_seconds": 120,
+        },
+    )
+    with pytest.raises(
+        OperatorApplicationError,
+        match="invalid_update_thread_budget",
+    ):
+        OperatorApplicationAdapter(session_factory).create_update_thread_task(
+            _principal(rw3_fixture.team_id), request
+        )

@@ -157,6 +157,7 @@ def create_update_thread_task(
     team_id: UUID,
     policy_version: int,
     event_payload: dict[str, Any],
+    budget: dict[str, Any] | None = None,
 ) -> UUID | None:
     from core.update_thread import (
         ALLOWED_WRITES,
@@ -164,7 +165,15 @@ def create_update_thread_task(
         REQUEST_EVENT_TYPE,
         TASK_BUDGET,
         TASK_TYPE,
+        _valid_update_thread_budget,
     )
+
+    if budget is None:
+        task_budget = dict(TASK_BUDGET)
+    else:
+        if not _valid_update_thread_budget(budget):
+            raise ValueError("update_thread_task_budget_invalid")
+        task_budget = dict(budget)
 
     inserted_id = session.scalar(
         pg_insert(Task)
@@ -179,7 +188,7 @@ def create_update_thread_task(
             plan_id=None,
             plan_action_id=None,
             allowed_writes=list(ALLOWED_WRITES),
-            budget=dict(TASK_BUDGET),
+            budget=task_budget,
             completed_at=None,
             max_attempts=MAX_ATTEMPTS,
         )
