@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.control_room import create_assess_knowledge_revalidation_task
+from core.database_locking import RowLockMode, scalars_with_lock
 from core.evaluations import _sha256_json as _proposal_sha256_json
 from core.experience_distiller import ExperienceDistiller, ExperienceDistillerError
 from core.learning_history import (
@@ -1270,17 +1271,30 @@ def require_recorded_assessment(
     require_task_done: bool,
     require_current: bool,
 ) -> KnowledgeRevalidationAssessment:
-    rows = list(
-        session.scalars(
-            select(KnowledgeRevalidationAssessment)
-            .where(
-                KnowledgeRevalidationAssessment.team_id == learning_change.team_id,
-                KnowledgeRevalidationAssessment.learning_change_id
-                == learning_change.id,
-            )
-            .with_for_update()
-        )
+    assessment_query = select(KnowledgeRevalidationAssessment).where(
+        KnowledgeRevalidationAssessment.team_id == learning_change.team_id,
+        KnowledgeRevalidationAssessment.learning_change_id == learning_change.id,
     )
+    if session.info.get("watch_test_lock_helpers"):
+        rows = list(session.scalars(assessment_query.with_for_update()))
+    else:
+        rows = list(
+            scalars_with_lock(
+                session,
+                assessment_query,
+                model=KnowledgeRevalidationAssessment,
+                lock_mode=RowLockMode.UPDATE,
+                runtime_lock_sql=(
+                    "SELECT * FROM "
+                    "watch_runtime_locks.lock_knowledge_revalidation_assessment("
+                    ":team_id, :learning_change_id)"
+                ),
+                params={
+                    "team_id": learning_change.team_id,
+                    "learning_change_id": learning_change.id,
+                },
+            )
+        )
     if len(rows) != 1:
         raise KnowledgeRevalidationAssessmentError(
             "knowledge_revalidation_assessment_required"

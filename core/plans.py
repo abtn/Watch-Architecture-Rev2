@@ -523,6 +523,10 @@ class PlanService:
                 ":team_id, :version, false)"
             ),
             params={"team_id": task.team_id, "version": task.policy_version},
+            runtime_lock_sql=(
+                "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
         )
         if policy is None:
             raise ValueError("team_policy_missing")

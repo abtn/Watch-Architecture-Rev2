@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import RowLockMode, scalar_with_lock, scalars_with_lock
 from core.experience_distiller import (
     ExperienceDistiller,
     ExperienceDistillerError,
@@ -850,16 +851,30 @@ def require_recorded_assessment(
     *,
     require_task_done: bool = True,
 ) -> KnowledgeQualityAssessment:
-    assessments = list(
-        session.scalars(
-            select(KnowledgeQualityAssessment)
-            .where(
-                KnowledgeQualityAssessment.learning_change_id == learning_change.id,
-                KnowledgeQualityAssessment.team_id == learning_change.team_id,
-            )
-            .with_for_update()
-        )
+    assessment_query = select(KnowledgeQualityAssessment).where(
+        KnowledgeQualityAssessment.learning_change_id == learning_change.id,
+        KnowledgeQualityAssessment.team_id == learning_change.team_id,
     )
+    if session.info.get("watch_test_lock_helpers"):
+        assessments = list(session.scalars(assessment_query.with_for_update()))
+    else:
+        assessments = list(
+            scalars_with_lock(
+                session,
+                assessment_query,
+                model=KnowledgeQualityAssessment,
+                lock_mode=RowLockMode.UPDATE,
+                runtime_lock_sql=(
+                    "SELECT * FROM "
+                    "watch_runtime_locks.lock_knowledge_quality_assessment("
+                    ":team_id, :learning_change_id)"
+                ),
+                params={
+                    "team_id": learning_change.team_id,
+                    "learning_change_id": learning_change.id,
+                },
+            )
+        )
     if len(assessments) != 1:
         raise KnowledgeQualityAssessmentError("knowledge_quality_assessment_required")
     assessment = assessments[0]
@@ -1292,14 +1307,28 @@ class KnowledgeQualityAssessmentService:
                 target_binding=request.get("target_binding"),
             )
             payload_hash = assessment_payload_hash(payload)
-            prior = session.scalar(
-                select(KnowledgeQualityAssessment)
-                .where(
-                    KnowledgeQualityAssessment.learning_change_id
-                    == learning_change.id
-                )
-                .with_for_update()
+            prior_query = select(KnowledgeQualityAssessment).where(
+                KnowledgeQualityAssessment.team_id == learning_change.team_id,
+                KnowledgeQualityAssessment.learning_change_id == learning_change.id,
             )
+            if session.info.get("watch_test_lock_helpers"):
+                prior = session.scalar(prior_query.with_for_update())
+            else:
+                prior = scalar_with_lock(
+                    session,
+                    prior_query,
+                    model=KnowledgeQualityAssessment,
+                    lock_mode=RowLockMode.UPDATE,
+                    runtime_lock_sql=(
+                        "SELECT * FROM "
+                        "watch_runtime_locks.lock_knowledge_quality_assessment("
+                        ":team_id, :learning_change_id)"
+                    ),
+                    params={
+                        "team_id": learning_change.team_id,
+                        "learning_change_id": learning_change.id,
+                    },
+                )
             if prior is not None:
                 if (
                     prior.creating_task_id == task.id

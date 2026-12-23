@@ -459,6 +459,10 @@ class StrategyService:
                 ":team_id, :version, false)"
             ),
             params={"team_id": task.team_id, "version": task.policy_version},
+            runtime_lock_sql=(
+                "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
         )
         if policy is None:
             return "team_policy_missing"
@@ -516,6 +520,10 @@ class StrategyService:
                 ":team_id, :version, false)"
             ),
             params={"team_id": task.team_id, "version": task.policy_version},
+            runtime_lock_sql=(
+                "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
         )
         if policy is None:
             return "team_policy_missing"
@@ -581,6 +589,9 @@ class StrategyService:
                     "SELECT * FROM watch_test_locks.lock_team_policies(:team_id)"
                 ),
                 params={"team_id": task.team_id},
+                runtime_lock_sql=(
+                    "SELECT * FROM watch_runtime_locks.lock_team_policies(:team_id)"
+                ),
             )
         )
         current = self._assessments.build_in_session(

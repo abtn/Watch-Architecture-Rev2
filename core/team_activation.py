@@ -13,7 +13,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.control_room import insert_activate_team_task
-from core.database_locking import CanonicalLockCoordinator, LockAcquisitionError
+from core.database_locking import (
+    CanonicalLockCoordinator,
+    LockAcquisitionError,
+    RowLockMode,
+    scalar_with_lock,
+)
 from core.models import Event, Task, Team, TeamPolicy, Thread
 from core.operator_application import (
     InvalidOperatorPrincipal,
@@ -256,8 +261,24 @@ def _lock_policy(
         statement = statement.order_by(TeamPolicy.version.desc()).limit(1)
     else:
         statement = statement.where(TeamPolicy.version == policy_version)
-    policy = session.scalar(
-        statement.with_for_update(read=True).execution_options(populate_existing=True)
+    policy = scalar_with_lock(
+        session,
+        statement,
+        model=TeamPolicy,
+        lock_mode=RowLockMode.SHARE,
+        test_lock_sql=(
+            "SELECT * FROM watch_test_locks.lock_team_policy("
+            ":team_id, :version, :latest)"
+        ),
+        params={
+            "team_id": team_id,
+            "version": policy_version if policy_version is not None else 0,
+            "latest": policy_version is None,
+        },
+        runtime_lock_sql=(
+            "SELECT * FROM watch_runtime_locks.lock_team_policy("
+            ":team_id, :version, :latest)"
+        ),
     )
     if policy is None:
         raise ActivateTeamValidationError("team_policy_missing")

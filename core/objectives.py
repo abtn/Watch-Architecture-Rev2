@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.database_locking import RowLockMode, scalar_with_lock
 from core.models import Event, Objective, Task, Team, TeamPolicy
 
 _TRANSITIONS = {
@@ -245,13 +246,23 @@ class ObjectiveService:
             raise ObjectiveValidationError("team_not_found")
         if team.status != "active":
             raise ObjectiveValidationError("team_not_active")
-        policy = session.scalar(
-            select(TeamPolicy)
-            .where(
+        policy = scalar_with_lock(
+            session,
+            select(TeamPolicy).where(
                 TeamPolicy.team_id == task.team_id,
                 TeamPolicy.version == task.policy_version,
-            )
-            .with_for_update(read=True)
+            ),
+            model=TeamPolicy,
+            lock_mode=RowLockMode.SHARE,
+            test_lock_sql=(
+                "SELECT * FROM watch_test_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
+            params={"team_id": task.team_id, "version": task.policy_version},
+            runtime_lock_sql=(
+                "SELECT * FROM watch_runtime_locks.lock_team_policy("
+                ":team_id, :version, false)"
+            ),
         )
         if policy is None:
             raise ObjectiveValidationError("team_policy_missing")
