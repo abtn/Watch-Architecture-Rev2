@@ -6198,7 +6198,7 @@ class _OpenAIUpdateThreadProvider(_FakeUpdateThreadProvider):
 def _evidence_response(
     hypothesis_id: UUID,
     signal_id: UUID,
-    quote_text: str,
+    quote_text: str | None,
 ) -> str:
     return json.dumps(
         {
@@ -6418,6 +6418,136 @@ def test_openai_update_thread_resolves_unique_utf8_quote_and_replays_receipt(
         assert evidence.quote_end == expected_end
 
 
+
+
+def test_openai_update_thread_accepts_verbatim_quote_over_300_characters(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    quote_sentence = (
+        "Independent observations across the measured redshift bins show a stable "
+        "residual pattern, and the calibration remains consistent after known "
+        "selection effects are accounted for. "
+    )
+    quote_text = quote_sentence * 3
+    assert 300 < len(quote_text) <= 4_000
+    prefix = "DESI reports Ω_m = 0.295 ± 0.015 — "
+    snapshot_text = prefix + quote_text + " Additional source material follows."
+    content = snapshot_text.encode("utf-8")
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, snapshot_ref, snapshot_hash = _seed_live_snapshot_and_hypothesis(
+        session_factory, snapshot_store, rw3_fixture, content
+    )
+    raw_completion = _evidence_response(
+        hypothesis_id, rw3_fixture.signal_id, quote_text
+    )
+    provider = _OpenAIUpdateThreadProvider(raw_completion)
+    cost_service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+
+    result = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        cost_service=cost_service,
+    ).run(task_id)
+
+    expected_start = len(prefix)
+    expected_end = expected_start + len(quote_text)
+    assert result.task_id == task_id
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        proposal_event = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        )
+        link = session.scalar(
+            select(EvidenceLink).where(
+                EvidenceLink.originating_task_id == task_id
+            )
+        )
+        assert task is not None and task.status == "done"
+        assert proposal_event is not None
+        stored_proposal = proposal_event.payload["proposals"][0]
+        assert stored_proposal["quote_start"] == expected_start
+        assert stored_proposal["quote_end"] == expected_end
+        assert link is not None
+        assert link.quote_text == quote_text
+        assert link.quote_start == expected_start
+        assert link.quote_end == expected_end
+        assert snapshot_text[link.quote_start:link.quote_end] == quote_text
+        assert link.quote_start != len(
+            snapshot_text[:link.quote_start].encode("utf-8")
+        )
+        assert link.snapshot_ref == snapshot_ref
+        assert link.snapshot_hash == snapshot_hash
+
+        from core.world_memory import load_model_update_thread_envelope
+
+        envelope = load_model_update_thread_envelope(session, task, 1, snapshot_store)
+        evidence = envelope.proposals[0]
+        assert evidence.quote_start == expected_start
+        assert evidence.quote_end == expected_end
+
+
+def test_openai_update_thread_accepts_unquoted_evidence_link(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    snapshot_text = "Source snapshot: a verified observation without a selected excerpt."
+    content = snapshot_text.encode("utf-8")
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    hypothesis_id, snapshot_ref, snapshot_hash = _seed_live_snapshot_and_hypothesis(
+        session_factory, snapshot_store, rw3_fixture, content
+    )
+    raw_completion = _evidence_response(
+        hypothesis_id, rw3_fixture.signal_id, None
+    )
+    provider = _OpenAIUpdateThreadProvider(raw_completion)
+    cost_service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+
+    result = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        cost_service=cost_service,
+    ).run(task_id)
+
+    assert result.task_id == task_id
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        proposal_event = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        )
+        link = session.scalar(
+            select(EvidenceLink).where(
+                EvidenceLink.originating_task_id == task_id
+            )
+        )
+        assert task is not None and task.status == "done"
+        assert proposal_event is not None
+        stored_proposal = proposal_event.payload["proposals"][0]
+        assert stored_proposal.get("quote_text") is None
+        assert stored_proposal.get("quote_start") is None
+        assert stored_proposal.get("quote_end") is None
+        assert link is not None
+        assert link.quote_text is None
+        assert link.quote_start is None
+        assert link.quote_end is None
+        assert link.snapshot_ref == snapshot_ref
+        assert link.snapshot_hash == snapshot_hash
 
 
 def test_openai_update_thread_non_ascii_quote_uses_character_offsets_across_turns(

@@ -240,10 +240,12 @@ def _resolve_model_proposals(
         ):
             continue
         quote = proposal.get("quote_text")
+        if quote is None:
+            continue
         if (
             not isinstance(quote, str)
             or not quote.strip()
-            or not 1 <= len(quote) <= 300
+            or not 1 <= len(quote) <= 4000
         ):
             raise ValueError("update_thread_quote_length_invalid")
         if team is None:
