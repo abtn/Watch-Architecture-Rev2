@@ -222,8 +222,6 @@ def _parse_model_response(raw_completion: str) -> UpdateThreadModelResponse:
     )
 
 
-
-
 def _build_output_diagnostic(
     error: Exception, raw_completion: str
 ) -> dict[str, Any]:
@@ -288,7 +286,10 @@ def _build_output_diagnostic(
         category = (
             message
             if 0 < len(message) <= 64
-            and all(character in "abcdefghijklmnopqrstuvwxyz0123456789_" for character in message)
+            and all(
+                character in "abcdefghijklmnopqrstuvwxyz0123456789_"
+                for character in message
+            )
             else "update_thread_model_output_invalid"
         )
         return {
@@ -971,7 +972,6 @@ class UpdateThreadWorker:
                     "update_thread_generation_receipt_invalid"
                 )
             return event.payload["raw_completion_text"]
-
 
     def _record_output_diagnostic(
         self,

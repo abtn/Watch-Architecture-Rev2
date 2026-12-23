@@ -6960,13 +6960,13 @@ def test_update_thread_output_rejection_records_content_free_pydantic_diagnostic
     assert error.diagnostic["proposal_index"] == 0
     assert error.diagnostic["proposal_key"] == "bad-stance"
     assert isinstance(error.diagnostic["detail"], str)
-    assert "proposals.0.stance" in error.diagnostic["detail"]
+    assert "proposals.0.evidence_link_add.stance" in error.diagnostic["detail"]
     assert "unknown" not in error.diagnostic["detail"]
     event = _single_output_rejected_event(session_factory, task_id)
     assert event.payload["category"] == "pydantic_validation_error"
     assert event.payload["proposal_index"] == 0
     assert event.payload["proposal_key"] == "bad-stance"
-    assert "proposals.0.stance" in str(event.payload["detail"])
+    assert "proposals.0.evidence_link_add.stance" in str(event.payload["detail"])
     assert "unknown" not in repr(event.payload)
 
 
@@ -6995,7 +6995,6 @@ def test_update_thread_output_rejection_records_malformed_json_diagnostic(
     assert event.payload["proposal_key"] is None
     assert isinstance(event.payload["detail"], str)
     assert event.payload["detail"].startswith("line=1;col=")
-
 
 
 def test_quote_resolver_does_not_overwrite_explicit_offsets(
