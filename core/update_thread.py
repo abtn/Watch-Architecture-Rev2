@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Any
 from uuid import UUID, uuid5
 
 from sqlalchemy import select
@@ -57,7 +58,7 @@ class UpdateThreadTaskRequest:
     thread_id: UUID
     idempotency_key: UUID
     signal_id: UUID | None = None
-    budget: dict[str, object] | None = None
+    budget: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
