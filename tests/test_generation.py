@@ -925,7 +925,7 @@ def test_openai_compatible_config_normalizes_and_validates_limits() -> None:
     assert config.response_format_json_object is True
 
 
-def test_openai_compatible_config_accepts_600_second_timeout_and_rejects_above() -> None:
+def test_openai_compatible_config_accepts_600_timeout_and_rejects_above() -> None:
     config = _openai_config(timeout_seconds=600.0)
     assert config.timeout_seconds == 600.0
 
