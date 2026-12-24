@@ -1310,6 +1310,44 @@ def test_update_thread_worker_caps_provider_timeout_at_thirty_seconds(
     assert provider.deadline_monotonic == 145.0
 
 
+def test_update_thread_worker_passes_live_provider_timeout_up_to_600_seconds(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        worker_module, "time", SimpleNamespace(monotonic=lambda: clock["now"])
+    )
+    _, created = _create_task(session_factory, rw3_fixture)
+    with session_factory.begin() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        task.budget = {
+            "max_tool_calls": 0,
+            "max_cost_usd": 0.05,
+            "deadline_seconds": 600,
+        }
+
+    provider = _FakeUpdateThreadProvider('{"proposals":[]}')
+    UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        runtime=_FixedAdmissionRuntime(session_factory, snapshot_store, 100.0),
+    ).run(created.task_id)
+
+    assert provider.calls == 1
+    assert provider.timeout_seconds == 600.0
+    assert provider.deadline_monotonic == 700.0
+    assert TASK_BUDGET == {
+        "max_tool_calls": 0,
+        "max_cost_usd": 0.02,
+        "deadline_seconds": 45,
+    }
+
+
 def test_update_thread_worker_provider_timeout_is_capped_by_remaining_deadline(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
@@ -4294,8 +4332,35 @@ def _model_proposal(index: int) -> dict[str, object]:
 
 def test_model_response_rejects_duplicate_json_object_keys() -> None:
     raw = '{"proposals":[],"proposals":[{"kind":"hypothesis_create"}]}'
-    with pytest.raises(ValueError, match="duplicate_json_object_key"):
+    with pytest.raises(worker_module._ModelOutputValidationError) as caught:
         worker_module._parse_model_response(raw)
+
+    assert isinstance(caught.value, ValueError)
+    assert str(caught.value) == "duplicate_json_object_key"
+    assert caught.value.category == "duplicate_json_object_key"
+    assert caught.value.detail == "key=proposals"
+
+
+@pytest.mark.parametrize(
+    ("duplicate_key", "expected_key"),
+    [
+        ("  bad \n\x01 key  ", "bad key"),
+        ("x" * 80, "x" * 64),
+    ],
+)
+def test_model_response_sanitizes_duplicate_json_object_key_diagnostic(
+    duplicate_key: str,
+    expected_key: str,
+) -> None:
+    encoded_key = json.dumps(duplicate_key)
+    raw = '{"proposals":[],' + encoded_key + ':0,' + encoded_key + ':1}'
+
+    with pytest.raises(worker_module._ModelOutputValidationError) as caught:
+        worker_module._parse_model_response(raw)
+
+    assert isinstance(caught.value, ValueError)
+    assert str(caught.value) == "duplicate_json_object_key"
+    assert caught.value.detail == f"key={expected_key}"
 
 
 @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
@@ -6305,14 +6370,14 @@ def test_update_thread_task_accepts_bounded_live_budget_without_changing_default
         task.budget = {
             "max_tool_calls": 0,
             "max_cost_usd": 0.05,
-            "deadline_seconds": 120,
+            "deadline_seconds": 600,
         }
     with session_factory() as session:
         task = session.get(Task, created.task_id)
         assert task is not None
         validate_update_thread_task_request(session, task)
         assert task.budget["max_cost_usd"] == 0.05
-        assert task.budget["deadline_seconds"] == 120
+        assert task.budget["deadline_seconds"] == 600
 
 
 @pytest.mark.parametrize(
@@ -6322,7 +6387,7 @@ def test_update_thread_task_accepts_bounded_live_budget_without_changing_default
         {"max_tool_calls": 0, "max_cost_usd": 0, "deadline_seconds": 120},
         {"max_tool_calls": 0, "max_cost_usd": 1.01, "deadline_seconds": 120},
         {"max_tool_calls": 0, "max_cost_usd": 0.05, "deadline_seconds": 0},
-        {"max_tool_calls": 0, "max_cost_usd": 0.05, "deadline_seconds": 301},
+        {"max_tool_calls": 0, "max_cost_usd": 0.05, "deadline_seconds": 601},
         {
             "max_tool_calls": 0,
             "max_cost_usd": 0.05,
@@ -6750,6 +6815,74 @@ def _single_output_rejected_event(
         )
         assert len(events) == 1
         return events[0]
+
+
+def test_update_thread_output_rejection_records_top_level_duplicate_key(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    error = _run_output_rejected_worker(
+        session_factory,
+        snapshot_store,
+        task_id,
+        '{"proposals":[],"proposals":[]}',
+    )
+
+    assert error.reason == "update_thread_model_output_invalid"
+    assert error.diagnostic == {
+        "category": "duplicate_json_object_key",
+        "proposal_index": None,
+        "proposal_key": None,
+        "detail": "key=proposals",
+    }
+    event = _single_output_rejected_event(session_factory, task_id)
+    assert event.payload["category"] == error.diagnostic["category"]
+    assert event.payload["detail"] == error.diagnostic["detail"]
+    assert event.payload["proposal_index"] is None
+    assert event.payload["proposal_key"] is None
+
+
+def test_update_thread_output_rejection_records_nested_duplicate_key_without_link_write(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    raw_completion = (
+        '{"proposals":[{"kind":"evidence_link_add","key":"duplicate-stance",'
+        f'"hypothesis_id":"{uuid4()}","source_kind":"signal",'
+        f'"signal_id":"{rw3_fixture.signal_id}","stance":"supports",'
+        '"stance":"challenges","quote_text":null}]}'
+    )
+    error = _run_output_rejected_worker(
+        session_factory, snapshot_store, task_id, raw_completion
+    )
+
+    assert error.reason == "update_thread_model_output_invalid"
+    assert error.diagnostic == {
+        "category": "duplicate_json_object_key",
+        "proposal_index": None,
+        "proposal_key": None,
+        "detail": "key=stance",
+    }
+    event = _single_output_rejected_event(session_factory, task_id)
+    assert event.payload["category"] == error.diagnostic["category"]
+    assert event.payload["detail"] == error.diagnostic["detail"]
+    assert session_factory is not None
+    with session_factory() as session:
+        assert session.scalar(
+            select(EvidenceLink.id).where(
+                EvidenceLink.originating_task_id == task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(Event.id).where(
+                Event.task_id == task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        ) is None
 
 
 def test_update_thread_output_rejection_records_missing_quote_diagnostic(

@@ -60,7 +60,7 @@ OUTPUT_REJECTED_EVENT_TYPE = "update_thread_output_rejected"
 MAX_MODEL_PROPOSALS = 8
 MAX_TASK_SECONDS = 45
 MAX_PROVIDER_TIMEOUT_SECONDS = 30
-MAX_LIVE_PROVIDER_TIMEOUT_SECONDS = 180
+MAX_LIVE_PROVIDER_TIMEOUT_SECONDS = 600
 TEST_PROVIDER_NAME = UPDATE_THREAD_TEST_PROVIDER
 
 
@@ -129,6 +129,7 @@ source_kind and no other source IDs. Include snapshot_ref and snapshot_hash only
 as a matching copied pair when present in Context. Do not add fields outside
 the selected schema. Do not fabricate a quote or resolve ambiguity yourself.
 An empty proposals array is valid.
+Never repeat a field name within the same JSON object.
 """
 
 
@@ -202,7 +203,15 @@ def _unique_json_object(
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("duplicate_json_object_key")
+            sanitized_key = _sanitize_diagnostic_token(key, 64)
+            raise _ModelOutputValidationError(
+                "duplicate_json_object_key",
+                detail=(
+                    f"key={sanitized_key}"
+                    if sanitized_key is not None
+                    else None
+                ),
+            )
         result[key] = value
     return result
 
