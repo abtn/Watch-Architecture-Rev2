@@ -541,7 +541,7 @@ At the time of the R8-S2 decision, this was a planning/documentation decision on
 
 ### Standby core gates — no speculative edits
 
-- Provider / task timeout cap (180s / 300s versus the current 600s behavior), per-proposal unresolved-quote isolation, and MINIMUM_SCORE_THRESHOLD = 0.65 remain untouched unless Phase 0 or Phase 1 evidence demonstrates a specific required correction.
+- Provider / task timeout cap (current core/ 180s / 300s cap versus Pilot v2's external 600s timeout), per-proposal unresolved-quote isolation, and MINIMUM_SCORE_THRESHOLD = 0.65 remain untouched unless Phase 0 or Phase 1 evidence demonstrates a specific required correction.
 - Any threshold recalibration must be justified by calibration-set evidence and reported against held-out results; the held-out split is never used for tuning.
 - Preserve all existing write-authority, provenance, replay, budget, and least-privilege boundaries. No speculative core/ edits are authorized.
 
