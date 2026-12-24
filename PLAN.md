@@ -474,6 +474,7 @@ Checkpoint 5 was a documentation-only reconciliation and did not itself authoriz
 The Operator accepted the R8-S2 disposition: **no capability expansion** for the R8-S1 technical-operability objective. Retain exactly CG-01 + C-01 in the disposable isolated environment. The assessment found no demonstrated missing capability that blocks the selected claims. Excluded capabilities remain deferred or separately gated; their omission is not a claim that they are implemented or generally unnecessary. Any future claim that depends on an excluded capability must return for a specific scope decision before implementation or execution.
 
 At the time of the R8-S2 decision, this was a planning/documentation decision only; it authorized no scenario invocation, Run ID allocation, evidence creation, environment provisioning/mutation, implementation, production/persistent database operation, live provider, campaign expansion, or R8-ready transition. Criterion 1 remained PARTIAL at that time. The separate bounded state-transition authorization was subsequently granted in R8-S5; all other exclusions remain.
+
 ## Post-DESI Hardening, F1, and R8 Diagnostics — verified closeout (2026-12-24)
 
 **Verified baseline:** main at c81390d7225fedd8af447eb538239cb051d610d6; Alembic has the single head 0029_f1_runtime_lock_helpers. The recorded engineering and live-stack results below are bounded to this baseline.
