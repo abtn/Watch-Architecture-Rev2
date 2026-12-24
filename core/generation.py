@@ -727,7 +727,7 @@ class OpenAICompatibleGenerationConfig:
             or not isinstance(self.timeout_seconds, (int, float))
             or not math.isfinite(self.timeout_seconds)
             or self.timeout_seconds <= 0
-            or self.timeout_seconds > 300
+            or self.timeout_seconds > 600
         ):
             raise ValueError("invalid_generation_timeout")
         if type(self.response_format_json_object) is not bool:

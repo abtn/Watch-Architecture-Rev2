@@ -925,6 +925,14 @@ def test_openai_compatible_config_normalizes_and_validates_limits() -> None:
     assert config.response_format_json_object is True
 
 
+def test_openai_compatible_config_accepts_600_second_timeout_and_rejects_above() -> None:
+    config = _openai_config(timeout_seconds=600.0)
+    assert config.timeout_seconds == 600.0
+
+    with pytest.raises(ValueError, match="invalid_generation_timeout"):
+        _openai_config(timeout_seconds=600.1)
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -940,7 +948,7 @@ def test_openai_compatible_config_normalizes_and_validates_limits() -> None:
         {"context_window_tokens": 1_023},
         {"context_window_tokens": True},
         {"timeout_seconds": True},
-        {"timeout_seconds": 301},
+        {"timeout_seconds": 601},
         {"input_usd_per_million_tokens": Decimal("0")},
         {"output_usd_per_million_tokens": Decimal("NaN")},
         {"pricing_revision": " "},
@@ -1032,6 +1040,38 @@ def test_openai_compatible_provider_posts_once_with_pinned_model_and_cost(
         + Decimal(17) * config.output_usd_per_million_tokens
     ) / Decimal(1_000_000)
     assert result.request_id == "avalai-request-1"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "http_error"])
+def test_openai_compatible_provider_does_not_retry_timeout_or_http_error(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    calls = 0
+
+    def fail_once(*_args: object, **_kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        if failure == "timeout":
+            raise TimeoutError("simulated provider timeout")
+        raise HTTPError(
+            "https://api.avalai.ir/v1/chat/completions",
+            503,
+            "provider error",
+            hdrs=None,
+            fp=None,
+        )
+
+    monkeypatch.setattr(generation, "_open_with_deadline", fail_once)
+    with pytest.raises(GenerationProviderError) as caught:
+        OpenAICompatibleGenerationProvider(_openai_config()).generate_raw(
+            system_prompt="System.",
+            user_prompt="User.",
+            timeout_seconds=600.0,
+        )
+
+    assert calls == 1
+    assert caught.value.retryable is True
 
 
 @pytest.mark.parametrize(
