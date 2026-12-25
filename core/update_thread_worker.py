@@ -118,8 +118,12 @@ Allowed proposal schemas (include only the listed fields):
    snapshot_ref and snapshot_hash may be included only when copied together
    from the matching source in Context.
 3. confidence_change: kind="confidence_change", key, hypothesis_id,
-   evidence_link_id, to_confidence="low"|"moderate"|"high". A supports link may
-   not lower confidence; a challenges link may not raise confidence.
+   evidence_link_id, to_confidence="low"|"moderate"|"high". evidence_link_id
+   MUST copy the UUID of an existing committed EvidenceLink already present in
+   Context.evidence_links. NEVER reference a newly proposed EvidenceLink from
+   this same turn, or any non-UUID / invented ID. Application-side validation
+   remains authoritative. A supports link may not lower confidence; a
+   challenges link may not raise confidence.
 4. hypothesis_transition: kind="hypothesis_transition", key, hypothesis_id,
    action="reject" with reason and no successor_hypothesis_id, OR action="supersede"
    with reason and successor_hypothesis_id referencing a hypothesis in this set.
@@ -702,6 +706,13 @@ class UpdateThreadWorker:
                 or not isinstance(generated.model, str)
                 or not isinstance(generated.usage, GenerationUsage)
                 or not isinstance(generated.raw_content, str)
+                or (
+                    generated.finish_reason is not None
+                    and (
+                        not isinstance(generated.finish_reason, str)
+                        or not generated.finish_reason.strip()
+                    )
+                )
             ):
                 self._cost_service.mark_unknown(
                     reservation, "generation_result_invalid"
@@ -719,6 +730,38 @@ class UpdateThreadWorker:
                 )
             if receipt.event_id is None:
                 raise UpdateThreadWorkerError("generation_receipt_missing")
+
+            if (
+                generated.finish_reason is not None
+                and generated.finish_reason != "stop"
+            ):
+                if generated.finish_reason == "length":
+                    category = "generation_truncated_length"
+                    detail = "finish_reason=length"
+                else:
+                    sanitized_reason = (
+                        _sanitize_diagnostic_token(generated.finish_reason, 64)
+                        or "unknown"
+                    )
+                    category = "generation_incomplete"
+                    detail = f"finish_reason={sanitized_reason}"
+                diagnostic = {
+                    "category": category,
+                    "proposal_index": None,
+                    "proposal_key": None,
+                    "detail": detail,
+                }
+                self._record_output_diagnostic(
+                    task_id,
+                    attempt,
+                    context.thread_id,
+                    receipt.event_id,
+                    diagnostic,
+                )
+                raise UpdateThreadWorkerError(
+                    "update_thread_model_output_invalid",
+                    diagnostic=diagnostic,
+                )
 
             self._check_deadline(deadline)
             raw_completion = self._load_receipt_text(
@@ -915,6 +958,7 @@ class UpdateThreadWorker:
                 "prompt_tokens": generated.usage.input_tokens,
                 "completion_tokens": generated.usage.output_tokens,
                 "raw_completion_text": generated.raw_content,
+                "finish_reason": generated.finish_reason,
             }
             prior = list(
                 session.scalars(
@@ -1144,6 +1188,14 @@ class UpdateThreadWorker:
                 or receipt_payload.get("actor_type") != "model_worker"
                 or receipt_payload.get("operation") != OPERATION
                 or not isinstance(receipt_payload.get("raw_completion_text"), str)
+                or (
+                    "finish_reason" in receipt_payload
+                    and receipt_payload["finish_reason"] is not None
+                    and (
+                        not isinstance(receipt_payload["finish_reason"], str)
+                        or not receipt_payload["finish_reason"].strip()
+                    )
+                )
             ):
                 raise UpdateThreadWorkerError(
                     "update_thread_generation_context_conflict"

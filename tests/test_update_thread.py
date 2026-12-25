@@ -1135,8 +1135,14 @@ class _FakeUpdateThreadProvider:
     provider_name = "watch_test_fake"
     model = "watch-rw3-update-thread-fake"
 
-    def __init__(self, raw_completion: str) -> None:
+    def __init__(
+        self,
+        raw_completion: str,
+        *,
+        finish_reason: str | None = None,
+    ) -> None:
         self.raw_completion = raw_completion
+        self.finish_reason = finish_reason
         self.calls = 0
         self.timeout_seconds: float | None = None
         self.deadline_monotonic: float | None = None
@@ -1182,7 +1188,399 @@ class _FakeUpdateThreadProvider:
             elapsed_seconds=0.001,
             request_id="rw3-fake-request",
             raw_content=self.raw_completion,
+            finish_reason=self.finish_reason,
         )
+
+
+def test_update_thread_finish_reason_stop_commits_and_replays_cleanly(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    hypothesis_id = uuid4()
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "hypothesis_create",
+                    "key": "finish-reason-stop",
+                    "hypothesis_id": str(hypothesis_id),
+                    "statement": "A normally completed generation is committed.",
+                    "confidence": "low",
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+    provider = _FakeUpdateThreadProvider(
+        raw_completion,
+        finish_reason="stop",
+    )
+
+    result = UpdateThreadWorker(
+        session_factory, snapshot_store, provider
+    ).run(created.task_id)
+
+    assert result.proposals
+    assert provider.calls == 1
+    from core.world_memory import (
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        receipt = session.get(Event, result.receipt_event_id)
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert task is not None and task.status == "done"
+        assert receipt is not None
+        assert receipt.payload["finish_reason"] == "stop"
+        assert marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, result.attempt, snapshot_store
+        )
+        replayed = validate_model_update_thread_marker(
+            session, task, envelope, marker, snapshot_store
+        )
+        assert replayed.replayed is True
+        assert session.get(Hypothesis, hypothesis_id) is not None
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expected_category", "expected_detail"),
+    [
+        ("length", "generation_truncated_length", "finish_reason=length"),
+        ("content_filter", "generation_incomplete", "finish_reason=content_filter"),
+    ],
+)
+def test_update_thread_incomplete_finish_reason_fails_without_world_memory_writes(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    finish_reason: str,
+    expected_category: str,
+    expected_detail: str,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    hypothesis_id = uuid4()
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "hypothesis_create",
+                    "key": "must-not-commit-truncated-output",
+                    "hypothesis_id": str(hypothesis_id),
+                    "statement": (
+                        "This JSON is valid but its generation was incomplete."
+                    ),
+                    "confidence": "low",
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+    provider = _FakeUpdateThreadProvider(
+        raw_completion,
+        finish_reason=finish_reason,
+    )
+
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        UpdateThreadWorker(
+            session_factory, snapshot_store, provider
+        ).run(created.task_id)
+
+    assert caught.value.reason == "update_thread_model_output_invalid"
+    assert caught.value.diagnostic == {
+        "category": expected_category,
+        "proposal_index": None,
+        "proposal_key": None,
+        "detail": expected_detail,
+    }
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        receipt = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == RECEIPT_EVENT_TYPE,
+            )
+        )
+        diagnostic = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == OUTPUT_REJECTED_EVENT_TYPE,
+            )
+        )
+        charge = session.scalar(
+            select(TaskGenerationCharge).where(
+                TaskGenerationCharge.task_id == created.task_id
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert receipt is not None
+        assert receipt.payload["finish_reason"] == finish_reason
+        assert receipt.payload["raw_completion_text"] == raw_completion
+        assert diagnostic is not None
+        assert diagnostic.payload["category"] == expected_category
+        assert diagnostic.payload["detail"] == expected_detail
+        assert raw_completion not in json.dumps(diagnostic.payload)
+        assert charge is not None and charge.status == "reconciled"
+        assert session.scalar(
+            select(Event.id).where(
+                Event.task_id == created.task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        ) is None
+        assert session.get(Hypothesis, hypothesis_id) is None
+        assert session.scalar(
+            select(EvidenceLink.id).where(
+                EvidenceLink.originating_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(ConfidenceChange.id).where(
+                ConfidenceChange.created_by_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(Event.id).where(
+                Event.task_id == created.task_id,
+                Event.type.in_(
+                    (
+                        "update_thread_committed",
+                        "update_thread_rejected",
+                        "update_thread_proposal_accepted",
+                        "update_thread_proposal_rejected",
+                    )
+                ),
+            )
+        ) is None
+
+
+def test_update_thread_rejects_non_uuid_confidence_change_evidence_reference(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    hypothesis_id, evidence_id = _seed_hypothesis_and_link(
+        session_factory, rw3_fixture
+    )
+    _, created = _create_task(session_factory, rw3_fixture)
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "confidence_change",
+                    "key": "invalid-evidence-link-id",
+                    "hypothesis_id": str(hypothesis_id),
+                    "evidence_link_id": "not-a-uuid",
+                    "to_confidence": "moderate",
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+    provider = _FakeUpdateThreadProvider(raw_completion)
+
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        UpdateThreadWorker(
+            session_factory, snapshot_store, provider
+        ).run(created.task_id)
+
+    assert caught.value.reason == "update_thread_model_output_invalid"
+    assert caught.value.diagnostic is not None
+    assert caught.value.diagnostic["category"] == "pydantic_validation_error"
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        hypothesis = session.get(Hypothesis, hypothesis_id)
+        evidence = session.get(EvidenceLink, evidence_id)
+        revision = session.scalar(
+            select(Team.world_memory_revision).where(
+                Team.id == rw3_fixture.team_id
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert hypothesis is not None and hypothesis.confidence == "low"
+        assert evidence is not None
+        assert evidence.originating_task_id == rw3_fixture.source_task_id
+        assert revision == 0
+        assert session.scalar(
+            select(Event.id).where(
+                Event.task_id == created.task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        ) is None
+        assert session.scalar(
+            select(EvidenceLink.id).where(
+                EvidenceLink.originating_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(ConfidenceChange.id).where(
+                ConfidenceChange.created_by_task_id == created.task_id
+            )
+        ) is None
+
+
+def test_update_thread_rejects_dangling_uuid_confidence_change_evidence_reference(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    hypothesis_id, existing_evidence_id = _seed_hypothesis_and_link(
+        session_factory, rw3_fixture
+    )
+    dangling_evidence_id = uuid4()
+    assert dangling_evidence_id != existing_evidence_id
+    _, created = _create_task(session_factory, rw3_fixture)
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "confidence_change",
+                    "key": "dangling-evidence-link-id",
+                    "hypothesis_id": str(hypothesis_id),
+                    "evidence_link_id": str(dangling_evidence_id),
+                    "to_confidence": "moderate",
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+    provider = _FakeUpdateThreadProvider(raw_completion)
+    with session_factory() as session:
+        before = session.get(Hypothesis, hypothesis_id)
+        assert before is not None
+        before_confidence = before.confidence
+        before_touched = before.last_touched_at
+        revision_before = session.scalar(
+            select(Team.world_memory_revision).where(
+                Team.id == rw3_fixture.team_id
+            )
+        )
+        assert session.get(EvidenceLink, dangling_evidence_id) is None
+
+    UpdateThreadWorker(session_factory, snapshot_store, provider).run(
+        created.task_id
+    )
+
+    assert provider.calls == 1
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        hypothesis = session.get(Hypothesis, hypothesis_id)
+        rejection = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_proposal_rejected",
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert hypothesis is not None
+        assert hypothesis.confidence == before_confidence
+        assert hypothesis.last_touched_at == before_touched
+        assert rejection is not None
+        assert rejection.payload["reason"] == (
+            "confidence_evidence_not_for_hypothesis"
+        )
+        assert session.scalar(
+            select(EvidenceLink.id).where(
+                EvidenceLink.originating_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(ConfidenceChange.id).where(
+                ConfidenceChange.created_by_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(Team.world_memory_revision).where(
+                Team.id == rw3_fixture.team_id
+            )
+        ) == revision_before
+
+
+def test_update_thread_snapshot_reference_mismatch_fails_closed_without_writes(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    hypothesis_id, _ = _seed_hypothesis_and_link(
+        session_factory, rw3_fixture
+    )
+    _, created = _create_task(session_factory, rw3_fixture)
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "evidence_link_add",
+                    "key": "snapshot-reference-mismatch",
+                    "hypothesis_id": str(hypothesis_id),
+                    "source_kind": "signal",
+                    "signal_id": str(rw3_fixture.signal_id),
+                    "stance": "supports",
+                    "quote_text": _QUOTE,
+                    "snapshot_ref": "foreign-snapshot-reference",
+                    "snapshot_hash": "sha256:" + ("0" * 64),
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+    provider = _FakeUpdateThreadProvider(raw_completion)
+
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        UpdateThreadWorker(
+            session_factory, snapshot_store, provider
+        ).run(created.task_id)
+
+    assert caught.value.reason == "update_thread_model_output_invalid"
+    assert caught.value.diagnostic == {
+        "category": "update_thread_snapshot_reference_invalid",
+        "proposal_index": 0,
+        "proposal_key": "snapshot-reference-mismatch",
+        "detail": "snapshot_reference_mismatch",
+    }
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        diagnostic = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == OUTPUT_REJECTED_EVENT_TYPE,
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert diagnostic is not None
+        assert diagnostic.payload["category"] == (
+            "update_thread_snapshot_reference_invalid"
+        )
+        assert diagnostic.payload["detail"] == "snapshot_reference_mismatch"
+        assert raw_completion not in json.dumps(diagnostic.payload)
+        assert session.scalar(
+            select(Event.id).where(
+                Event.task_id == created.task_id,
+                Event.type == PROPOSALS_EVENT_TYPE,
+            )
+        ) is None
+        assert session.scalar(
+            select(EvidenceLink.id).where(
+                EvidenceLink.originating_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(ConfidenceChange.id).where(
+                ConfidenceChange.created_by_task_id == created.task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(Team.world_memory_revision).where(
+                Team.id == rw3_fixture.team_id
+            )
+        ) == 0
 
 
 def test_provider_timeout_at_task_deadline_is_terminal_and_keeps_charge_unknown(
@@ -1845,6 +2243,11 @@ def test_update_thread_recovery_rejects_proposal_event_persisted_at_or_after_dea
         "duplicate",
         "malformed",
         "future",
+        "finish_reason_boolean",
+        "finish_reason_integer",
+        "finish_reason_empty",
+        "finish_reason_whitespace",
+        "unknown_key",
     ],
 )
 def test_update_thread_receipt_history_validation_rejects_invalid_history(
@@ -1884,6 +2287,16 @@ def test_update_thread_receipt_history_validation_rejects_invalid_history(
             payload.pop("raw_completion_text")
         elif tamper == "future":
             payload["attempt"] = task.attempt_count + 1
+        elif tamper == "finish_reason_boolean":
+            payload["finish_reason"] = True
+        elif tamper == "finish_reason_integer":
+            payload["finish_reason"] = 1
+        elif tamper == "finish_reason_empty":
+            payload["finish_reason"] = ""
+        elif tamper == "finish_reason_whitespace":
+            payload["finish_reason"] = "  \n "
+        elif tamper == "unknown_key":
+            payload["unexpected"] = "must be rejected"
         elif tamper == "duplicate":
             session.add(
                 Event(
@@ -1901,6 +2314,67 @@ def test_update_thread_receipt_history_validation_rejects_invalid_history(
 
         with pytest.raises(WorldMemoryError):
             _validate_update_thread_receipt_history(session, task)
+
+
+def test_update_thread_legacy_receipt_without_finish_reason_replays_cleanly(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    from core.world_memory import (
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    _, created = _create_task(session_factory, rw3_fixture)
+    hypothesis_id = uuid4()
+    raw_completion = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "hypothesis_create",
+                    "key": "legacy-receipt-replay",
+                    "hypothesis_id": str(hypothesis_id),
+                    "statement": "Historical receipts remain replayable.",
+                    "confidence": "low",
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+    result = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        _FakeUpdateThreadProvider(raw_completion),
+    ).run(created.task_id)
+
+    with session_factory.begin() as session:
+        receipt = session.get(Event, result.receipt_event_id)
+        assert receipt is not None
+        payload = dict(receipt.payload)
+        payload.pop("finish_reason")
+        session.execute(
+            update(Event).where(Event.id == receipt.id).values(payload=payload)
+        )
+
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert task is not None
+        assert marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, result.attempt, snapshot_store
+        )
+        replayed = validate_model_update_thread_marker(
+            session, task, envelope, marker, snapshot_store
+        )
+        assert replayed.replayed is True
+        assert session.get(Hypothesis, hypothesis_id) is not None
 
 
 def test_update_thread_task_contract_keeps_two_cent_budget_and_three_starts() -> None:

@@ -294,6 +294,7 @@ class GenerationResult:
     elapsed_seconds: float
     request_id: str | None
     raw_content: str | None = None
+    finish_reason: str | None = None
 
 
 class GenerationProvider(Protocol):
@@ -462,6 +463,7 @@ class CloudflareWorkersAIGenerationProvider:
             elapsed_seconds=result.elapsed_seconds,
             request_id=result.request_id,
             raw_content=result.raw_content,
+            finish_reason=result.finish_reason,
         )
 
     def generate_raw(
@@ -852,6 +854,7 @@ class OpenAICompatibleGenerationProvider:
             elapsed_seconds=result.elapsed_seconds,
             request_id=result.request_id,
             raw_content=result.raw_content,
+            finish_reason=result.finish_reason,
         )
 
     def generate_raw(
@@ -971,6 +974,13 @@ class OpenAICompatibleGenerationProvider:
             raise GenerationProviderError(
                 "openai_compatible_missing_completion_choice"
             )
+        finish_reason = choices[0].get("finish_reason")
+        if finish_reason is not None:
+            if not isinstance(finish_reason, str) or not finish_reason.strip():
+                raise GenerationProviderError(
+                    "openai_compatible_finish_reason_invalid"
+                )
+            finish_reason = finish_reason.strip()
         message = choices[0].get("message")
         if not isinstance(message, dict):
             raise GenerationProviderError(
@@ -1013,4 +1023,5 @@ class OpenAICompatibleGenerationProvider:
             elapsed_seconds=elapsed,
             request_id=request_id if isinstance(request_id, str) else None,
             raw_content=content,
+            finish_reason=finish_reason,
         )

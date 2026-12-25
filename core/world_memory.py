@@ -128,7 +128,19 @@ def _validate_update_thread_receipt_history(
             raise WorldMemoryError("update_thread_generation_receipt_duplicate")
         attempts.add(attempt)
         if (
-            set(payload) != _UPDATE_THREAD_RECEIPT_KEYS
+            (
+                set(payload) != _UPDATE_THREAD_RECEIPT_KEYS
+                and set(payload)
+                != _UPDATE_THREAD_RECEIPT_KEYS | {"finish_reason"}
+            )
+            or (
+                "finish_reason" in payload
+                and payload["finish_reason"] is not None
+                and (
+                    not isinstance(payload["finish_reason"], str)
+                    or not payload["finish_reason"].strip()
+                )
+            )
             or type(payload.get("schema_version")) is not int
             or payload["schema_version"] != 1
             or payload.get("task_id") != str(task.id)
@@ -963,7 +975,18 @@ def _verified_model_receipt(
         "raw_completion_text",
     }
     if (
-        set(receipt) != expected_receipt_keys
+        (
+            set(receipt) != expected_receipt_keys
+            and set(receipt) != expected_receipt_keys | {"finish_reason"}
+        )
+        or (
+            "finish_reason" in receipt
+            and receipt["finish_reason"] is not None
+            and (
+                not isinstance(receipt["finish_reason"], str)
+                or not receipt["finish_reason"].strip()
+            )
+        )
         or type(receipt.get("schema_version")) is not int
         or receipt.get("schema_version") != 1
         or receipt.get("task_id") != str(task.id)
@@ -1853,8 +1876,17 @@ def validate_model_update_thread_terminal(
                 session, task
             )
             return
+        receipt_payload = receipt_event.payload
+        if (
+            observation.failure_reason == "update_thread_model_output_invalid"
+            and receipt_payload.get("finish_reason") not in (None, "stop")
+        ):
+            WorldMemoryCommitService._assert_model_empty_set_has_no_writes(
+                session, task
+            )
+            return
         try:
-            receipt = receipt_event.payload
+            receipt = receipt_payload
             _resolve_model_proposals(
                 receipt["raw_completion_text"], session, task, snapshot_store
             )
