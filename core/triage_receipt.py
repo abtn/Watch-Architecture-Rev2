@@ -61,7 +61,6 @@ from core.triage_matcher import (
     MAX_RECEIPT_PAYLOAD_BYTES,
     MINIMUM_SCORE_THRESHOLD,
     TRIAGE_CHUNKING_VERSION,
-    is_supported_matcher_parameters,
     TRIAGE_MATCHER_ID,
     TRIAGE_MATCHER_VERSION,
     WINNER_MARGIN,
@@ -69,6 +68,7 @@ from core.triage_matcher import (
     assessment_fingerprint,
     candidate_profile_fingerprint,
     cosine_similarity_decimal,
+    is_supported_matcher_parameters,
     signal_projection_fingerprint,
     vector_fingerprint,
 )
