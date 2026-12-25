@@ -677,6 +677,7 @@ def test_historical_matcher_parameter_receipt_replays_without_rescoring(
         session_factory, snapshot_store, prerequisites
     )
     historical_parameters = dict(historical_parameters)
+    historical_threshold = Decimal(str(historical_parameters["minimum_threshold"]))
     with monkeypatch.context() as historical_patch:
         historical_patch.setattr(
             "core.triage_matcher.MATCHER_PARAMETERS",
@@ -685,6 +686,14 @@ def test_historical_matcher_parameter_receipt_replays_without_rescoring(
         historical_patch.setattr(
             "core.triage_receipt.MATCHER_PARAMETERS",
             historical_parameters,
+        )
+        historical_patch.setattr(
+            "core.triage_matcher.MINIMUM_SCORE_THRESHOLD",
+            historical_threshold,
+        )
+        historical_patch.setattr(
+            "core.triage_receipt.MINIMUM_SCORE_THRESHOLD",
+            historical_threshold,
         )
         original = record_triage_assessment_receipt(
             session_factory,
