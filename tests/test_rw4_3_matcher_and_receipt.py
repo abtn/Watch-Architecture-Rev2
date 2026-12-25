@@ -716,7 +716,9 @@ def test_historical_matcher_parameter_receipt_replays_without_rescoring(
         receipt_event.payload = historical_payload
 
     def fail_score(*args, **kwargs):
-        raise AssertionError("historical receipt replay must not rerun cosine similarity")
+        raise AssertionError(
+            "historical receipt replay must not rerun cosine similarity"
+        )
 
     monkeypatch.setattr("core.triage_receipt.cosine_similarity_decimal", fail_score)
     replayed = record_triage_assessment_receipt(
