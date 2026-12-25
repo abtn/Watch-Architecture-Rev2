@@ -1876,8 +1876,17 @@ def validate_model_update_thread_terminal(
                 session, task
             )
             return
+        receipt_payload = receipt_event.payload
+        if (
+            observation.failure_reason == "update_thread_model_output_invalid"
+            and receipt_payload.get("finish_reason") not in (None, "stop")
+        ):
+            WorldMemoryCommitService._assert_model_empty_set_has_no_writes(
+                session, task
+            )
+            return
         try:
-            receipt = receipt_event.payload
+            receipt = receipt_payload
             _resolve_model_proposals(
                 receipt["raw_completion_text"], session, task, snapshot_store
             )
