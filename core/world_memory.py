@@ -128,7 +128,19 @@ def _validate_update_thread_receipt_history(
             raise WorldMemoryError("update_thread_generation_receipt_duplicate")
         attempts.add(attempt)
         if (
-            set(payload) != _UPDATE_THREAD_RECEIPT_KEYS
+            (
+                set(payload) != _UPDATE_THREAD_RECEIPT_KEYS
+                and set(payload)
+                != _UPDATE_THREAD_RECEIPT_KEYS | {"finish_reason"}
+            )
+            or (
+                "finish_reason" in payload
+                and payload["finish_reason"] is not None
+                and (
+                    not isinstance(payload["finish_reason"], str)
+                    or not payload["finish_reason"].strip()
+                )
+            )
             or type(payload.get("schema_version")) is not int
             or payload["schema_version"] != 1
             or payload.get("task_id") != str(task.id)

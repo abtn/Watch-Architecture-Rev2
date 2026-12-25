@@ -1001,7 +1001,10 @@ def test_openai_compatible_provider_posts_once_with_pinned_model_and_cost(
     document = {
         "id": "avalai-request-1",
         "model": config.model,
-        "choices": [{"message": {"role": "assistant", "content": '{"proposals":[]}'}}],
+        "choices": [{
+            "message": {"role": "assistant", "content": '{"proposals":[]}'},
+            "finish_reason": "stop",
+        }],
         "usage": {"prompt_tokens": 321, "completion_tokens": 17, "total_tokens": 338},
     }
     captured: dict[str, object] = {}
@@ -1040,6 +1043,82 @@ def test_openai_compatible_provider_posts_once_with_pinned_model_and_cost(
         + Decimal(17) * config.output_usd_per_million_tokens
     ) / Decimal(1_000_000)
     assert result.request_id == "avalai-request-1"
+    assert result.finish_reason == "stop"
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "include_finish_reason", "expected"),
+    [
+        ("length", True, "length"),
+        (" length ", True, "length"),
+        (None, True, None),
+        (None, False, None),
+    ],
+)
+def test_openai_compatible_provider_captures_optional_finish_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    finish_reason: str | None,
+    include_finish_reason: bool,
+    expected: str | None,
+) -> None:
+    config = _openai_config()
+    choice: dict[str, object] = {"message": {"content": '{"proposals":[]}'}}
+    if include_finish_reason:
+        choice["finish_reason"] = finish_reason
+    document = {
+        "id": "request",
+        "model": config.model,
+        "choices": [choice],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    monkeypatch.setattr(
+        generation,
+        "_open_with_deadline",
+        lambda *_args, **_kwargs: nullcontext(FakeHTTPResponse(document)),
+    )
+
+    result = OpenAICompatibleGenerationProvider(config).generate_raw(
+        system_prompt="System.",
+        user_prompt="User.",
+    )
+
+    assert result.finish_reason == expected
+
+
+@pytest.mark.parametrize(
+    "finish_reason",
+    ["", "  ", True, 1, [], {}],
+)
+def test_openai_compatible_provider_rejects_invalid_finish_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    finish_reason: object,
+) -> None:
+    config = _openai_config()
+    document = {
+        "id": "request",
+        "model": config.model,
+        "choices": [
+            {
+                "message": {"content": '{"proposals":[]}'},
+                "finish_reason": finish_reason,
+            }
+        ],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    monkeypatch.setattr(
+        generation,
+        "_open_with_deadline",
+        lambda *_args, **_kwargs: nullcontext(FakeHTTPResponse(document)),
+    )
+
+    with pytest.raises(
+        GenerationProviderError,
+        match="openai_compatible_finish_reason_invalid",
+    ):
+        OpenAICompatibleGenerationProvider(config).generate_raw(
+            system_prompt="System.",
+            user_prompt="User.",
+        )
 
 
 @pytest.mark.parametrize("failure", ["timeout", "http_error"])
