@@ -50,7 +50,6 @@ from core.triage_matcher import (
     TRIAGE_MATCHER_VERSION,
     WINNER_MARGIN,
     TriageMatcherInputError,
-    _select_result,
     assessment_fingerprint,
     candidate_profile_fingerprint,
     cosine_similarity_decimal,
@@ -61,9 +60,10 @@ from core.triage_receipt import (
     TriageAssessmentResult,
     TriageIncomingProjectionUnavailable,
     TriageReceiptCorrupt,
+    _Request,
     _insert_receipt,
     _lock_signal,
-    _Request,
+    _select_result,
     record_triage_assessment_receipt,
 )
 
