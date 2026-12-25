@@ -50,7 +50,6 @@ from core.triage_matcher import (
     TRIAGE_MATCHER_VERSION,
     WINNER_MARGIN,
     TriageMatcherInputError,
-    assessment_fingerprint,
     candidate_profile_fingerprint,
     cosine_similarity_decimal,
     signal_projection_fingerprint,
@@ -677,43 +676,24 @@ def test_historical_matcher_parameter_receipt_replays_without_rescoring(
     task_id, _, _, _ = _base_case(
         session_factory, snapshot_store, prerequisites
     )
-    original = record_triage_assessment_receipt(
-        session_factory,
-        task_id=task_id,
-        attempt=1,
-        expected_embedding_space_key=SPACE_KEY,
-    )
-    assert original.payload is not None
-    historical_payload = dict(original.payload)
     historical_parameters = dict(historical_parameters)
-    historical_payload["matcher_parameters"] = historical_parameters
-    historical_payload["assessment_fingerprint"] = assessment_fingerprint(
-        request_fingerprint=historical_payload["request_fingerprint"],
-        embedding_space_key=historical_payload["embedding_space_key"],
-        assessment_team_revision=historical_payload["assessment_team_revision"],
-        candidate_profile_fingerprint_value=(
-            historical_payload["candidate_profile_fingerprint"]
-        ),
-        signal_projection_fingerprint_value=(
-            historical_payload["signal_projection_fingerprint"]
-        ),
-        consulted_signal_ids=historical_payload["consulted_signal_ids"],
-        candidate_scores=historical_payload["candidate_scores"],
-        selected_result=historical_payload["selected_result"],
-        candidate_profile_complete=historical_payload["candidate_profile_complete"],
-        signal_projection_complete=historical_payload["signal_projection_complete"],
-        candidate_scan=historical_payload["candidate_scan"],
-        matcher_parameters=historical_parameters,
-    )
-    with session_factory.begin() as session:
-        receipt_event = session.scalar(
-            select(Event).where(
-                Event.task_id == task_id,
-                Event.type == "triage_signal_assessed",
-            )
+    with monkeypatch.context() as historical_patch:
+        historical_patch.setattr(
+            "core.triage_matcher.MATCHER_PARAMETERS",
+            historical_parameters,
         )
-        assert receipt_event is not None
-        receipt_event.payload = historical_payload
+        historical_patch.setattr(
+            "core.triage_receipt.MATCHER_PARAMETERS",
+            historical_parameters,
+        )
+        original = record_triage_assessment_receipt(
+            session_factory,
+            task_id=task_id,
+            attempt=1,
+            expected_embedding_space_key=SPACE_KEY,
+        )
+    assert original.payload is not None
+    assert original.payload["matcher_parameters"] == historical_parameters
 
     def fail_score(*args, **kwargs):
         raise AssertionError(
@@ -725,7 +705,7 @@ def test_historical_matcher_parameter_receipt_replays_without_rescoring(
         session_factory,
         task_id=task_id,
         attempt=1,
-        expected_embedding_space_key=SPACE_KEY,
+        expected_embedding_space_key="sha256:" + ("f" * 64),
     )
     assert replayed.outcome == "replayed"
     assert replayed.event_id == original.event_id
