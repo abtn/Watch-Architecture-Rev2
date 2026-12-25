@@ -40,6 +40,7 @@ from core.triage_identity import (
     canonical_triage_task_id,
 )
 from core.triage_matcher import (
+    HISTORICAL_MATCHER_PARAMETERS,
     MATCHER_PARAMETERS,
     MAX_CANDIDATE_THREADS,
     MAX_CHUNKS_PER_SIGNAL,
@@ -49,6 +50,8 @@ from core.triage_matcher import (
     TRIAGE_MATCHER_VERSION,
     WINNER_MARGIN,
     TriageMatcherInputError,
+    _select_result,
+    assessment_fingerprint,
     candidate_profile_fingerprint,
     cosine_similarity_decimal,
     signal_projection_fingerprint,
@@ -488,17 +491,17 @@ def test_vector_fingerprint_and_cosine_are_float32_canonical() -> None:
     )
     assert cosine_similarity_decimal([1.0, 0.0], [1.0, 0.0]) == Decimal("1.000000")
     assert cosine_similarity_decimal([1.0, 0.0], [0.0, 1.0]) == Decimal("0.000000")
-    assert MINIMUM_SCORE_THRESHOLD == Decimal("0.650000")
-    assert MATCHER_PARAMETERS["minimum_threshold"] == "0.650000"
+    assert MINIMUM_SCORE_THRESHOLD == Decimal("0.575000")
+    assert MATCHER_PARAMETERS["minimum_threshold"] == "0.575000"
     threshold_score = cosine_similarity_decimal(
-        [1.0, 0.0], (0.65, math.sqrt(1.0 - 0.65**2))
+        [1.0, 0.0], (0.575, math.sqrt(1.0 - 0.575**2))
     )
     below_threshold_score = cosine_similarity_decimal(
-        [1.0, 0.0], (0.649999, math.sqrt(1.0 - 0.649999**2))
+        [1.0, 0.0], (0.574999, math.sqrt(1.0 - 0.574999**2))
     )
-    assert threshold_score == Decimal("0.650000")
+    assert threshold_score == Decimal("0.575000")
     assert threshold_score >= MINIMUM_SCORE_THRESHOLD
-    assert below_threshold_score == Decimal("0.649999")
+    assert below_threshold_score == Decimal("0.574999")
     assert below_threshold_score < MINIMUM_SCORE_THRESHOLD
     assert WINNER_MARGIN == Decimal("0.050000")
     assert SCORE_DECIMAL_PLACES == 6
@@ -506,6 +509,52 @@ def test_vector_fingerprint_and_cosine_are_float32_canonical() -> None:
         vector_fingerprint([0.0, 0.0])
     with pytest.raises(TriageMatcherInputError, match="triage_chunk_zero_norm_vector"):
         cosine_similarity_decimal([0.0, 0.0], [1.0, 0.0])
+
+
+def test_r8_threshold_boundary_and_frozen_winner_margin() -> None:
+    top = SimpleNamespace(id=UUID(int=101), status="active")
+    runner_up = SimpleNamespace(id=UUID(int=102), status="active")
+    below_threshold = _select_result(
+        [top],
+        [{"thread_id": str(top.id), "score": "0.574999"}],
+    )
+    assert below_threshold == {
+        "disposition": "deferred",
+        "thread_id": None,
+        "duplicate_of_signal_id": None,
+        "reason_code": "insufficient_evidence",
+    }
+
+    exact_threshold_and_margin = _select_result(
+        [top, runner_up],
+        [
+            {"thread_id": str(top.id), "score": "0.575000"},
+            {"thread_id": str(runner_up.id), "score": "0.525000"},
+        ],
+    )
+    assert exact_threshold_and_margin == {
+        "disposition": "matched",
+        "thread_id": str(top.id),
+        "duplicate_of_signal_id": None,
+        "reason_code": None,
+    }
+
+    insufficient_margin = _select_result(
+        [top, runner_up],
+        [
+            {"thread_id": str(top.id), "score": "0.575000"},
+            {"thread_id": str(runner_up.id), "score": "0.525001"},
+        ],
+    )
+    assert insufficient_margin == {
+        "disposition": "deferred",
+        "thread_id": None,
+        "duplicate_of_signal_id": None,
+        "reason_code": "ambiguous_thread_match",
+    }
+    assert MINIMUM_SCORE_THRESHOLD == Decimal("0.575000")
+    assert MATCHER_PARAMETERS["minimum_threshold"] == "0.575000"
+    assert WINNER_MARGIN == Decimal("0.050000")
 
 
 def test_semantic_fingerprints_ignore_surrogate_ids_confidence_and_recency() -> None:
@@ -617,6 +666,79 @@ def test_receipt_matches_active_thread_and_replays_without_rescoring(
     assert count == 1
 
 
+@pytest.mark.parametrize("historical_parameters", HISTORICAL_MATCHER_PARAMETERS)
+def test_historical_matcher_parameter_receipt_replays_without_rescoring(
+    session_factory,
+    snapshot_store,
+    prerequisites,
+    monkeypatch,
+    historical_parameters,
+) -> None:
+    task_id, _, _, _ = _base_case(
+        session_factory, snapshot_store, prerequisites
+    )
+    original = record_triage_assessment_receipt(
+        session_factory,
+        task_id=task_id,
+        attempt=1,
+        expected_embedding_space_key=SPACE_KEY,
+    )
+    assert original.payload is not None
+    historical_payload = dict(original.payload)
+    historical_parameters = dict(historical_parameters)
+    historical_payload["matcher_parameters"] = historical_parameters
+    historical_payload["assessment_fingerprint"] = assessment_fingerprint(
+        request_fingerprint=historical_payload["request_fingerprint"],
+        embedding_space_key=historical_payload["embedding_space_key"],
+        assessment_team_revision=historical_payload["assessment_team_revision"],
+        candidate_profile_fingerprint_value=(
+            historical_payload["candidate_profile_fingerprint"]
+        ),
+        signal_projection_fingerprint_value=(
+            historical_payload["signal_projection_fingerprint"]
+        ),
+        consulted_signal_ids=historical_payload["consulted_signal_ids"],
+        candidate_scores=historical_payload["candidate_scores"],
+        selected_result=historical_payload["selected_result"],
+        candidate_profile_complete=historical_payload["candidate_profile_complete"],
+        signal_projection_complete=historical_payload["signal_projection_complete"],
+        candidate_scan=historical_payload["candidate_scan"],
+        matcher_parameters=historical_parameters,
+    )
+    with session_factory.begin() as session:
+        receipt_event = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == "triage_signal_assessed",
+            )
+        )
+        assert receipt_event is not None
+        receipt_event.payload = historical_payload
+
+    def fail_score(*args, **kwargs):
+        raise AssertionError("historical receipt replay must not rerun cosine similarity")
+
+    monkeypatch.setattr("core.triage_receipt.cosine_similarity_decimal", fail_score)
+    replayed = record_triage_assessment_receipt(
+        session_factory,
+        task_id=task_id,
+        attempt=1,
+        expected_embedding_space_key=SPACE_KEY,
+    )
+    assert replayed.outcome == "replayed"
+    assert replayed.event_id == original.event_id
+    assert replayed.payload is not None
+    assert replayed.payload["matcher_parameters"] == historical_parameters
+    with session_factory() as session:
+        receipt_count = session.scalar(
+            select(func.count()).select_from(Event).where(
+                Event.task_id == task_id,
+                Event.type == "triage_signal_assessed",
+            )
+        )
+    assert receipt_count == 1
+
+
 @pytest.mark.parametrize(
     ("case", "reason"),
     [
@@ -653,14 +775,14 @@ def test_deferred_outcome_matrix(
             session_factory,
             snapshot_store,
             prerequisites,
-            evidence_vector=(0.649999, math.sqrt(1.0 - 0.649999**2)),
+            evidence_vector=(0.574999, math.sqrt(1.0 - 0.574999**2)),
         )
     elif case == "threshold":
         task_id, _, _, _ = _base_case(
             session_factory,
             snapshot_store,
             prerequisites,
-            evidence_vector=(0.65, math.sqrt(1.0 - 0.65**2)),
+            evidence_vector=(0.575, math.sqrt(1.0 - 0.575**2)),
         )
     elif case == "dormant":
         task_id, _, _, _ = _base_case(
@@ -701,7 +823,7 @@ def test_deferred_outcome_matrix(
     )
     if case in {"low_score", "threshold"}:
         assert result.payload["candidate_scores"][0]["score"] == (
-            "0.649999" if case == "low_score" else "0.650000"
+            "0.574999" if case == "low_score" else "0.575000"
         )
 
 

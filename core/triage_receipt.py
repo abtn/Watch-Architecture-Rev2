@@ -61,6 +61,7 @@ from core.triage_matcher import (
     MAX_RECEIPT_PAYLOAD_BYTES,
     MINIMUM_SCORE_THRESHOLD,
     TRIAGE_CHUNKING_VERSION,
+    is_supported_matcher_parameters,
     TRIAGE_MATCHER_ID,
     TRIAGE_MATCHER_VERSION,
     WINNER_MARGIN,
@@ -333,7 +334,7 @@ def _validate_receipt_payload(
         or payload.get("matcher_version") != request.pins.matcher_version
         or payload.get("embedding_space_key") != request.pins.embedding_space_key
         or payload.get("chunking_version") != request.pins.chunking_version
-        or payload.get("matcher_parameters") != MATCHER_PARAMETERS
+        or not is_supported_matcher_parameters(payload.get("matcher_parameters"))
         or payload.get("task_as_of") != request.payload.get("as_of")
         or payload.get("task_team_revision_watermark")
         != request.team_revision_watermark
@@ -446,6 +447,7 @@ def _validate_receipt_payload(
             candidate_profile_complete=payload["candidate_profile_complete"],
             signal_projection_complete=payload["signal_projection_complete"],
             candidate_scan=payload["candidate_scan"],
+            matcher_parameters=payload["matcher_parameters"],
         )
     except (TriageMatcherInputError, TypeError, ValueError) as error:
         raise _corrupt("triage_receipt_fingerprint_preimage_invalid") from error
