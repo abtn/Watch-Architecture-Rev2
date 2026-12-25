@@ -975,7 +975,18 @@ def _verified_model_receipt(
         "raw_completion_text",
     }
     if (
-        set(receipt) != expected_receipt_keys
+        (
+            set(receipt) != expected_receipt_keys
+            and set(receipt) != expected_receipt_keys | {"finish_reason"}
+        )
+        or (
+            "finish_reason" in receipt
+            and receipt["finish_reason"] is not None
+            and (
+                not isinstance(receipt["finish_reason"], str)
+                or not receipt["finish_reason"].strip()
+            )
+        )
         or type(receipt.get("schema_version")) is not int
         or receipt.get("schema_version") != 1
         or receipt.get("task_id") != str(task.id)
