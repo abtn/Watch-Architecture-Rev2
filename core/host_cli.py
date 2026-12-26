@@ -44,7 +44,6 @@ from core.task_runtime import TaskRuntime
 from core.update_thread_context import UpdateThreadContextAssembler
 from core.update_thread_worker import UpdateThreadWorker
 
-
 DEFAULT_RETRYABLE_UPDATE_THREAD_REASONS = frozenset(
     {
         "openai_compatible_http_408",
