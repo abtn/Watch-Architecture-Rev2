@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,10 +18,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from core.embeddings import EmbeddingSpace
 from core.knowledge_index import (
     CHUNK_STEP_CHARACTERS,
+    CHUNKING_VERSION,
     HybridKnowledgeRetriever,
     KnowledgeIndexError,
     RetrievedPassage,
     content_hash,
+    normalize_source_text,
 )
 from core.models import (
     ConfidenceChange,
@@ -353,23 +356,62 @@ def _strict_snapshot_text(
         raise SynthesisRetrievalError("signal_snapshot_not_utf8") from error
 
 
+def _plain_text_raw_index_map(full_text: str) -> list[int]:
+    """Map normalized plain-text character positions back to raw UTF-8 text."""
+    raw_index_map: list[int] = []
+    pending_whitespace_index: int | None = None
+    has_content = False
+    start_index = 1 if full_text.startswith("\ufeff") else 0
+
+    for raw_index in range(start_index, len(full_text)):
+        character = full_text[raw_index]
+        if re.fullmatch(r"\s", character) is not None:
+            if has_content and pending_whitespace_index is None:
+                pending_whitespace_index = raw_index
+            continue
+        if pending_whitespace_index is not None:
+            raw_index_map.append(pending_whitespace_index)
+            pending_whitespace_index = None
+        raw_index_map.append(raw_index)
+        has_content = True
+
+    return raw_index_map
+
+
 def _excerpt_window(
+    raw_bytes: bytes,
     full_text: str,
     chunk_text: str,
     chunk_index: int,
     maximum_chars: int,
 ) -> tuple[str, int, int, bool]:
-    if chunk_index < 0:
-        raise SynthesisRetrievalError("matched_chunk_index_invalid")
+    try:
+        normalized = normalize_source_text(raw_bytes)
+        decoded_without_bom = raw_bytes.decode("utf-8-sig")
+    except (KnowledgeIndexError, UnicodeDecodeError) as error:
+        raise SynthesisRetrievalError("snapshot_normalization_failed") from error
+
     chunk_start = chunk_index * CHUNK_STEP_CHARACTERS
     chunk_end = chunk_start + len(chunk_text)
-    if full_text[chunk_start:chunk_end] != chunk_text:
+    if chunk_index < 0 or normalized[chunk_start:chunk_end] != chunk_text:
         raise SynthesisRetrievalError("matched_chunk_not_exact_snapshot_span")
+
     if len(full_text) <= maximum_chars:
         return full_text, 0, len(full_text), False
 
+    norm_center = (chunk_start + chunk_end) // 2
+    if re.search(r"<[A-Za-z!/][^>]{0,256}>", decoded_without_bom):
+        center = round(
+            (norm_center / max(1, len(normalized))) * len(full_text)
+        )
+    else:
+        raw_index_map = _plain_text_raw_index_map(full_text)
+        if len(raw_index_map) != len(normalized):
+            raise SynthesisRetrievalError("snapshot_normalization_offset_map_invalid")
+        center = raw_index_map[min(norm_center, len(raw_index_map) - 1)]
+    center = max(0, min(center, len(full_text)))
+
     window_length = min(maximum_chars, len(full_text))
-    center = (chunk_start + chunk_end) // 2
     excerpt_start = max(0, center - window_length // 2)
     excerpt_end = excerpt_start + window_length
     if excerpt_end > len(full_text):
@@ -566,6 +608,7 @@ class GroundedSynthesisRetriever:
 
                 # Verify every bounded EvidenceLink against its canonical source.
                 verified_signal_text: dict[UUID, str] = {}
+                verified_raw_bytes: dict[UUID, bytes] = {}
                 evidence_links: list[SynthesisEvidenceLink] = []
                 for link in evidence_rows:
                     if link.hypothesis_id is None:
@@ -591,9 +634,11 @@ class GroundedSynthesisRetriever:
                                 "evidence_snapshot_pin_mismatch"
                             )
                         if signal.id not in verified_signal_text:
-                            _, verified_signal_text[signal.id] = _strict_snapshot_text(
+                            raw_bytes, full_text = _strict_snapshot_text(
                                 self._snapshot_store, signal
                             )
+                            verified_raw_bytes[signal.id] = raw_bytes
+                            verified_signal_text[signal.id] = full_text
                         full_text = verified_signal_text[signal.id]
                         quote = link.quote_text
                         if (
@@ -704,8 +749,17 @@ class GroundedSynthesisRetriever:
                             .select_from(KnowledgeChunk)
                             .where(
                                 KnowledgeChunk.signal_id == signal_id,
-                                KnowledgeChunk.embedding_space_key
-                                == embedding_space_key,
+                                KnowledgeChunk.chunking_version == CHUNKING_VERSION,
+                                KnowledgeChunk.embedding_space_key == query_space.key,
+                                KnowledgeChunk.embedding_provider
+                                == query_space.provider,
+                                KnowledgeChunk.embedding_model == query_space.model,
+                                KnowledgeChunk.embedding_revision
+                                == query_space.revision,
+                                KnowledgeChunk.embedding_configuration
+                                == query_space.configuration,
+                                KnowledgeChunk.embedding_dimensions
+                                == query_space.dimensions,
                                 KnowledgeChunk.source_snapshot_ref
                                 == signal.snapshot_ref,
                                 KnowledgeChunk.source_content_hash
@@ -721,6 +775,16 @@ class GroundedSynthesisRetriever:
                                 reason="not_indexed",
                                 retrieval_score=None,
                             )
+
+                # Verify every indexed authorized Snapshot before candidate search.
+                # Candidate verification may otherwise silently skip a corrupt source.
+                for signal_id in indexed_ids:
+                    if signal_id not in verified_signal_text:
+                        raw_bytes, full_text = _strict_snapshot_text(
+                            self._snapshot_store, signal_rows[signal_id]
+                        )
+                        verified_raw_bytes[signal_id] = raw_bytes
+                        verified_signal_text[signal_id] = full_text
 
                 passages: tuple[RetrievedPassage, ...] = ()
                 if indexed_ids:
@@ -814,17 +878,14 @@ class GroundedSynthesisRetriever:
                             retrieval_score=retrieval_score,
                         )
                         continue
-                    signal_full_text = verified_signal_text.get(signal_id)
-                    if signal_full_text is None:
-                        _, signal_full_text = _strict_snapshot_text(
-                            self._snapshot_store, signal
-                        )
-                        verified_signal_text[signal_id] = signal_full_text
+                    signal_full_text = verified_signal_text[signal_id]
+                    raw_bytes = verified_raw_bytes[signal_id]
                     excerpt_limit = min(
                         active_budget.max_chars_per_signal,
                         remaining,
                     )
                     excerpt, excerpt_start, excerpt_end, truncated = _excerpt_window(
+                        raw_bytes,
                         signal_full_text,
                         top_passage.text,
                         top_passage.chunk_index,

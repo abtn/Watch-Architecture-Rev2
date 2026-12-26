@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Sequence
@@ -16,9 +17,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.knowledge_index import (
+    CHUNK_STEP_CHARACTERS,
     CHUNKING_VERSION,
     HybridKnowledgeRetriever,
     chunk_source_text,
+    normalize_source_text,
     text_hash,
 )
 from core.models import (
@@ -989,6 +992,25 @@ def test_watch_runtime_select_only_login_executes_read_only_retrieval(
         runtime_engine.dispose()
 
 
+def _plain_raw_offset_map_for_test(full_text: str) -> list[int]:
+    offsets: list[int] = []
+    pending_space: int | None = None
+    emitted = False
+    start = 1 if full_text.startswith("\ufeff") else 0
+    for raw_index in range(start, len(full_text)):
+        character = full_text[raw_index]
+        if re.fullmatch(r"\s", character) is not None:
+            if emitted and pending_space is None:
+                pending_space = raw_index
+            continue
+        if pending_space is not None:
+            offsets.append(pending_space)
+            pending_space = None
+        offsets.append(raw_index)
+        emitted = True
+    return offsets
+
+
 def test_retrieval_audit_separates_execution_gaps_from_retrieval_misses() -> None:
     retrieved_relevant, omitted_relevant, not_authorized, irrelevant = (
         uuid4() for _ in range(4)
@@ -1028,3 +1050,246 @@ def test_retrieval_audit_separates_execution_gaps_from_retrieval_misses() -> Non
     assert result.retrieval_precision == pytest.approx(1 / 2)
     assert result.authorized_coverage == pytest.approx(2 / 3)
     json.dumps(result.to_dict())
+
+
+@pytest.mark.parametrize("is_long", [False, True])
+def test_plain_text_paragraph_excerpt_maps_normalized_unicode_to_raw_offsets(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    is_long: bool,
+) -> None:
+    provider = _EmbeddingProvider()
+    anchor = "δ¹⁸O values shifted by ±26 at Kültepe/Kaneš queryanchor"
+    if is_long:
+        prefix = (
+            "\ufeffTitle: isotope paper\n\n"
+            + ("Earlier deposits   preserve stable isotope ratios.\r\n" * 55)
+        )
+        prefix_normalized_length = len(
+            normalize_source_text(prefix.encode("utf-8"))
+        )
+        target_chunk_index = (
+            prefix_normalized_length // CHUNK_STEP_CHARACTERS
+        ) + 1
+        target_center = (
+            target_chunk_index * CHUNK_STEP_CHARACTERS
+            + CHUNK_STEP_CHARACTERS // 2
+        )
+        padding = max(
+            0,
+            target_center - prefix_normalized_length - len(anchor) // 2,
+        )
+        content = (
+            prefix
+            + ("P" * padding)
+            + " "
+            + anchor
+            + "\n\n"
+            + ("Later measurements   remain consistent.\r\n" * 55)
+        )
+    else:
+        content = (
+            "\ufeffTitle: short isotope paper\n\n"
+            "Repeated   spaces and CRLF\r\n"
+            + anchor
+            + "\n\nEnd of short paper."
+        )
+
+    raw_bytes = content.encode("utf-8")
+    chunks = chunk_source_text(raw_bytes)
+    target_indices = tuple(
+        index for index, chunk in enumerate(chunks) if "queryanchor" in chunk
+    )
+    assert target_indices
+
+    url = f"https://synthesis.example/plain-offsets/{is_long}"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed")]
+        )
+        signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=url,
+            content=content,
+        )
+        _add_evidence_link(session, graph=graph, signal=signal)
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(
+            max_signals=1,
+            max_total_excerpt_chars=1_200,
+            max_chars_per_signal=700,
+            min_excerpt_chars=200,
+        ),
+    )
+    excerpt = packet.retrieved_signal_excerpts[0]
+    full_text = raw_bytes.decode("utf-8")
+    assert excerpt.truncated is is_long
+    assert (
+        full_text[excerpt.excerpt_start : excerpt.excerpt_end]
+        == excerpt.excerpt_text
+    )
+    assert "queryanchor" in excerpt.excerpt_text
+    assert "δ¹⁸O" in excerpt.excerpt_text
+    assert "±26" in excerpt.excerpt_text
+    assert "Kültepe/Kaneš" in excerpt.excerpt_text
+
+    if is_long:
+        raw_offset_map = _plain_raw_offset_map_for_test(full_text)
+        actual_center = (excerpt.excerpt_start + excerpt.excerpt_end) // 2
+        expected_centers = [
+            raw_offset_map[
+                min(
+                    (index * CHUNK_STEP_CHARACTERS + len(chunks[index])) // 2,
+                    len(raw_offset_map) - 1,
+                )
+            ]
+            for index in excerpt.matched_chunk_indices
+        ]
+        assert min(abs(actual_center - center) for center in expected_centers) <= 1
+        assert len(excerpt.excerpt_text) == 700
+    else:
+        assert excerpt.excerpt_start == 0
+        assert excerpt.excerpt_end == len(full_text)
+        assert excerpt.excerpt_text == full_text
+
+
+def test_html_snapshot_excerpt_uses_exact_raw_offsets_after_tag_stripping(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    middle = "δ¹⁸O evidence at ±26 from Kültepe/Kaneš queryanchor"
+    content = (
+        "<html><body><h1>Title: HTML isotope record</h1>"
+        + "".join(
+            "<p>Earlier observations    remain stable and comparable.</p>"
+            for _ in range(45)
+        )
+        + f"<p>{middle}</p>"
+        + "".join(
+            "<p>Later observations    preserve the same chronology.</p>"
+            for _ in range(45)
+        )
+        + "</body></html>"
+    )
+    url = "https://synthesis.example/html-offsets"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed")]
+        )
+        signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=url,
+            content=content,
+        )
+        _add_evidence_link(session, graph=graph, signal=signal)
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(
+            max_signals=1,
+            max_total_excerpt_chars=1_200,
+            max_chars_per_signal=1_000,
+            min_excerpt_chars=200,
+        ),
+    )
+    excerpt = packet.retrieved_signal_excerpts[0]
+    assert excerpt.truncated is True
+    assert content[excerpt.excerpt_start : excerpt.excerpt_end] == excerpt.excerpt_text
+    assert "queryanchor" in excerpt.excerpt_text
+    assert "δ¹⁸O" in excerpt.excerpt_text
+    assert "±26" in excerpt.excerpt_text
+    assert "Kültepe/Kaneš" in excerpt.excerpt_text
+
+
+@pytest.mark.parametrize("tamper", ["tampered_snapshot", "missing_snapshot"])
+def test_matched_disposition_only_snapshot_integrity_fails_closed(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    tamper: str,
+) -> None:
+    provider = _EmbeddingProvider()
+    url = f"https://synthesis.example/matched-integrity/{tamper}"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed")]
+        )
+        signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=url,
+            content="Matched-only queryanchor source must be verified.",
+        )
+        _add_matched_disposition(session, graph=graph, signal=signal)
+
+    if tamper == "tampered_snapshot":
+        digest = signal.snapshot_ref.rsplit("/", 1)[1]
+        snapshot_store._path_for_digest(digest).write_bytes(b"tampered bytes")
+    else:
+        digest = signal.snapshot_ref.rsplit("/", 1)[1]
+        snapshot_store._path_for_digest(digest).unlink()
+
+    with pytest.raises(SynthesisRetrievalError):
+        _retriever(session_factory, snapshot_store, provider).retrieve(
+            team_id=graph.team_id,
+            thread_id=graph.thread_id,
+            query=_QUERY,
+        )
+
+
+def test_stale_chunking_version_is_classified_as_not_indexed(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    url = "https://synthesis.example/stale-chunking-version"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed")]
+        )
+        signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=url,
+            content="Stale chunking version queryanchor source.",
+        )
+        _add_evidence_link(session, graph=graph, signal=signal)
+        chunks = list(
+            session.scalars(
+                select(KnowledgeChunk).where(KnowledgeChunk.signal_id == signal.id)
+            )
+        )
+        assert chunks
+        for chunk in chunks:
+            chunk.chunking_version = f"{CHUNKING_VERSION}-stale"
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+    )
+    omitted = {
+        value.signal_id: value.reason
+        for value in packet.retrieval_manifest.omitted_signals
+    }
+    assert omitted[signal.id] == "not_indexed"
+    assert all(
+        value.reason != "rank_cutoff"
+        for value in packet.retrieval_manifest.omitted_signals
+    )
