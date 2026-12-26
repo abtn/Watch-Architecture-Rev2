@@ -998,7 +998,10 @@ class WatchHost:
                 diagnostic_category = _safe_token(diagnostic.get("category"))
                 diagnostic_detail = _safe_detail(diagnostic.get("detail"))
             diagnostic_category = diagnostic_category or _safe_token(
-                rejected.get("diagnostic_category")
+                rejected.get("category")
+            ) or _safe_token(rejected.get("diagnostic_category"))
+            diagnostic_detail = diagnostic_detail or _safe_detail(
+                rejected.get("detail")
             )
 
         charge = charges[0] if charges else None
