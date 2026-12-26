@@ -536,8 +536,8 @@ class WatchHost:
                         text(
                             """
                             SELECT EXISTS (
-                                SELECT 1 FROM information_schema.schemata
-                                WHERE schema_name = 'watch_runtime_locks'
+                                SELECT 1 FROM pg_catalog.pg_namespace
+                                WHERE nspname = 'watch_runtime_locks'
                             )
                             """
                         )
