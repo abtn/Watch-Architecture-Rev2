@@ -16,9 +16,9 @@ TRIAGE_MATCHER_ID = "rw4.chunk_max_cosine"
 TRIAGE_MATCHER_VERSION = "v1"
 TRIAGE_CHUNKING_VERSION = CHUNKING_VERSION
 
-# Pilot: 18 live text-embedding-bge-m3 pairs (newsroom/devteam/generalist).
-# min_pos=.664911,max_neg=.528650(+.136261);.65:9/9 TP,0 FP;.82:2/9 TP,7 FN;R8 pending.
-MINIMUM_SCORE_THRESHOLD = Decimal("0.650000")
+# Historical D4b pilot: 18 live text-embedding-bge-m3 pairs; .650000 gave 9/9 TP.
+# R8 Phase 0 Operator Option 1 selects .575000 as an interim operating point.
+MINIMUM_SCORE_THRESHOLD = Decimal("0.575000")
 WINNER_MARGIN = Decimal("0.050000")
 SCORE_DECIMAL_PLACES = 6
 SCORE_QUANTUM = Decimal("0.000001")
@@ -30,7 +30,7 @@ MAX_CHUNKS_PER_SIGNAL = 64
 MAX_RECEIPT_PAYLOAD_BYTES = 65536
 
 MATCHER_PARAMETERS: dict[str, object] = {
-    "minimum_threshold": "0.650000",
+    "minimum_threshold": "0.575000",
     "winner_margin": "0.050000",
     "score_decimal_places": SCORE_DECIMAL_PLACES,
     "rounding": "ROUND_HALF_UP",
@@ -40,6 +40,23 @@ MATCHER_PARAMETERS: dict[str, object] = {
     "max_chunks_per_signal": MAX_CHUNKS_PER_SIGNAL,
     "max_receipt_payload_bytes": MAX_RECEIPT_PAYLOAD_BYTES,
 }
+
+# Immutable v1 receipts created before the interim R8 recalibration retain the
+# matcher parameters that were in force when they were assessed. These exact
+# historical maps are accepted only for receipt validation/replay; new
+# assessments always use MATCHER_PARAMETERS above.
+HISTORICAL_MATCHER_PARAMETERS: tuple[dict[str, object], ...] = (
+    {**MATCHER_PARAMETERS, "minimum_threshold": "0.650000"},
+    {**MATCHER_PARAMETERS, "minimum_threshold": "0.820000"},
+)
+
+
+def is_supported_matcher_parameters(value: object) -> bool:
+    """Recognize current parameters and the two historical v1 receipt maps."""
+    return isinstance(value, dict) and (
+        value == MATCHER_PARAMETERS
+        or any(value == historical for historical in HISTORICAL_MATCHER_PARAMETERS)
+    )
 
 
 class TriageMatcherInputError(ValueError):
@@ -295,6 +312,7 @@ def assessment_fingerprint(
     candidate_profile_complete: bool = True,
     signal_projection_complete: bool = True,
     candidate_scan: Mapping[str, Any] | None = None,
+    matcher_parameters: Mapping[str, Any] | None = None,
 ) -> str:
     """Hash the complete immutable matcher inputs, bounded assessment and result."""
     if type(assessment_team_revision) is not int or assessment_team_revision < 0:
@@ -313,7 +331,11 @@ def assessment_fingerprint(
                 "matcher_version": TRIAGE_MATCHER_VERSION,
                 "chunking_version": TRIAGE_CHUNKING_VERSION,
                 "embedding_space_key": embedding_space_key,
-                "parameters": MATCHER_PARAMETERS,
+                "parameters": dict(
+                    MATCHER_PARAMETERS
+                    if matcher_parameters is None
+                    else matcher_parameters
+                ),
             },
             "assessment_team_revision": assessment_team_revision,
             "candidate_profile_fingerprint": candidate_profile_fingerprint_value,
