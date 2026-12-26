@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from core.host_cli import (
     HostConfig,
     HostConfigError,
+    HostRetryPolicy,
     HostRuntimeSession,
     WatchHost,
     main,
@@ -41,7 +42,7 @@ from core.models import (
 from core.snapshot_store import SnapshotStore
 from core.synthesis_retrieval import (
     GroundedSynthesisPacket,
-    OmittedSignalRecord,
+    SynthesisRetrievalBudget,
     SynthesisRetrievalManifest,
 )
 from core.task_runtime import RecoveryResult, TaskRuntime
@@ -517,6 +518,7 @@ def _host(
     dispatcher: Any | None = None,
     runtime: Any | None = None,
     retriever: Any | None = None,
+    sleep_fn=None,
 ) -> WatchHost:
     task_runtime = runtime or TaskRuntime(
         database.runtime_sessions, database.snapshot_store
@@ -528,6 +530,7 @@ def _host(
         dispatcher=dispatcher,
         update_thread_worker=worker,
         synthesis_retriever=retriever,
+        sleep_fn=sleep_fn if sleep_fn is not None else __import__("time").sleep,
         snapshot_dir=database.snapshot_dir,
         engine=database.runtime_engine,
     )
@@ -699,9 +702,9 @@ def test_run_task_validation_failure_is_terminal_without_world_memory_writes(
     )
     host = _host(host_database, worker=worker)
 
-    result = host.run_task(task_id, retry_policy=__import__(
-        "core.host_cli", fromlist=["HostRetryPolicy"]
-    ).HostRetryPolicy(max_retries_per_task=2))
+    result = host.run_task(
+        task_id, retry_policy=HostRetryPolicy(max_retries_per_task=2)
+    )
 
     assert result.final_status == "failed"
     assert result.attempts_run == 1
@@ -833,9 +836,7 @@ def test_query_thread_delegates_budget_and_attaches_retrieval_audit_read_only(
         team_id=host_database.team_id,
         thread_id=thread_id,
         query="source evidence",
-        budget=__import__(
-            "core.synthesis_retrieval", fromlist=["SynthesisRetrievalBudget"]
-        ).SynthesisRetrievalBudget(
+        budget=SynthesisRetrievalBudget(
             max_signals=2,
             max_total_excerpt_chars=1_000,
             max_chars_per_signal=400,
