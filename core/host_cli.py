@@ -649,7 +649,7 @@ class WatchHost:
 
         history: list[AttemptExecutionRecord] = []
         attempts_run = 0
-        final_status = initial_status
+        final_status: str | None = initial_status
         while True:
             attempts_run += 1
             started = time.perf_counter()
