@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn, cast
 from uuid import UUID
 
 from sqlalchemy import create_engine, select, text
@@ -405,10 +405,13 @@ class WatchHost:
         engine = None
         try:
             engine = create_engine(config.runtime_database_url, pool_pre_ping=True)
-            session_factory = sessionmaker(
-                bind=engine,
-                class_=HostRuntimeSession,
-                expire_on_commit=False,
+            session_factory = cast(
+                sessionmaker[Session],
+                sessionmaker(
+                    bind=engine,
+                    class_=HostRuntimeSession,
+                    expire_on_commit=False,
+                ),
             )
             snapshot_store = SnapshotStore(config.snapshot_dir)
             runtime = TaskRuntime(session_factory, snapshot_store)
@@ -622,8 +625,10 @@ class WatchHost:
                 initial_status, 0, ()
             )
 
+        selected_update_thread_worker = self._update_thread_worker
+        selected_dispatcher = self._dispatcher
         if task_type == "update_thread":
-            if self._update_thread_worker is None:
+            if selected_update_thread_worker is None:
                 return TaskExecutionRecord(
                     task_id, task_type, "unsupported_task_type", initial_status,
                     initial_status, 0, ()
@@ -633,7 +638,7 @@ class WatchHost:
                 task_id, task_type, "unsupported_task_type", initial_status,
                 initial_status, 0, ()
             )
-        elif self._dispatcher is None:
+        elif selected_dispatcher is None:
             return TaskExecutionRecord(
                 task_id, task_type, "unsupported_task_type", initial_status,
                 initial_status, 0, ()
@@ -646,17 +651,22 @@ class WatchHost:
             attempts_run += 1
             started = time.perf_counter()
             dispatch_status: str | None = None
+            reason: str | None = None
             attempt_number = initial_attempts + attempts_run
             try:
                 if task_type == "update_thread":
-                    worker_result = self._update_thread_worker.run(task_id)
+                    if selected_update_thread_worker is None:
+                        raise HostConfigError("update_thread_worker_unconfigured")
+                    worker_result = selected_update_thread_worker.run(task_id)
                     attempt_number = _safe_int(
                         getattr(worker_result, "attempt", None),
                         default=attempt_number,
                     )
                     dispatch_status = "done"
                 else:
-                    dispatch_result = self._dispatcher.dispatch(task_id)
+                    if selected_dispatcher is None:
+                        raise HostConfigError("task_dispatcher_unconfigured")
+                    dispatch_result = selected_dispatcher.dispatch(task_id)
                     attempt_number = _safe_int(
                         getattr(dispatch_result, "attempt", None),
                         default=attempt_number,
@@ -666,8 +676,6 @@ class WatchHost:
                         raise HostConfigError("dispatcher_result_invalid")
             except Exception as error:
                 reason = _exception_reason(error)
-            else:
-                reason = None
 
             task_state = self._read_task_full(task_id)
             if task_state is None:
@@ -1138,7 +1146,9 @@ def _safe_int(value: object, *, default: int) -> int:
 
 
 def _decimal_float(value: object) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
+        return None
+    if not isinstance(value, (Decimal, int, float, str)):
         return None
     try:
         parsed = float(value)
@@ -1156,7 +1166,7 @@ def _jsonable(value: Any) -> Any:
         return str(value)
     if isinstance(value, Path):
         return str(value)
-    if is_dataclass(value):
+    if is_dataclass(value) and not isinstance(value, type):
         return _jsonable(asdict(value))
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
@@ -1168,7 +1178,7 @@ def _jsonable(value: Any) -> Any:
 
 
 class _ArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> NoReturn:
         del message
         raise HostConfigError("cli_arguments_invalid")
 
