@@ -7,8 +7,8 @@ import json
 import math
 import os
 import re
-from collections.abc import Collection, Mapping, Sequence
 import time
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -647,7 +647,6 @@ class WatchHost:
             attempts_run += 1
             started = time.perf_counter()
             dispatch_status: str | None = None
-            exception: Exception | None = None
             attempt_number = initial_attempts + attempts_run
             try:
                 if task_type == "update_thread":
@@ -667,7 +666,6 @@ class WatchHost:
                     if dispatch_status not in {"done", "pending", "failed", "stopped"}:
                         raise HostConfigError("dispatcher_result_invalid")
             except Exception as error:
-                exception = error
                 reason = _exception_reason(error)
             else:
                 reason = None
