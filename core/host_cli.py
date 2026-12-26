@@ -404,7 +404,10 @@ class WatchHost:
             raise HostConfigError("host_config_invalid")
         engine = None
         try:
-            engine = create_engine(config.runtime_database_url, pool_pre_ping=True)
+            runtime_url = make_url(config.runtime_database_url)
+            if runtime_url.drivername == "postgresql":
+                runtime_url = runtime_url.set(drivername="postgresql+psycopg")
+            engine = create_engine(runtime_url, pool_pre_ping=True)
             session_factory = cast(
                 sessionmaker[Session],
                 sessionmaker(
@@ -608,7 +611,7 @@ class WatchHost:
             return TaskExecutionRecord(
                 task_id, None, "task_not_found", None, None, 0, ()
             )
-        task_type, initial_status, initial_attempts, maximum_attempts = initial
+        task_type, initial_status, initial_attempts, _ = initial
         if initial_status == "done":
             return TaskExecutionRecord(
                 task_id, task_type, "skipped_already_done", initial_status,
@@ -692,7 +695,7 @@ class WatchHost:
             attempt_number = task_state["attempt_count"] or attempt_number
             durable = self._read_attempt_evidence(task_id, attempt_number)
             retry_pair = durable["retry_pair"]
-            failure_reason = durable["failure_reason"]
+            failure_reason = durable["failure_reason"] or reason
             diagnostic_category = durable["diagnostic_category"]
             diagnostic_detail = durable["diagnostic_detail"]
             charge = durable["charge"]
@@ -1239,7 +1242,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ),
                 )
                 result = {"ok": True, "result": record.to_dict()}
-                exit_code = 2 if record.final_status == "failed" else 0
+                if record.final_status == "failed":
+                    exit_code = 2
+                elif record.action in {"task_not_found", "unsupported_task_type"}:
+                    exit_code = 1
+                else:
+                    exit_code = 0
             elif args.command == "run-pending":
                 report = host.run_pending(
                     max_tasks=args.max_tasks,
