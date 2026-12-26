@@ -254,6 +254,7 @@ def _new_task(
     *,
     status: str = "pending",
     max_attempts: int = 3,
+    max_cost_usd: float = 0.02,
     created_at: datetime | None = None,
 ) -> UUID:
     task_id = uuid4()
@@ -275,7 +276,7 @@ def _new_task(
                 allowed_writes=writes,
                 budget={
                     "max_tool_calls": 0,
-                    "max_cost_usd": 0.02,
+                    "max_cost_usd": max_cost_usd,
                     "deadline_seconds": 45,
                 },
                 completed_at=now if status == "done" else None,
@@ -370,7 +371,34 @@ class _FakeUpdateThreadWorker:
         run_number = self.runs.get(task_id, 0) + 1
         self.runs[task_id] = run_number
         behavior = self.behaviors.get(task_id, "done")
-        is_budget_exhaustion_attempt = behavior == "budget" and run_number == 2
+        is_budget_exhaustion_attempt = False
+        if behavior == "budget" and run_number == 2:
+            with self._admin_sessions() as session:
+                task = session.get(Task, task_id)
+                assert task is not None
+                prior_charges = list(
+                    session.scalars(
+                        select(TaskGenerationCharge).where(
+                            TaskGenerationCharge.task_id == task_id
+                        )
+                    )
+                )
+                already_accounted = sum(
+                    (
+                        charge.accounted_cost_usd
+                        if charge.accounted_cost_usd is not None
+                        else charge.reserved_cost_usd
+                        for charge in prior_charges
+                    ),
+                    start=Decimal("0"),
+                )
+                maximum_task_cost = Decimal(
+                    str(task.budget.get("max_cost_usd", "0"))
+                )
+                is_budget_exhaustion_attempt = (
+                    already_accounted + Decimal("0.000132")
+                    > maximum_task_cost
+                )
         if not is_budget_exhaustion_attempt:
             self.provider_calls[task_id] = self.provider_calls.get(task_id, 0) + 1
 
@@ -688,7 +716,7 @@ def test_run_task_retries_exact_durable_retry_pair_then_reconciles_charge(
 def test_run_task_unknown_charge_budget_exhaustion_blocks_second_provider_call(
     host_database: _HostDatabase,
 ) -> None:
-    task_id = _new_task(host_database)
+    task_id = _new_task(host_database, max_cost_usd=0.0002)
     worker = _FakeUpdateThreadWorker(
         host_database.admin_sessions, {task_id: "budget"}
     )
@@ -720,7 +748,12 @@ def test_run_task_unknown_charge_budget_exhaustion_blocks_second_provider_call(
         )
     assert len(charges) == 1
     assert charges[0].status == "unknown"
+    assert charges[0].reserved_cost_usd == Decimal("0.000132")
     assert charges[0].accounted_cost_usd is None
+    with host_database.admin_sessions() as session:
+        task = session.get(Task, task_id)
+        assert task is not None
+        assert task.budget["max_cost_usd"] == 0.0002
 
 
 @pytest.mark.parametrize(
