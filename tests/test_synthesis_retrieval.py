@@ -1,0 +1,1030 @@
+"""PostgreSQL proofs for bounded, canonical grounded-synthesis retrieval."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Sequence
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import create_engine, event, func, select, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from core.embeddings import EmbeddingBatch, EmbeddingSpace
+from core.knowledge_index import (
+    CHUNKING_VERSION,
+    HybridKnowledgeRetriever,
+    chunk_source_text,
+    text_hash,
+)
+from core.models import (
+    ConfidenceChange,
+    EvidenceLink,
+    Hypothesis,
+    KnowledgeChunk,
+    Outcome,
+    Signal,
+    SignalDisposition,
+    Task,
+    Team,
+    TeamPolicy,
+    Thread,
+)
+from core.snapshot_store import SnapshotStore
+from core.synthesis_retrieval import (
+    GroundedSynthesisPacket,
+    GroundedSynthesisRetriever,
+    OmittedSignalRecord,
+    RetrievalAuditResult,
+    SynthesisRetrievalBudget,
+    SynthesisRetrievalError,
+    SynthesisRetrievalManifest,
+    evaluate_retrieval_audit,
+)
+
+pytestmark = pytest.mark.isolated_db
+
+_DOMAIN = "synthesis-test-domain"
+_QUERY = "queryanchor"
+
+
+class _EmbeddingProvider:
+    def __init__(self) -> None:
+        self.space = EmbeddingSpace(
+            provider="grounded-synthesis-test",
+            model="deterministic-four-dimensional",
+            revision="r1",
+            dimensions=4,
+            configuration="grounded-synthesis-test-v1",
+        )
+        self.calls: list[tuple[str, ...]] = []
+
+    def current_space(self) -> EmbeddingSpace:
+        return self.space
+
+    def embed(self, texts: Sequence[str]) -> EmbeddingBatch:
+        self.calls.append(tuple(texts))
+        return EmbeddingBatch(
+            space=self.space,
+            vectors=tuple((1.0, 0.0, 0.0, 0.0) for _ in texts),
+        )
+
+
+@dataclass(frozen=True)
+class _Graph:
+    team_id: UUID
+    policy_id: UUID
+    task_id: UUID
+    thread_id: UUID
+    hypothesis_id: UUID
+    domain: str = _DOMAIN
+
+
+def _add_graph(
+    session: Session,
+    *,
+    allowed_sources: Sequence[tuple[str, str]],
+    domain: str = _DOMAIN,
+) -> _Graph:
+    team_id, policy_id, task_id, thread_id, hypothesis_id = (
+        uuid4() for _ in range(5)
+    )
+    now = datetime.now(timezone.utc)
+    session.add(Team(id=team_id, domain=domain, status="active"))
+    session.flush()
+    session.add(
+        TeamPolicy(
+            id=policy_id,
+            team_id=team_id,
+            version=1,
+            rules={
+                "sources": [
+                    {"origin_url": origin_url, "source_type": source_type}
+                    for origin_url, source_type in allowed_sources
+                ]
+            },
+        )
+    )
+    session.flush()
+    session.add(
+        Task(
+            id=task_id,
+            team_id=team_id,
+            task_type="ingest_source",
+            status="running",
+            attempt_count=1,
+            policy_version=1,
+            allowed_writes=["Signal"],
+            budget={"max_tool_calls": 0, "max_cost_usd": 0.0},
+        )
+    )
+    session.flush()
+    session.add(
+        Thread(
+            id=thread_id,
+            team_id=team_id,
+            domain=domain,
+            title="Grounded synthesis test thread",
+            status="active",
+            created_at=now,
+            last_updated_at=now,
+        )
+    )
+    session.flush()
+    session.add(
+        Hypothesis(
+            id=hypothesis_id,
+            team_id=team_id,
+            thread_id=thread_id,
+            statement="The query-relevant mechanism is supported by the source.",
+            status="active",
+            confidence="moderate",
+            created_at=now,
+            last_touched_at=now,
+        )
+    )
+    return _Graph(team_id, policy_id, task_id, thread_id, hypothesis_id, domain)
+
+
+def _add_signal(
+    session: Session,
+    *,
+    graph: _Graph,
+    snapshot_store: SnapshotStore,
+    provider: _EmbeddingProvider,
+    origin_url: str,
+    content: str,
+    source_type: str = "test_feed",
+    indexed: bool = True,
+    domain: str | None = None,
+) -> Signal:
+    raw = content.encode("utf-8")
+    snapshot_ref, digest = snapshot_store.put(raw)
+    signal = Signal(
+        id=uuid4(),
+        domain=domain or graph.domain,
+        source_type=source_type,
+        origin_url=origin_url,
+        fetched_at=datetime.now(timezone.utc),
+        content_hash=digest,
+        snapshot_ref=snapshot_ref,
+    )
+    session.add(signal)
+    session.flush()
+    if indexed:
+        chunks = chunk_source_text(raw)
+        vectors = provider.embed(chunks).vectors
+        for chunk_index, chunk_text in enumerate(chunks):
+            session.add(
+                KnowledgeChunk(
+                    id=uuid4(),
+                    signal_id=signal.id,
+                    chunk_index=chunk_index,
+                    chunk_text=chunk_text,
+                    chunk_hash=text_hash(chunk_text),
+                    source_snapshot_ref=snapshot_ref,
+                    source_content_hash=digest,
+                    chunking_version=CHUNKING_VERSION,
+                    embedding=list(vectors[chunk_index]),
+                    embedding_provider=provider.space.provider,
+                    embedding_model=provider.space.model,
+                    embedding_revision=provider.space.revision,
+                    embedding_configuration=provider.space.configuration,
+                    embedding_dimensions=provider.space.dimensions,
+                    embedding_space_key=provider.space.key,
+                )
+            )
+    return signal
+
+
+def _add_evidence_link(
+    session: Session,
+    *,
+    graph: _Graph,
+    signal: Signal | None = None,
+    outcome: Outcome | None = None,
+    quote_text: str | None = None,
+    quote_source_text: str | None = None,
+    quote_start_override: int | None = None,
+) -> EvidenceLink:
+    if (signal is None) == (outcome is None):
+        raise AssertionError("provide exactly one evidence source")
+    source_kind = "signal" if signal is not None else "outcome"
+    snapshot_ref = (
+        signal.snapshot_ref
+        if signal is not None
+        else outcome.observation_snapshot_ref
+    )
+    snapshot_hash = (
+        signal.content_hash if signal is not None else outcome.observation_hash
+    )
+    source_text = quote_source_text or ""
+    if quote_text is not None and quote_start_override is None:
+        if quote_source_text is None:
+            raise AssertionError("quote_source_text required for a quote")
+        quote_start = source_text.index(quote_text)
+    else:
+        quote_start = quote_start_override
+    quote_end = (
+        quote_start + len(quote_text)
+        if quote_text is not None and quote_start is not None
+        else None
+    )
+    link = EvidenceLink(
+        id=uuid4(),
+        team_id=graph.team_id,
+        subject_kind="hypothesis",
+        evaluation_id=None,
+        hypothesis_id=graph.hypothesis_id,
+        originating_task_id=graph.task_id,
+        source_kind=source_kind,
+        outcome_id=outcome.id if outcome is not None else None,
+        signal_id=signal.id if signal is not None else None,
+        snapshot_ref=snapshot_ref,
+        snapshot_hash=snapshot_hash,
+        stance="supports",
+        quote_text=quote_text,
+        quote_start=quote_start,
+        quote_end=quote_end,
+        reference_key=f"synthesis-{uuid4()}",
+        created_at=datetime.now(timezone.utc),
+        team_revision=0,
+        epoch_id=None,
+        accepted_at=None,
+    )
+    session.add(link)
+    session.flush()
+    return link
+
+
+def _add_matched_disposition(
+    session: Session,
+    *,
+    graph: _Graph,
+    signal: Signal,
+    thread_id: UUID | None = None,
+) -> SignalDisposition:
+    task_id = uuid4()
+    session.add(
+        Task(
+            id=task_id,
+            team_id=graph.team_id,
+            task_type="triage_signal",
+            signal_id=signal.id,
+            identity_version="triage_identity_v1",
+            status="pending",
+            attempt_count=0,
+            policy_version=1,
+            allowed_writes=[],
+            budget={},
+        )
+    )
+    session.flush()
+    disposition = SignalDisposition(
+        id=uuid4(),
+        team_id=graph.team_id,
+        signal_id=signal.id,
+        disposition="matched",
+        thread_id=thread_id or graph.thread_id,
+        duplicate_of_signal_id=None,
+        reason_code=None,
+        decided_by_task_id=task_id,
+        identity_version="triage_identity_v1",
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(disposition)
+    session.flush()
+    return disposition
+
+
+def _retriever(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    provider: _EmbeddingProvider,
+) -> GroundedSynthesisRetriever:
+    return GroundedSynthesisRetriever(
+        session_factory,
+        snapshot_store,
+        HybridKnowledgeRetriever(session_factory, snapshot_store, provider),
+    )
+
+
+def _unicode_source() -> tuple[str, str]:
+    quote = "δ¹⁸O values shifted by ±26 at Kültepe/Kaneš"
+    content = (
+        "Background isotope series remain stable across the earlier deposits. "
+        * 52
+        + quote
+        + " queryanchor "
+        + "Subsequent stratigraphic measurements preserve the same ordering. "
+        * 62
+    )
+    return content, quote
+
+
+def test_budget_validation_rejects_bools_and_out_of_range_values() -> None:
+    with pytest.raises(SynthesisRetrievalError, match="budget_max_signals_invalid"):
+        SynthesisRetrievalBudget(max_signals=True)
+    with pytest.raises(
+        SynthesisRetrievalError,
+        match="budget_max_total_excerpt_chars_invalid",
+    ):
+        SynthesisRetrievalBudget(max_total_excerpt_chars=499)
+    with pytest.raises(
+        SynthesisRetrievalError,
+        match="budget_max_chars_per_signal_invalid",
+    ):
+        SynthesisRetrievalBudget(max_chars_per_signal=8_001)
+    with pytest.raises(
+        SynthesisRetrievalError,
+        match="budget_min_excerpt_chars_invalid",
+    ):
+        SynthesisRetrievalBudget(max_chars_per_signal=200, min_excerpt_chars=201)
+    with pytest.raises(
+        SynthesisRetrievalError,
+        match="budget_max_chunks_per_signal_invalid",
+    ):
+        SynthesisRetrievalBudget(max_chunks_per_signal=False)
+    with pytest.raises(
+        SynthesisRetrievalError,
+        match="budget_max_evidence_links_invalid",
+    ):
+        SynthesisRetrievalBudget(max_evidence_links=257)
+    with pytest.raises(
+        SynthesisRetrievalError,
+        match="budget_include_matched_dispositions_invalid",
+    ):
+        SynthesisRetrievalBudget(
+            include_matched_dispositions=1  # type: ignore[arg-type]
+        )
+
+
+def test_happy_path_returns_verified_unicode_excerpt_and_deterministic_manifest(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    content, quote = _unicode_source()
+    origin_url = "https://synthesis.example/happy"
+    source_type = "test_feed"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(origin_url, source_type)]
+        )
+        signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=origin_url,
+            content=content,
+        )
+        signal_link = _add_evidence_link(
+            session,
+            graph=graph,
+            signal=signal,
+            quote_text=quote,
+            quote_source_text=content,
+        )
+        outcome_bytes = b"Independent laboratory outcome observation."
+        outcome_ref, outcome_hash = snapshot_store.put(outcome_bytes)
+        outcome = Outcome(
+            id=uuid4(),
+            team_id=graph.team_id,
+            subject_kind="signal",
+            subject_id=signal.id,
+            outcome_type="experiment_observation",
+            expected=None,
+            observation_snapshot_ref=outcome_ref,
+            observation_hash=outcome_hash,
+            observed_at=datetime.now(timezone.utc),
+            recorded_by_task_id=graph.task_id,
+        )
+        session.add(outcome)
+        session.flush()
+        outcome_link = _add_evidence_link(
+            session,
+            graph=graph,
+            outcome=outcome,
+        )
+        session.add(
+            ConfidenceChange(
+                id=uuid4(),
+                team_id=graph.team_id,
+                hypothesis_id=graph.hypothesis_id,
+                from_confidence="low",
+                to_confidence="moderate",
+                cause_kind="evidence",
+                evidence_link_id=signal_link.id,
+                created_by_task_id=graph.task_id,
+                idempotency_key=f"synthesis-confidence-{uuid4()}",
+                team_revision=0,
+                epoch_id=None,
+                accepted_at=None,
+                transition_ordinal=None,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+
+    service = _retriever(session_factory, snapshot_store, provider)
+    budget = SynthesisRetrievalBudget(
+        max_signals=3,
+        max_total_excerpt_chars=3_000,
+        max_chars_per_signal=2_000,
+        min_excerpt_chars=200,
+    )
+    packet = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=budget,
+    )
+    repeated = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=budget,
+    )
+
+    assert isinstance(packet, GroundedSynthesisPacket)
+    assert packet.schema_version == "watch-grounded-synthesis-v1"
+    assert packet.team_world_memory_revision == 0
+    assert len(packet.hypotheses) == 1
+    assert len(packet.evidence_links) == 2
+    assert {row.id for row in packet.evidence_links} == {
+        signal_link.id,
+        outcome_link.id,
+    }
+    assert len(packet.confidence_changes) == 1
+    assert len(packet.retrieved_signal_excerpts) == 1
+    excerpt = packet.retrieved_signal_excerpts[0]
+    assert excerpt.signal_id == signal.id
+    assert excerpt.authorization_source == "evidence_link"
+    assert excerpt.linked_evidence_link_ids == (signal_link.id,)
+    assert excerpt.linked_hypothesis_ids == (graph.hypothesis_id,)
+    assert excerpt.truncated is True
+    assert excerpt.excerpt_start > 0
+    assert excerpt.excerpt_end < excerpt.full_text_chars
+    assert content[excerpt.excerpt_start : excerpt.excerpt_end] == excerpt.excerpt_text
+    assert quote in excerpt.excerpt_text
+    assert "δ¹⁸O" in excerpt.excerpt_text
+    assert "±26" in excerpt.excerpt_text
+    assert "Kültepe/Kaneš" in excerpt.excerpt_text
+    assert excerpt.matched_chunk_indices
+    assert packet.retrieval_manifest.authorized_signal_ids == (signal.id,)
+    assert packet.retrieval_manifest.retrieved_signal_ids == (signal.id,)
+    assert packet.retrieval_manifest.omitted_signals == ()
+    assert packet.retrieval_manifest.total_excerpt_chars == len(excerpt.excerpt_text)
+    assert (
+        packet.retrieval_manifest.manifest_sha256
+        == repeated.retrieval_manifest.manifest_sha256
+    )
+    json.dumps(packet.to_dict(), ensure_ascii=False)
+
+
+def test_empty_thread_returns_a_valid_empty_packet(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    with session_factory.begin() as session:
+        graph = _add_graph(session, allowed_sources=[])
+    with session_factory.begin() as session:
+        # Remove the fixture hypothesis to exercise a truly empty Thread.
+        session.execute(
+            text("DELETE FROM hypotheses WHERE id = :id"),
+            {"id": graph.hypothesis_id},
+        )
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+    )
+    assert packet.hypotheses == ()
+    assert packet.evidence_links == ()
+    assert packet.confidence_changes == ()
+    assert packet.retrieved_signal_excerpts == ()
+    assert packet.retrieval_manifest.authorized_signal_ids == ()
+    assert packet.retrieval_manifest.retrieved_signal_ids == ()
+    assert packet.retrieval_manifest.omitted_signals == ()
+    assert packet.retrieval_manifest.total_excerpt_chars == 0
+
+
+def test_matched_disposition_authorization_source_and_opt_out(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    linked_url = "https://synthesis.example/linked"
+    matched_url = "https://synthesis.example/matched-only"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session,
+            allowed_sources=[
+                (linked_url, "test_feed"),
+                (matched_url, "test_feed"),
+            ],
+        )
+        linked = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=linked_url,
+            content="Linked evidence says queryanchor remains supported.",
+        )
+        _add_evidence_link(session, graph=graph, signal=linked)
+        matched_only = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=matched_url,
+            content="Matched disposition source says queryanchor is relevant.",
+        )
+        _add_matched_disposition(session, graph=graph, signal=linked)
+        _add_matched_disposition(session, graph=graph, signal=matched_only)
+
+    service = _retriever(session_factory, snapshot_store, provider)
+    included = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(include_matched_dispositions=True),
+    )
+    excluded = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(include_matched_dispositions=False),
+    )
+    authorization_by_id = {
+        value.signal_id: value.authorization_source
+        for value in included.retrieved_signal_excerpts
+    }
+    assert authorization_by_id == {
+        linked.id: "both",
+        matched_only.id: "matched_disposition",
+    }
+    assert included.retrieval_manifest.authorized_signal_ids == tuple(
+        sorted((linked.id, matched_only.id), key=str)
+    )
+    assert linked.id in excluded.retrieval_manifest.authorized_signal_ids
+    assert matched_only.id not in excluded.retrieval_manifest.authorized_signal_ids
+    assert {
+        value.signal_id: value.authorization_source
+        for value in excluded.retrieved_signal_excerpts
+    } == {linked.id: "evidence_link"}
+
+
+def test_signals_referenced_beyond_evidence_packet_cap_remain_authorized_and_attributed(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    first_url = "https://synthesis.example/bounded-link-first"
+    second_url = "https://synthesis.example/bounded-link-second"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session,
+            allowed_sources=[
+                (first_url, "test_feed"),
+                (second_url, "test_feed"),
+            ],
+        )
+        first_signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=first_url,
+            content="First queryanchor source remains relevant.",
+        )
+        second_signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=second_url,
+            content="Second queryanchor source remains relevant.",
+        )
+        first_link = _add_evidence_link(
+            session, graph=graph, signal=first_signal
+        )
+        second_link = _add_evidence_link(
+            session, graph=graph, signal=second_signal
+        )
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(max_evidence_links=1),
+    )
+    assert len(packet.evidence_links) == 1
+    assert packet.retrieval_manifest.authorized_signal_ids == tuple(
+        sorted((first_signal.id, second_signal.id), key=str)
+    )
+    assert set(packet.retrieval_manifest.retrieved_signal_ids) == {
+        first_signal.id,
+        second_signal.id,
+    }
+    linked_ids = {
+        excerpt.signal_id: set(excerpt.linked_evidence_link_ids)
+        for excerpt in packet.retrieved_signal_excerpts
+    }
+    assert linked_ids == {
+        first_signal.id: {first_link.id},
+        second_signal.id: {second_link.id},
+    }
+
+
+def test_cross_team_and_same_team_off_thread_signals_never_enter_allowlist(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    common_text = "Identical queryanchor evidence with cosine similarity one."
+    urls = [
+        "https://synthesis.example/team-a-thread-a",
+        "https://synthesis.example/team-a-thread-b",
+        "https://synthesis.example/team-a-unlinked",
+        "https://synthesis.example/team-b-thread",
+    ]
+    with session_factory.begin() as session:
+        graph_a = _add_graph(
+            session,
+            allowed_sources=[(url, "test_feed") for url in urls],
+            domain="shared-science-domain",
+        )
+        graph_b = _add_graph(
+            session,
+            allowed_sources=[(urls[3], "test_feed")],
+            domain="shared-science-domain",
+        )
+        signal_a = _add_signal(
+            session,
+            graph=graph_a,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=urls[0],
+            content=common_text,
+        )
+        _add_evidence_link(session, graph=graph_a, signal=signal_a)
+
+        off_thread_id, off_hypothesis_id = uuid4(), uuid4()
+        now = datetime.now(timezone.utc)
+        session.add(
+            Thread(
+                id=off_thread_id,
+                team_id=graph_a.team_id,
+                domain=graph_a.domain,
+                title="Another Thread in the same Team",
+                status="active",
+                created_at=now,
+                last_updated_at=now,
+            )
+        )
+        session.flush()
+        session.add(
+            Hypothesis(
+                id=off_hypothesis_id,
+                team_id=graph_a.team_id,
+                thread_id=off_thread_id,
+                statement="A separate same-Team hypothesis.",
+                status="active",
+                confidence="moderate",
+                created_at=now,
+                last_touched_at=now,
+            )
+        )
+        session.flush()
+        off_thread_graph = _Graph(
+            graph_a.team_id,
+            graph_a.policy_id,
+            graph_a.task_id,
+            off_thread_id,
+            off_hypothesis_id,
+            graph_a.domain,
+        )
+        signal_off_thread = _add_signal(
+            session,
+            graph=graph_a,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=urls[1],
+            content=common_text,
+        )
+        _add_evidence_link(
+            session, graph=off_thread_graph, signal=signal_off_thread
+        )
+        signal_unlinked = _add_signal(
+            session,
+            graph=graph_a,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=urls[2],
+            content=common_text,
+        )
+        signal_team_b = _add_signal(
+            session,
+            graph=graph_b,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=urls[3],
+            content=common_text,
+        )
+        _add_evidence_link(session, graph=graph_b, signal=signal_team_b)
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph_a.team_id,
+        thread_id=graph_a.thread_id,
+        query=_QUERY,
+    )
+    assert packet.retrieval_manifest.authorized_signal_ids == (signal_a.id,)
+    assert packet.retrieval_manifest.retrieved_signal_ids == (signal_a.id,)
+    assert {value.signal_id for value in packet.retrieved_signal_excerpts} == {
+        signal_a.id
+    }
+    assert signal_off_thread.id not in packet.retrieval_manifest.authorized_signal_ids
+    assert signal_unlinked.id not in packet.retrieval_manifest.authorized_signal_ids
+    assert signal_team_b.id not in packet.retrieval_manifest.authorized_signal_ids
+
+
+@pytest.mark.parametrize(
+    "tamper", ["tampered_snapshot", "missing_snapshot", "quote_offset"]
+)
+def test_snapshot_and_quote_integrity_fail_closed(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    tamper: str,
+) -> None:
+    provider = _EmbeddingProvider()
+    url = f"https://synthesis.example/integrity/{tamper}"
+    source_text = "Integrity source quote and queryanchor are canonical."
+    quote = "source quote"
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed")]
+        )
+        signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=url,
+            content=source_text,
+        )
+        link = _add_evidence_link(
+            session,
+            graph=graph,
+            signal=signal,
+            quote_text=quote,
+            quote_source_text=source_text,
+            quote_start_override=source_text.index(quote)
+            + (1 if tamper == "quote_offset" else 0),
+        )
+
+    if tamper == "tampered_snapshot":
+        digest = signal.snapshot_ref.rsplit("/", 1)[1]
+        snapshot_path = snapshot_store._path_for_digest(digest)
+        snapshot_path.write_bytes(b"tampered bytes")
+    elif tamper == "missing_snapshot":
+        digest = signal.snapshot_ref.rsplit("/", 1)[1]
+        snapshot_store._path_for_digest(digest).unlink()
+
+    with pytest.raises(SynthesisRetrievalError):
+        _retriever(session_factory, snapshot_store, provider).retrieve(
+            team_id=graph.team_id,
+            thread_id=graph.thread_id,
+            query=_QUERY,
+        )
+    assert link.id
+
+
+def test_omission_reasons_partition_and_centered_char_budget(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    allowed = [
+        ("https://synthesis.example/char-1", "test_feed"),
+        ("https://synthesis.example/char-2", "test_feed"),
+        ("https://synthesis.example/char-3", "test_feed"),
+        ("https://synthesis.example/not-indexed", "test_feed"),
+    ]
+    denied_url = "https://outside.example/not-authorized"
+    with session_factory.begin() as session:
+        graph = _add_graph(session, allowed_sources=allowed)
+        indexed_signals = []
+        for index, (url, _) in enumerate(allowed[:3]):
+            text_value = (
+                f"Signal {index} queryanchor "
+                + ("measurement background " * 28)
+            )
+            signal = _add_signal(
+                session,
+                graph=graph,
+                snapshot_store=snapshot_store,
+                provider=provider,
+                origin_url=url,
+                content=text_value,
+            )
+            _add_evidence_link(session, graph=graph, signal=signal)
+            indexed_signals.append(signal)
+
+        not_indexed = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=allowed[3][0],
+            content="Canonical but not indexed queryanchor source.",
+            indexed=False,
+        )
+        _add_evidence_link(session, graph=graph, signal=not_indexed)
+
+        unauthorized = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=denied_url,
+            content="Outside the current policy queryanchor source.",
+        )
+        _add_matched_disposition(session, graph=graph, signal=unauthorized)
+
+    service = _retriever(session_factory, snapshot_store, provider)
+    packet = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(
+            max_signals=6,
+            max_total_excerpt_chars=500,
+            max_chars_per_signal=300,
+            min_excerpt_chars=200,
+        ),
+    )
+    manifest = packet.retrieval_manifest
+    omitted = {value.signal_id: value.reason for value in manifest.omitted_signals}
+    assert omitted[unauthorized.id] == "policy_unauthorized"
+    assert omitted[not_indexed.id] == "not_indexed"
+    assert sum(1 for value in packet.retrieved_signal_excerpts) == 2
+    assert sum(
+        1
+        for value in packet.retrieved_signal_excerpts
+        if len(value.excerpt_text) == 300
+    ) == 1
+    assert manifest.total_excerpt_chars == 500
+    assert any(
+        value.reason == "char_budget_exceeded"
+        for value in manifest.omitted_signals
+    )
+    retrieved_set = set(manifest.retrieved_signal_ids)
+    omitted_set = {value.signal_id for value in manifest.omitted_signals}
+    assert retrieved_set.isdisjoint(omitted_set)
+    assert retrieved_set | omitted_set == set(manifest.authorized_signal_ids)
+
+    for excerpt in packet.retrieved_signal_excerpts:
+        full = snapshot_store.read(excerpt.snapshot_ref).decode("utf-8")
+        assert full[excerpt.excerpt_start : excerpt.excerpt_end] == excerpt.excerpt_text
+        assert excerpt.truncated is True
+
+    rank_packet = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(max_signals=1),
+    )
+    rank_reasons = {
+        value.reason for value in rank_packet.retrieval_manifest.omitted_signals
+    }
+    assert "rank_cutoff" in rank_reasons
+
+
+def test_watch_runtime_select_only_login_executes_read_only_retrieval(
+    database_engine: Engine,
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    runtime_password = os.environ.get("WATCH_RUNTIME_PASSWORD")
+    if not runtime_password:
+        pytest.skip("WATCH_RUNTIME_PASSWORD is not configured")
+    provider = _EmbeddingProvider()
+    url = "https://synthesis.example/watch-runtime"
+    with session_factory.begin() as session:
+        graph = _add_graph(session, allowed_sources=[(url, "test_feed")])
+        signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=url,
+            content="watch_runtime can read queryanchor source text.",
+        )
+        _add_evidence_link(session, graph=graph, signal=signal)
+
+    before_count = 0
+    with session_factory() as session:
+        before_count = int(
+            session.scalar(select(func.count()).select_from(EvidenceLink)) or 0
+        )
+
+    runtime_engine = create_engine(
+        database_engine.url.set(
+            username="watch_runtime",
+            password=runtime_password,
+        )
+    )
+    readonly_statements: list[str] = []
+
+    def observe_readonly_statement(
+        connection, cursor, statement, parameters, context, executemany
+    ) -> None:
+        if statement.strip().upper() == "SET TRANSACTION READ ONLY":
+            readonly_statements.append(statement)
+
+    event.listen(runtime_engine, "before_cursor_execute", observe_readonly_statement)
+    try:
+        with runtime_engine.connect() as connection:
+            role = connection.execute(
+                text(
+                    "SELECT current_user, roles.rolsuper, "
+                    "has_table_privilege(current_user, 'public.signals', 'INSERT'), "
+                    "has_table_privilege(current_user, 'public.signals', 'UPDATE'), "
+                    "has_table_privilege(current_user, 'public.signals', 'DELETE') "
+                    "FROM pg_roles AS roles WHERE roles.rolname = current_user"
+                )
+            ).one()
+            assert role[0] == "watch_runtime"
+            assert role[1] is False
+            assert role[2:] == (False, False, False)
+
+        runtime_factory = sessionmaker(runtime_engine, expire_on_commit=False)
+        packet = _retriever(
+            runtime_factory, snapshot_store, provider
+        ).retrieve(
+            team_id=graph.team_id,
+            thread_id=graph.thread_id,
+            query=_QUERY,
+        )
+        assert packet.retrieval_manifest.retrieved_signal_ids == (signal.id,)
+        assert readonly_statements == ["SET TRANSACTION READ ONLY"]
+        with session_factory() as session:
+            after_count = int(
+                session.scalar(select(func.count()).select_from(EvidenceLink)) or 0
+            )
+        assert after_count == before_count
+    finally:
+        event.remove(
+            runtime_engine,
+            "before_cursor_execute",
+            observe_readonly_statement,
+        )
+        runtime_engine.dispose()
+
+
+def test_retrieval_audit_separates_execution_gaps_from_retrieval_misses() -> None:
+    retrieved_relevant, omitted_relevant, not_authorized, irrelevant = (
+        uuid4() for _ in range(4)
+    )
+    manifest = SynthesisRetrievalManifest(
+        authorized_signal_ids=tuple(
+            sorted((retrieved_relevant, omitted_relevant), key=str)
+        ),
+        retrieved_signal_ids=(retrieved_relevant, irrelevant),
+        omitted_signals=(
+            OmittedSignalRecord(
+                signal_id=omitted_relevant,
+                authorization_source="evidence_link",
+                reason="rank_cutoff",
+                retrieval_score=None,
+            ),
+        ),
+        total_excerpt_chars=100,
+        max_signals=6,
+        max_total_excerpt_chars=12_000,
+        max_chars_per_signal=2_500,
+        embedding_space_key="sha256:" + "a" * 64,
+        manifest_sha256="sha256:" + "b" * 64,
+    )
+    result = evaluate_retrieval_audit(
+        manifest,
+        (retrieved_relevant, omitted_relevant, not_authorized),
+    )
+    assert isinstance(result, RetrievalAuditResult)
+    assert result.retrieved_relevant_ids == (retrieved_relevant,)
+    assert result.missed_not_authorized_ids == (not_authorized,)
+    assert result.missed_omitted_by_retriever == (
+        (omitted_relevant, "rank_cutoff"),
+    )
+    assert result.retrieved_irrelevant_ids == (irrelevant,)
+    assert result.retrieval_recall == pytest.approx(1 / 3)
+    assert result.retrieval_precision == pytest.approx(1 / 2)
+    assert result.authorized_coverage == pytest.approx(2 / 3)
+    json.dumps(result.to_dict())

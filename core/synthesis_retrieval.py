@@ -1,0 +1,1039 @@
+"""Bounded, read-only canonical Signal retrieval for grounded synthesis."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal, Protocol
+from uuid import UUID
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from core.embeddings import EmbeddingSpace
+from core.knowledge_index import (
+    CHUNK_STEP_CHARACTERS,
+    HybridKnowledgeRetriever,
+    KnowledgeIndexError,
+    RetrievedPassage,
+    content_hash,
+)
+from core.models import (
+    ConfidenceChange,
+    EvidenceLink,
+    Hypothesis,
+    KnowledgeChunk,
+    Outcome,
+    Signal,
+    SignalDisposition,
+    Team,
+    TeamPolicy,
+    Thread,
+)
+from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
+
+AuthorizationSource = Literal["evidence_link", "matched_disposition", "both"]
+OmissionReason = Literal[
+    "policy_unauthorized", "not_indexed", "rank_cutoff", "char_budget_exceeded"
+]
+
+
+class SynthesisRetrievalError(ValueError):
+    """A fail-closed, machine-readable grounded-retrieval failure."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.reason_code = reason
+
+
+def _require_bounded_int(name: str, value: object, lower: int, upper: int) -> None:
+    if type(value) is not int or not lower <= value <= upper:
+        raise SynthesisRetrievalError(f"budget_{name}_invalid")
+
+
+@dataclass(frozen=True)
+class SynthesisRetrievalBudget:
+    max_signals: int = 6
+    max_total_excerpt_chars: int = 12_000
+    max_chars_per_signal: int = 2_500
+    min_excerpt_chars: int = 200
+    max_chunks_per_signal: int = 4
+    max_evidence_links: int = 64
+    include_matched_dispositions: bool = True
+
+    def __post_init__(self) -> None:
+        _require_bounded_int("max_signals", self.max_signals, 1, 16)
+        _require_bounded_int(
+            "max_total_excerpt_chars", self.max_total_excerpt_chars, 500, 32_000
+        )
+        _require_bounded_int(
+            "max_chars_per_signal", self.max_chars_per_signal, 200, 8_000
+        )
+        _require_bounded_int(
+            "min_excerpt_chars", self.min_excerpt_chars, 1, self.max_chars_per_signal
+        )
+        _require_bounded_int("max_chunks_per_signal", self.max_chunks_per_signal, 1, 12)
+        _require_bounded_int("max_evidence_links", self.max_evidence_links, 1, 256)
+        if type(self.include_matched_dispositions) is not bool:
+            raise SynthesisRetrievalError("budget_include_matched_dispositions_invalid")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "max_signals": self.max_signals,
+            "max_total_excerpt_chars": self.max_total_excerpt_chars,
+            "max_chars_per_signal": self.max_chars_per_signal,
+            "min_excerpt_chars": self.min_excerpt_chars,
+            "max_chunks_per_signal": self.max_chunks_per_signal,
+            "max_evidence_links": self.max_evidence_links,
+            "include_matched_dispositions": self.include_matched_dispositions,
+        }
+
+
+@dataclass(frozen=True)
+class SynthesisHypothesis:
+    id: UUID
+    statement: str
+    status: str
+    confidence: str
+    created_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "statement": self.statement,
+            "status": self.status,
+            "confidence": self.confidence,
+            "created_at": self.created_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
+class SynthesisEvidenceLink:
+    id: UUID
+    hypothesis_id: UUID
+    source_kind: str
+    signal_id: UUID | None
+    outcome_id: UUID | None
+    stance: str
+    quote_text: str | None
+    quote_start: int | None
+    quote_end: int | None
+    snapshot_ref: str | None
+    snapshot_hash: str | None
+    created_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "hypothesis_id": str(self.hypothesis_id),
+            "source_kind": self.source_kind,
+            "signal_id": str(self.signal_id) if self.signal_id is not None else None,
+            "outcome_id": str(self.outcome_id) if self.outcome_id is not None else None,
+            "stance": self.stance,
+            "quote_text": self.quote_text,
+            "quote_start": self.quote_start,
+            "quote_end": self.quote_end,
+            "snapshot_ref": self.snapshot_ref,
+            "snapshot_hash": self.snapshot_hash,
+            "created_at": self.created_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
+class SynthesisConfidenceChange:
+    id: UUID
+    hypothesis_id: UUID
+    from_confidence: str
+    to_confidence: str
+    cause_kind: str
+    evidence_link_id: UUID | None
+    transition_ordinal: int | None
+    created_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "hypothesis_id": str(self.hypothesis_id),
+            "from_confidence": self.from_confidence,
+            "to_confidence": self.to_confidence,
+            "cause_kind": self.cause_kind,
+            "evidence_link_id": (
+                str(self.evidence_link_id)
+                if self.evidence_link_id is not None
+                else None
+            ),
+            "transition_ordinal": self.transition_ordinal,
+            "created_at": self.created_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
+class RetrievedSignalExcerpt:
+    signal_id: UUID
+    origin_url: str
+    source_type: str
+    fetched_at: datetime
+    snapshot_ref: str
+    content_hash: str
+    authorization_source: AuthorizationSource
+    linked_evidence_link_ids: tuple[UUID, ...]
+    linked_hypothesis_ids: tuple[UUID, ...]
+    retrieval_score: float
+    matched_chunk_indices: tuple[int, ...]
+    excerpt_text: str
+    excerpt_start: int
+    excerpt_end: int
+    full_text_chars: int
+    truncated: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "signal_id": str(self.signal_id),
+            "origin_url": self.origin_url,
+            "source_type": self.source_type,
+            "fetched_at": self.fetched_at.isoformat(),
+            "snapshot_ref": self.snapshot_ref,
+            "content_hash": self.content_hash,
+            "authorization_source": self.authorization_source,
+            "linked_evidence_link_ids": [
+                str(value) for value in self.linked_evidence_link_ids
+            ],
+            "linked_hypothesis_ids": [
+                str(value) for value in self.linked_hypothesis_ids
+            ],
+            "retrieval_score": self.retrieval_score,
+            "matched_chunk_indices": list(self.matched_chunk_indices),
+            "excerpt_text": self.excerpt_text,
+            "excerpt_start": self.excerpt_start,
+            "excerpt_end": self.excerpt_end,
+            "full_text_chars": self.full_text_chars,
+            "truncated": self.truncated,
+        }
+
+
+@dataclass(frozen=True)
+class OmittedSignalRecord:
+    signal_id: UUID
+    authorization_source: AuthorizationSource
+    reason: OmissionReason
+    retrieval_score: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "signal_id": str(self.signal_id),
+            "authorization_source": self.authorization_source,
+            "reason": self.reason,
+            "retrieval_score": self.retrieval_score,
+        }
+
+
+@dataclass(frozen=True)
+class SynthesisRetrievalManifest:
+    authorized_signal_ids: tuple[UUID, ...]
+    retrieved_signal_ids: tuple[UUID, ...]
+    omitted_signals: tuple[OmittedSignalRecord, ...]
+    total_excerpt_chars: int
+    max_signals: int
+    max_total_excerpt_chars: int
+    max_chars_per_signal: int
+    embedding_space_key: str
+    manifest_sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "authorized_signal_ids": [
+                str(value) for value in self.authorized_signal_ids
+            ],
+            "retrieved_signal_ids": [str(value) for value in self.retrieved_signal_ids],
+            "omitted_signals": [value.to_dict() for value in self.omitted_signals],
+            "total_excerpt_chars": self.total_excerpt_chars,
+            "max_signals": self.max_signals,
+            "max_total_excerpt_chars": self.max_total_excerpt_chars,
+            "max_chars_per_signal": self.max_chars_per_signal,
+            "embedding_space_key": self.embedding_space_key,
+            "manifest_sha256": self.manifest_sha256,
+        }
+
+
+@dataclass(frozen=True, kw_only=True)
+class GroundedSynthesisPacket:
+    schema_version: str = "watch-grounded-synthesis-v1"
+    team_id: UUID
+    thread_id: UUID
+    thread_title: str
+    thread_status: str
+    team_world_memory_revision: int
+    query: str
+    hypotheses: tuple[SynthesisHypothesis, ...]
+    evidence_links: tuple[SynthesisEvidenceLink, ...]
+    confidence_changes: tuple[SynthesisConfidenceChange, ...]
+    retrieved_signal_excerpts: tuple[RetrievedSignalExcerpt, ...]
+    retrieval_manifest: SynthesisRetrievalManifest
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "team_id": str(self.team_id),
+            "thread_id": str(self.thread_id),
+            "thread_title": self.thread_title,
+            "thread_status": self.thread_status,
+            "team_world_memory_revision": self.team_world_memory_revision,
+            "query": self.query,
+            "hypotheses": [value.to_dict() for value in self.hypotheses],
+            "evidence_links": [value.to_dict() for value in self.evidence_links],
+            "confidence_changes": [
+                value.to_dict() for value in self.confidence_changes
+            ],
+            "retrieved_signal_excerpts": [
+                value.to_dict() for value in self.retrieved_signal_excerpts
+            ],
+            "retrieval_manifest": self.retrieval_manifest.to_dict(),
+        }
+
+
+class _KnowledgeRetriever(Protocol):
+    def embed_query(self, query: str) -> tuple[list[float], str]:
+        ...
+
+    def current_space(self) -> EmbeddingSpace:
+        ...
+
+    def retrieve_domain_passages_for_signals(
+        self,
+        team_id: UUID,
+        query: str,
+        *,
+        signal_ids: Collection[UUID],
+        max_chunks: int = 24,
+        session: Session | None = None,
+        query_embedding: Sequence[float] | None = None,
+        query_embedding_space: EmbeddingSpace | None = None,
+    ) -> tuple[RetrievedPassage, ...]:
+        ...
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+
+
+def _authorization_source(sources: set[str]) -> AuthorizationSource:
+    if sources == {"evidence_link"}:
+        return "evidence_link"
+    if sources == {"matched_disposition"}:
+        return "matched_disposition"
+    if sources == {"evidence_link", "matched_disposition"}:
+        return "both"
+    raise SynthesisRetrievalError("authorization_source_invalid")
+
+
+def _strict_snapshot_text(
+    snapshot_store: SnapshotStore,
+    signal: Signal,
+) -> tuple[bytes, str]:
+    try:
+        raw = snapshot_store.read(signal.snapshot_ref)
+    except SnapshotIntegrityError as error:
+        raise SynthesisRetrievalError("snapshot_integrity_failure") from error
+    if content_hash(raw) != signal.content_hash:
+        raise SynthesisRetrievalError("signal_snapshot_hash_mismatch")
+    try:
+        return raw, raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise SynthesisRetrievalError("signal_snapshot_not_utf8") from error
+
+
+def _excerpt_window(
+    full_text: str,
+    chunk_text: str,
+    chunk_index: int,
+    maximum_chars: int,
+) -> tuple[str, int, int, bool]:
+    if chunk_index < 0:
+        raise SynthesisRetrievalError("matched_chunk_index_invalid")
+    chunk_start = chunk_index * CHUNK_STEP_CHARACTERS
+    chunk_end = chunk_start + len(chunk_text)
+    if full_text[chunk_start:chunk_end] != chunk_text:
+        raise SynthesisRetrievalError("matched_chunk_not_exact_snapshot_span")
+    if len(full_text) <= maximum_chars:
+        return full_text, 0, len(full_text), False
+
+    window_length = min(maximum_chars, len(full_text))
+    center = (chunk_start + chunk_end) // 2
+    excerpt_start = max(0, center - window_length // 2)
+    excerpt_end = excerpt_start + window_length
+    if excerpt_end > len(full_text):
+        excerpt_end = len(full_text)
+        excerpt_start = excerpt_end - window_length
+    excerpt_text = full_text[excerpt_start:excerpt_end]
+    if full_text[excerpt_start:excerpt_end] != excerpt_text:
+        raise SynthesisRetrievalError("excerpt_window_integrity_failure")
+    return excerpt_text, excerpt_start, excerpt_end, True
+
+
+class GroundedSynthesisRetriever:
+    """Assemble one bounded, canonical Thread + Signal synthesis packet."""
+
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        snapshot_store: SnapshotStore,
+        knowledge_retriever: _KnowledgeRetriever,
+    ) -> None:
+        self._session_factory = session_factory
+        self._snapshot_store = snapshot_store
+        self._knowledge_retriever = knowledge_retriever
+
+    def retrieve(
+        self,
+        *,
+        team_id: UUID,
+        thread_id: UUID,
+        query: str,
+        budget: SynthesisRetrievalBudget | None = None,
+    ) -> GroundedSynthesisPacket:
+        if not isinstance(query, str) or not query.strip():
+            raise SynthesisRetrievalError("query_invalid")
+        active_budget = budget if budget is not None else SynthesisRetrievalBudget()
+        normalized_query = query.strip()
+
+        # The provider call must finish before the PostgreSQL transaction opens.
+        try:
+            query_vector, embedding_space_key = self._knowledge_retriever.embed_query(
+                normalized_query
+            )
+            query_space = self._knowledge_retriever.current_space()
+        except Exception as error:
+            raise SynthesisRetrievalError("query_embedding_failed") from error
+        if (
+            not isinstance(embedding_space_key, str)
+            or not embedding_space_key
+            or query_space.key != embedding_space_key
+        ):
+            raise SynthesisRetrievalError("query_embedding_space_invalid")
+
+        with self._session_factory() as session:
+            with session.begin():
+                session.connection(
+                    execution_options={"isolation_level": "REPEATABLE READ"}
+                )
+                session.execute(text("SET TRANSACTION READ ONLY"))
+
+                team = session.scalar(select(Team).where(Team.id == team_id))
+                if team is None:
+                    raise SynthesisRetrievalError("team_not_found")
+                if team.status != "active" or not team.domain.strip():
+                    raise SynthesisRetrievalError("team_not_active")
+                policy = session.scalar(
+                    select(TeamPolicy)
+                    .where(TeamPolicy.team_id == team_id)
+                    .order_by(TeamPolicy.version.desc())
+                    .limit(1)
+                )
+                if policy is None:
+                    raise SynthesisRetrievalError("team_policy_missing")
+                thread = session.scalar(
+                    select(Thread).where(Thread.id == thread_id)
+                )
+                if thread is None:
+                    raise SynthesisRetrievalError("thread_not_found")
+                if thread.team_id != team_id or thread.domain != team.domain:
+                    raise SynthesisRetrievalError("thread_team_domain_mismatch")
+
+                revision = team.world_memory_revision
+                if type(revision) is not int or revision < 0:
+                    raise SynthesisRetrievalError("team_world_memory_revision_invalid")
+
+                hypotheses_rows = list(
+                    session.scalars(
+                        select(Hypothesis)
+                        .where(
+                            Hypothesis.team_id == team_id,
+                            Hypothesis.thread_id == thread_id,
+                        )
+                        .order_by(Hypothesis.created_at, Hypothesis.id)
+                    )
+                )
+                hypothesis_ids = tuple(row.id for row in hypotheses_rows)
+                if hypothesis_ids:
+                    evidence_rows = list(
+                        session.scalars(
+                            select(EvidenceLink)
+                            .where(
+                                EvidenceLink.team_id == team_id,
+                                EvidenceLink.subject_kind == "hypothesis",
+                                EvidenceLink.hypothesis_id.in_(hypothesis_ids),
+                            )
+                            .order_by(EvidenceLink.created_at, EvidenceLink.id)
+                            .limit(active_budget.max_evidence_links)
+                        )
+                    )
+                    confidence_rows = list(
+                        session.scalars(
+                            select(ConfidenceChange)
+                            .where(
+                                ConfidenceChange.team_id == team_id,
+                                ConfidenceChange.hypothesis_id.in_(hypothesis_ids),
+                            )
+                            .order_by(
+                                ConfidenceChange.created_at.asc(),
+                                ConfidenceChange.transition_ordinal.asc().nulls_first(),
+                                ConfidenceChange.id.asc(),
+                            )
+                        )
+                    )
+                    all_evidence_signal_links: list[tuple[UUID, UUID, UUID]] = []
+                    all_link_rows = session.execute(
+                        select(
+                            EvidenceLink.id,
+                            EvidenceLink.hypothesis_id,
+                            EvidenceLink.signal_id,
+                        )
+                        .where(
+                            EvidenceLink.team_id == team_id,
+                            EvidenceLink.subject_kind == "hypothesis",
+                            EvidenceLink.hypothesis_id.in_(hypothesis_ids),
+                            EvidenceLink.signal_id.is_not(None),
+                        )
+                        .order_by(EvidenceLink.created_at, EvidenceLink.id)
+                    ).all()
+                    for (
+                        evidence_id,
+                        linked_hypothesis_id,
+                        linked_signal_id,
+                    ) in all_link_rows:
+                        if linked_hypothesis_id is None or linked_signal_id is None:
+                            raise SynthesisRetrievalError(
+                                "evidence_signal_authorization_invalid"
+                            )
+                        all_evidence_signal_links.append(
+                            (evidence_id, linked_hypothesis_id, linked_signal_id)
+                        )
+                    all_linked_signal_ids = {
+                        linked_signal_id
+                        for _, _, linked_signal_id in all_evidence_signal_links
+                    }
+                else:
+                    evidence_rows = []
+                    confidence_rows = []
+                    all_evidence_signal_links = []
+                    all_linked_signal_ids = set()
+
+                authorization: dict[UUID, set[str]] = {
+                    signal_id: {"evidence_link"}
+                    for signal_id in all_linked_signal_ids
+                    if signal_id is not None
+                }
+                if active_budget.include_matched_dispositions:
+                    matched_ids = session.scalars(
+                        select(SignalDisposition.signal_id).where(
+                            SignalDisposition.team_id == team_id,
+                            SignalDisposition.disposition == "matched",
+                            # The canonical ORM column is named thread_id.
+                            SignalDisposition.thread_id == thread_id,
+                        )
+                    )
+                    for signal_id in matched_ids:
+                        authorization.setdefault(signal_id, set()).add(
+                            "matched_disposition"
+                        )
+
+                authorized_signal_ids = tuple(
+                    sorted(authorization, key=str)
+                )
+                signal_rows: dict[UUID, Signal] = {}
+                if authorized_signal_ids:
+                    signal_rows = {
+                        row.id: row
+                        for row in session.scalars(
+                            select(Signal).where(
+                                Signal.id.in_(authorized_signal_ids)
+                            )
+                        )
+                    }
+                    if set(signal_rows) != set(authorized_signal_ids):
+                        raise SynthesisRetrievalError("authorized_signal_missing")
+
+                # Verify every bounded EvidenceLink against its canonical source.
+                verified_signal_text: dict[UUID, str] = {}
+                evidence_links: list[SynthesisEvidenceLink] = []
+                for link in evidence_rows:
+                    if link.hypothesis_id is None:
+                        raise SynthesisRetrievalError("evidence_hypothesis_missing")
+                    if link.source_kind == "signal":
+                        if link.signal_id is None or link.outcome_id is not None:
+                            raise SynthesisRetrievalError(
+                                "evidence_signal_reference_invalid"
+                            )
+                        signal = session.get(Signal, link.signal_id)
+                        if signal is None or signal.domain != team.domain:
+                            raise SynthesisRetrievalError(
+                                "evidence_signal_domain_mismatch"
+                            )
+                        if (
+                            link.snapshot_ref is not None
+                            and link.snapshot_ref != signal.snapshot_ref
+                        ) or (
+                            link.snapshot_hash is not None
+                            and link.snapshot_hash != signal.content_hash
+                        ):
+                            raise SynthesisRetrievalError(
+                                "evidence_snapshot_pin_mismatch"
+                            )
+                        if signal.id not in verified_signal_text:
+                            _, verified_signal_text[signal.id] = _strict_snapshot_text(
+                                self._snapshot_store, signal
+                            )
+                        full_text = verified_signal_text[signal.id]
+                        quote = link.quote_text
+                        if (
+                            quote is None
+                            and (
+                                link.quote_start is not None
+                                or link.quote_end is not None
+                            )
+                        ) or (
+                            quote is not None
+                            and (
+                                link.quote_start is None
+                                or link.quote_end is None
+                                or not quote
+                                or link.quote_start < 0
+                                or link.quote_end <= link.quote_start
+                                or link.quote_end > len(full_text)
+                                or full_text[link.quote_start : link.quote_end] != quote
+                            )
+                        ):
+                            raise SynthesisRetrievalError("evidence_quote_mismatch")
+                    elif link.source_kind == "outcome":
+                        if link.outcome_id is None or link.signal_id is not None:
+                            raise SynthesisRetrievalError(
+                                "evidence_outcome_reference_invalid"
+                            )
+                        outcome = session.get(Outcome, link.outcome_id)
+                        if outcome is None or outcome.team_id != team_id:
+                            raise SynthesisRetrievalError(
+                                "evidence_outcome_team_mismatch"
+                            )
+                    else:
+                        raise SynthesisRetrievalError("evidence_source_kind_invalid")
+
+                    evidence_links.append(
+                        SynthesisEvidenceLink(
+                            id=link.id,
+                            hypothesis_id=link.hypothesis_id,
+                            source_kind=link.source_kind,
+                            signal_id=link.signal_id,
+                            outcome_id=link.outcome_id,
+                            stance=link.stance,
+                            quote_text=link.quote_text,
+                            quote_start=link.quote_start,
+                            quote_end=link.quote_end,
+                            snapshot_ref=link.snapshot_ref,
+                            snapshot_hash=link.snapshot_hash,
+                            created_at=link.created_at,
+                        )
+                    )
+
+                hypotheses = tuple(
+                    SynthesisHypothesis(
+                        id=row.id,
+                        statement=row.statement,
+                        status=row.status,
+                        confidence=row.confidence,
+                        created_at=row.created_at,
+                    )
+                    for row in hypotheses_rows
+                )
+                confidence_changes = tuple(
+                    SynthesisConfidenceChange(
+                        id=row.id,
+                        hypothesis_id=row.hypothesis_id,
+                        from_confidence=row.from_confidence,
+                        to_confidence=row.to_confidence,
+                        cause_kind=row.cause_kind,
+                        evidence_link_id=row.evidence_link_id,
+                        transition_ordinal=row.transition_ordinal,
+                        created_at=row.created_at,
+                    )
+                    for row in confidence_rows
+                )
+
+                authorization_sources = {
+                    signal_id: _authorization_source(sources)
+                    for signal_id, sources in authorization.items()
+                }
+                allowed_sources = HybridKnowledgeRetriever._allowed_sources(
+                    policy.rules
+                )
+                policy_authorized: list[UUID] = []
+                omitted_by_id: dict[UUID, OmittedSignalRecord] = {}
+                for signal_id in authorized_signal_ids:
+                    signal = signal_rows[signal_id]
+                    if (
+                        signal.domain != team.domain
+                        or (signal.origin_url, signal.source_type)
+                        not in allowed_sources
+                    ):
+                        omitted_by_id[signal_id] = OmittedSignalRecord(
+                            signal_id=signal_id,
+                            authorization_source=authorization_sources[signal_id],
+                            reason="policy_unauthorized",
+                            retrieval_score=None,
+                        )
+                    else:
+                        policy_authorized.append(signal_id)
+
+                indexed_ids: list[UUID] = []
+                if policy_authorized:
+                    # Verify exact per-Signal pins after the indexed candidate count.
+                    for signal_id in policy_authorized:
+                        signal = signal_rows[signal_id]
+                        count = session.scalar(
+                            select(func.count())
+                            .select_from(KnowledgeChunk)
+                            .where(
+                                KnowledgeChunk.signal_id == signal_id,
+                                KnowledgeChunk.embedding_space_key
+                                == embedding_space_key,
+                                KnowledgeChunk.source_snapshot_ref
+                                == signal.snapshot_ref,
+                                KnowledgeChunk.source_content_hash
+                                == signal.content_hash,
+                            )
+                        )
+                        if count:
+                            indexed_ids.append(signal_id)
+                        else:
+                            omitted_by_id[signal_id] = OmittedSignalRecord(
+                                signal_id=signal_id,
+                                authorization_source=authorization_sources[signal_id],
+                                reason="not_indexed",
+                                retrieval_score=None,
+                            )
+
+                passages: tuple[RetrievedPassage, ...] = ()
+                if indexed_ids:
+                    max_chunks = min(
+                        256,
+                        max(
+                            24,
+                            len(indexed_ids) * active_budget.max_chunks_per_signal,
+                        ),
+                    )
+                    try:
+                        knowledge_retriever = self._knowledge_retriever
+                        retrieve_for_signals = (
+                            knowledge_retriever.retrieve_domain_passages_for_signals
+                        )
+                        passages = retrieve_for_signals(
+                            team_id,
+                            normalized_query,
+                            signal_ids=indexed_ids,
+                            max_chunks=max_chunks,
+                            session=session,
+                            query_embedding=query_vector,
+                            query_embedding_space=query_space,
+                        )
+                    except (KnowledgeIndexError, ValueError, RuntimeError) as error:
+                        raise SynthesisRetrievalError(
+                            "domain_passage_retrieval_failed"
+                        ) from error
+                    if any(
+                        passage.embedding_space_key != embedding_space_key
+                        for passage in passages
+                    ):
+                        raise SynthesisRetrievalError(
+                            "embedding_space_changed_during_retrieval"
+                        )
+
+                passages_by_signal: dict[UUID, list[RetrievedPassage]] = {}
+                for passage in passages:
+                    if (
+                        passage.signal_id is None
+                        or passage.signal_id not in indexed_ids
+                    ):
+                        raise SynthesisRetrievalError(
+                            "retriever_returned_unrequested_signal"
+                        )
+                    passages_by_signal.setdefault(passage.signal_id, []).append(passage)
+
+                ranked_signals: list[tuple[float, UUID, RetrievedPassage]] = []
+                for signal_id, signal_passages in passages_by_signal.items():
+                    top_passage = min(
+                        signal_passages,
+                        key=lambda value: (
+                            -value.score,
+                            value.chunk_index,
+                            str(value.chunk_id),
+                        ),
+                    )
+                    if not math.isfinite(top_passage.score):
+                        raise SynthesisRetrievalError("retrieval_score_invalid")
+                    ranked_signals.append((top_passage.score, signal_id, top_passage))
+                ranked_signals.sort(key=lambda item: (-item[0], str(item[1])))
+
+                links_by_signal: dict[UUID, set[UUID]] = {}
+                hypotheses_by_signal: dict[UUID, set[UUID]] = {}
+                for evidence_id, hypothesis_id, signal_id in all_evidence_signal_links:
+                    links_by_signal.setdefault(signal_id, set()).add(evidence_id)
+                    hypotheses_by_signal.setdefault(signal_id, set()).add(
+                        hypothesis_id
+                    )
+
+                retrieved_excerpts: list[RetrievedSignalExcerpt] = []
+                total_excerpt_chars = 0
+                for retrieval_score, signal_id, top_passage in ranked_signals:
+                    signal = signal_rows[signal_id]
+                    if len(retrieved_excerpts) >= active_budget.max_signals:
+                        omitted_by_id[signal_id] = OmittedSignalRecord(
+                            signal_id=signal_id,
+                            authorization_source=authorization_sources[signal_id],
+                            reason="rank_cutoff",
+                            retrieval_score=retrieval_score,
+                        )
+                        continue
+                    remaining = (
+                        active_budget.max_total_excerpt_chars - total_excerpt_chars
+                    )
+                    if remaining < active_budget.min_excerpt_chars:
+                        omitted_by_id[signal_id] = OmittedSignalRecord(
+                            signal_id=signal_id,
+                            authorization_source=authorization_sources[signal_id],
+                            reason="char_budget_exceeded",
+                            retrieval_score=retrieval_score,
+                        )
+                        continue
+                    signal_full_text = verified_signal_text.get(signal_id)
+                    if signal_full_text is None:
+                        _, signal_full_text = _strict_snapshot_text(
+                            self._snapshot_store, signal
+                        )
+                        verified_signal_text[signal_id] = signal_full_text
+                    excerpt_limit = min(
+                        active_budget.max_chars_per_signal,
+                        remaining,
+                    )
+                    excerpt, excerpt_start, excerpt_end, truncated = _excerpt_window(
+                        signal_full_text,
+                        top_passage.text,
+                        top_passage.chunk_index,
+                        excerpt_limit,
+                    )
+                    if (
+                        signal_full_text[excerpt_start:excerpt_end] != excerpt
+                    ):
+                        raise SynthesisRetrievalError(
+                            "excerpt_window_integrity_failure"
+                        )
+
+                    matched_chunks = sorted(
+                        {
+                            passage.chunk_index
+                            for passage in sorted(
+                                passages_by_signal[signal_id],
+                                key=lambda value: (
+                                    -value.score,
+                                    value.chunk_index,
+                                    str(value.chunk_id),
+                                ),
+                            )[: active_budget.max_chunks_per_signal]
+                        }
+                    )
+                    retrieved_excerpts.append(
+                        RetrievedSignalExcerpt(
+                            signal_id=signal_id,
+                            origin_url=signal.origin_url,
+                            source_type=signal.source_type,
+                            fetched_at=signal.fetched_at,
+                            snapshot_ref=signal.snapshot_ref,
+                            content_hash=signal.content_hash,
+                            authorization_source=authorization_sources[signal_id],
+                            linked_evidence_link_ids=tuple(
+                                sorted(links_by_signal.get(signal_id, set()), key=str)
+                            ),
+                            linked_hypothesis_ids=tuple(
+                                sorted(
+                                    hypotheses_by_signal.get(signal_id, set()),
+                                    key=str,
+                                )
+                            ),
+                            retrieval_score=retrieval_score,
+                            matched_chunk_indices=tuple(matched_chunks),
+                            excerpt_text=excerpt,
+                            excerpt_start=excerpt_start,
+                            excerpt_end=excerpt_end,
+                            full_text_chars=len(signal_full_text),
+                            truncated=truncated,
+                        )
+                    )
+                    total_excerpt_chars += len(excerpt)
+
+                # Indexed authorized Signals outside the hybrid candidate union are
+                # still accounted for, but have no defensible retrieval score.
+                for signal_id in indexed_ids:
+                    if (
+                        signal_id not in passages_by_signal
+                        and signal_id not in omitted_by_id
+                    ):
+                        omitted_by_id[signal_id] = OmittedSignalRecord(
+                            signal_id=signal_id,
+                            authorization_source=authorization_sources[signal_id],
+                            reason="rank_cutoff",
+                            retrieval_score=None,
+                        )
+
+                retrieved_signal_ids = tuple(
+                    value.signal_id for value in retrieved_excerpts
+                )
+                omitted_signals = tuple(
+                    omitted_by_id[value]
+                    for value in sorted(omitted_by_id, key=str)
+                )
+                retrieved_set = set(retrieved_signal_ids)
+                omitted_set = {value.signal_id for value in omitted_signals}
+                if (
+                    retrieved_set & omitted_set
+                    or retrieved_set | omitted_set != set(authorized_signal_ids)
+                ):
+                    raise SynthesisRetrievalError("authorized_signal_partition_invalid")
+
+                manifest_basis: dict[str, Any] = {
+                    "authorized_signal_ids": [
+                        str(value) for value in authorized_signal_ids
+                    ],
+                    "retrieved_signal_ids": [
+                        str(value) for value in retrieved_signal_ids
+                    ],
+                    "omitted_signals": [
+                        value.to_dict() for value in omitted_signals
+                    ],
+                    "total_excerpt_chars": total_excerpt_chars,
+                    "max_signals": active_budget.max_signals,
+                    "max_total_excerpt_chars": active_budget.max_total_excerpt_chars,
+                    "max_chars_per_signal": active_budget.max_chars_per_signal,
+                    "embedding_space_key": embedding_space_key,
+                    "team_id": str(team_id),
+                    "thread_id": str(thread_id),
+                    "team_world_memory_revision": revision,
+                    "query": normalized_query,
+                    "excerpt_pins": [
+                        {
+                            "signal_id": str(value.signal_id),
+                            "content_hash": value.content_hash,
+                            "excerpt_start": value.excerpt_start,
+                            "excerpt_end": value.excerpt_end,
+                        }
+                        for value in retrieved_excerpts
+                    ],
+                }
+                manifest_sha256 = "sha256:" + hashlib.sha256(
+                    _canonical_json(manifest_basis).encode("utf-8")
+                ).hexdigest()
+                manifest = SynthesisRetrievalManifest(
+                    authorized_signal_ids=authorized_signal_ids,
+                    retrieved_signal_ids=retrieved_signal_ids,
+                    omitted_signals=omitted_signals,
+                    total_excerpt_chars=total_excerpt_chars,
+                    max_signals=active_budget.max_signals,
+                    max_total_excerpt_chars=active_budget.max_total_excerpt_chars,
+                    max_chars_per_signal=active_budget.max_chars_per_signal,
+                    embedding_space_key=embedding_space_key,
+                    manifest_sha256=manifest_sha256,
+                )
+                return GroundedSynthesisPacket(
+                    team_id=team_id,
+                    thread_id=thread_id,
+                    thread_title=thread.title,
+                    thread_status=thread.status,
+                    team_world_memory_revision=revision,
+                    query=normalized_query,
+                    hypotheses=hypotheses,
+                    evidence_links=tuple(evidence_links),
+                    confidence_changes=confidence_changes,
+                    retrieved_signal_excerpts=tuple(retrieved_excerpts),
+                    retrieval_manifest=manifest,
+                )
+
+
+@dataclass(frozen=True)
+class RetrievalAuditResult:
+    expected_relevant_signal_ids: tuple[UUID, ...]
+    retrieved_relevant_ids: tuple[UUID, ...]
+    missed_not_authorized_ids: tuple[UUID, ...]
+    missed_omitted_by_retriever: tuple[tuple[UUID, OmissionReason], ...]
+    retrieved_irrelevant_ids: tuple[UUID, ...]
+    retrieval_recall: float | None
+    retrieval_precision: float | None
+    authorized_coverage: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "expected_relevant_signal_ids": [
+                str(value) for value in self.expected_relevant_signal_ids
+            ],
+            "retrieved_relevant_ids": [
+                str(value) for value in self.retrieved_relevant_ids
+            ],
+            "missed_not_authorized_ids": [
+                str(value) for value in self.missed_not_authorized_ids
+            ],
+            "missed_omitted_by_retriever": [
+                {"signal_id": str(signal_id), "reason": reason}
+                for signal_id, reason in self.missed_omitted_by_retriever
+            ],
+            "retrieved_irrelevant_ids": [
+                str(value) for value in self.retrieved_irrelevant_ids
+            ],
+            "retrieval_recall": self.retrieval_recall,
+            "retrieval_precision": self.retrieval_precision,
+            "authorized_coverage": self.authorized_coverage,
+        }
+
+
+def evaluate_retrieval_audit(
+    manifest: SynthesisRetrievalManifest,
+    expected_relevant_signal_ids: Collection[UUID],
+) -> RetrievalAuditResult:
+    """Separate Signals missing authorization from authorized retrieval misses."""
+    expected = set(expected_relevant_signal_ids)
+    retrieved = set(manifest.retrieved_signal_ids)
+    authorized = set(manifest.authorized_signal_ids)
+    omitted_reasons = {
+        value.signal_id: value.reason for value in manifest.omitted_signals
+    }
+
+    relevant_retrieved = tuple(sorted(expected & retrieved, key=str))
+    missed_not_authorized = tuple(sorted(expected - authorized, key=str))
+    missed_omitted = tuple(
+        (signal_id, omitted_reasons[signal_id])
+        for signal_id in sorted(expected & set(omitted_reasons), key=str)
+    )
+    retrieved_irrelevant = tuple(sorted(retrieved - expected, key=str))
+    recall = len(relevant_retrieved) / len(expected) if expected else None
+    precision = (
+        len(relevant_retrieved) / len(retrieved) if retrieved else None
+    )
+    authorized_coverage = (
+        len(expected & authorized) / len(expected) if expected else None
+    )
+    return RetrievalAuditResult(
+        expected_relevant_signal_ids=tuple(sorted(expected, key=str)),
+        retrieved_relevant_ids=relevant_retrieved,
+        missed_not_authorized_ids=missed_not_authorized,
+        missed_omitted_by_retriever=missed_omitted,
+        retrieved_irrelevant_ids=retrieved_irrelevant,
+        retrieval_recall=recall,
+        retrieval_precision=precision,
+        authorized_coverage=authorized_coverage,
+    )
