@@ -7,8 +7,8 @@ import json
 import math
 import os
 import re
-import time
 from collections.abc import Collection, Mapping, Sequence
+import time
 from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
