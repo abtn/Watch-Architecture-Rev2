@@ -119,13 +119,13 @@ class HostRetryPolicy:
 class HostConfig:
     runtime_database_url: str = field(repr=False)
     snapshot_dir: Path
-    embedding_base_url: str | None = None
+    embedding_base_url: str | None = field(default=None, repr=False)
     embedding_model: str | None = None
     embedding_revision: str | None = None
     embedding_dimensions: int = 1024
     embedding_configuration: str = "openai-embeddings-v1"
     embedding_timeout_seconds: float = 180.0
-    llm_base_url: str | None = None
+    llm_base_url: str | None = field(default=None, repr=False)
     llm_model: str | None = None
     llm_api_key: str | None = field(default=None, repr=False)
     llm_input_rate: Decimal | None = None
