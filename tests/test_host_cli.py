@@ -254,9 +254,10 @@ def _new_task(
     *,
     status: str = "pending",
     max_attempts: int = 3,
+    created_at: datetime | None = None,
 ) -> UUID:
     task_id = uuid4()
-    now = datetime.now(timezone.utc)
+    now = created_at if created_at is not None else datetime.now(timezone.utc)
     writes = (
         ["EvidenceLink", "Hypothesis", "ConfidenceChange"]
         if task_type == "update_thread"
@@ -283,6 +284,18 @@ def _new_task(
             )
         )
     return task_id
+
+
+def _task_events(database: _HostDatabase, task_id: UUID) -> list[dict[str, Any]]:
+    with database.admin_sessions() as session:
+        events = list(
+            session.scalars(
+                select(Event)
+                .where(Event.task_id == task_id)
+                .order_by(Event.created_at, Event.id)
+            )
+        )
+    return [{"type": event.type, "payload": event.payload} for event in events]
 
 
 def _add_event(
@@ -647,7 +660,10 @@ def test_run_task_retries_exact_durable_retry_pair_then_reconciles_charge(
 
     assert result.action == "executed"
     assert result.initial_status == "pending"
-    assert result.final_status == "done"
+    assert result.final_status == "done", {
+        "record": result.to_dict(),
+        "events": _task_events(host_database, task_id),
+    }
     assert result.attempts_run == 2
     assert [item.outcome for item in result.attempt_history] == [
         "pending_retry_scheduled",
@@ -680,7 +696,10 @@ def test_run_task_unknown_charge_budget_exhaustion_blocks_second_provider_call(
 
     result = host.run_task(task_id)
 
-    assert result.final_status == "failed"
+    assert result.final_status == "failed", {
+        "record": result.to_dict(),
+        "events": _task_events(host_database, task_id),
+    }
     assert result.attempts_run == 2
     assert result.attempt_history[0].charge_status == "unknown"
     assert result.attempt_history[0].retryable is True
@@ -766,8 +785,13 @@ def test_run_task_idempotency_skips_done_and_failed_without_mutation(
 def test_run_pending_is_bounded_filtered_and_counts_dispatcher_tasks(
     host_database: _HostDatabase,
 ) -> None:
-    update_id = _new_task(host_database, "update_thread")
-    dispatch_id = _new_task(host_database, "apply_decay")
+    pending_since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    update_id = _new_task(
+        host_database, "update_thread", created_at=pending_since
+    )
+    dispatch_id = _new_task(
+        host_database, "apply_decay", created_at=pending_since
+    )
     _new_task(host_database, "unsupported_kind")
     _new_task(host_database, "update_thread", status="done")
     _new_task(host_database, "apply_decay", status="failed")
