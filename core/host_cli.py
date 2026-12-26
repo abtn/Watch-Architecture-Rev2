@@ -692,20 +692,12 @@ class WatchHost:
             diagnostic_detail = durable["diagnostic_detail"]
             charge = durable["charge"]
 
-            if exception is not None:
-                outcome = (
-                    "failed"
-                    if final_status == "failed"
-                    else "pending_retry_scheduled"
-                    if retry_pair and final_status == "pending"
-                    else "error"
-                )
-            elif final_status == "done" or dispatch_status == "done":
+            if final_status == "done":
                 outcome = "done"
+            elif final_status in {"failed", "stopped"}:
+                outcome = "failed"
             elif final_status == "pending" and retry_pair:
                 outcome = "pending_retry_scheduled"
-            elif final_status == "failed" or dispatch_status in {"failed", "stopped"}:
-                outcome = "failed"
             else:
                 outcome = "error"
 
@@ -1011,6 +1003,8 @@ class WatchHost:
             )
 
         charge = charges[0] if charges else None
+        if not isinstance(failure_reason, str) and charge is not None:
+            failure_reason = charge.failure_reason
         return {
             "retry_pair": bool(retry_pair),
             "failure_reason": _safe_token(failure_reason),
@@ -1021,6 +1015,7 @@ class WatchHost:
                     "status": charge.status,
                     "reserved_cost_usd": charge.reserved_cost_usd,
                     "accounted_cost_usd": charge.accounted_cost_usd,
+                    "failure_reason": charge.failure_reason,
                 }
                 if charge is not None
                 else {}
