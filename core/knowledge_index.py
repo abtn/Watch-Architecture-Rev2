@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -12,6 +13,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, load_only, sessionmaker
+from sqlalchemy.sql import bindparam
 
 from core.database_locking import RowLockMode, scalar_with_lock
 from core.embeddings import EmbeddingBatch, EmbeddingProvider, EmbeddingSpace
@@ -1291,6 +1293,194 @@ class HybridKnowledgeRetriever:
         combined = domain_verified + experience_verified
         combined.sort(key=_ranked_candidate_sort_key)
         return _bound_passages(combined)
+
+    def current_space(self) -> EmbeddingSpace:
+        """Return current embedding-space identity."""
+        return self._embedding_provider.current_space()
+
+    def embed_query(self, query: str) -> tuple[list[float], str]:
+        """Embed one query before callers open a database transaction."""
+        if not isinstance(query, str) or not query.strip():
+            raise KnowledgeIndexError("query_text_invalid")
+        batch = self._embedding_provider.embed([query.strip()])
+        if len(batch.vectors) != 1:
+            raise KnowledgeIndexError("query_embedding_count_mismatch")
+        try:
+            vector = validate_vector(batch.vectors[0], batch.space.dimensions)
+        except ValueError as error:
+            raise KnowledgeIndexError(error.args[0]) from error
+        return list(vector), batch.space.key
+
+    def retrieve_domain_passages_for_signals(
+        self,
+        team_id: UUID,
+        query: str,
+        *,
+        signal_ids: Collection[UUID],
+        max_chunks: int = 24,
+        session: Session | None = None,
+        query_embedding: Sequence[float] | None = None,
+        query_embedding_space: EmbeddingSpace | None = None,
+    ) -> tuple[RetrievedPassage, ...]:
+        """Retrieve only allowlisted domain Signals using hybrid FTS/vector ranking.
+
+        The Signal allowlist is applied inside both candidate SQL statements, before
+        either LIMIT. When a caller supplies a Session, this method neither opens nor
+        commits a transaction; the caller owns its read-only transaction boundary.
+        """
+        if not signal_ids:
+            return ()
+        if type(max_chunks) is not int or not 1 <= max_chunks <= 256:
+            raise KnowledgeIndexError("signal_retrieval_chunk_limit_invalid")
+        authorized_ids = tuple(sorted(set(signal_ids), key=str))
+        if not authorized_ids:
+            return ()
+        if any(not isinstance(signal_id, UUID) for signal_id in authorized_ids):
+            raise KnowledgeIndexError("signal_retrieval_allowlist_invalid")
+        if not isinstance(query, str) or not query.strip():
+            return ()
+
+        if query_embedding is None:
+            query_vector, embedded_space_key = self.embed_query(query)
+            query_space = self._embedding_provider.current_space()
+            if query_space.key != embedded_space_key:
+                raise KnowledgeIndexError("embedding_space_changed_during_query")
+        else:
+            query_space = (
+                query_embedding_space
+                if query_embedding_space is not None
+                else self._embedding_provider.current_space()
+            )
+            try:
+                query_vector = validate_vector(
+                    query_embedding, query_space.dimensions
+                )
+            except ValueError as error:
+                raise KnowledgeIndexError(error.args[0]) from error
+
+        def retrieve_in_session(
+            active_session: Session,
+        ) -> tuple[RetrievedPassage, ...]:
+            team = active_session.execute(
+                select(Team.status, Team.domain).where(Team.id == team_id)
+            ).one_or_none()
+            if team is None:
+                return ()
+            team_status, team_domain = team
+            if (
+                team_status != "active"
+                or not isinstance(team_domain, str)
+                or not team_domain.strip()
+            ):
+                return ()
+            policy = active_session.scalar(
+                select(TeamPolicy)
+                .where(TeamPolicy.team_id == team_id)
+                .order_by(TeamPolicy.version.desc())
+                .limit(1)
+            )
+            if policy is None:
+                return ()
+            allowed_sources = self._allowed_sources(policy.rules)
+            if not allowed_sources:
+                return ()
+
+            scope_clause, scope_params = _source_predicate(allowed_sources)
+            parameters: dict[str, Any] = {
+                "embedding_space_key": query_space.key,
+                "embedding_provider": query_space.provider,
+                "embedding_model": query_space.model,
+                "embedding_revision": query_space.revision,
+                "embedding_configuration": query_space.configuration,
+                "embedding_dimensions": query_space.dimensions,
+                "chunking_version": CHUNKING_VERSION,
+                "domain": team_domain,
+                "query": query.strip(),
+                "query_vector": serialize_vector(query_vector),
+                "signal_ids": list(authorized_ids),
+                "candidate_limit": max_chunks,
+                **scope_params,
+            }
+            domain_where = (
+                "c.embedding_space_key = :embedding_space_key "
+                "AND c.embedding_provider = :embedding_provider "
+                "AND c.embedding_model = :embedding_model "
+                "AND c.embedding_revision = :embedding_revision "
+                "AND c.embedding_configuration = :embedding_configuration "
+                "AND c.embedding_dimensions = :embedding_dimensions "
+                "AND c.chunking_version = :chunking_version "
+                "AND s.domain = :domain "
+                "AND c.source_snapshot_ref = s.snapshot_ref "
+                "AND c.source_content_hash = s.content_hash "
+                "AND s.id IN :signal_ids "
+                f"AND {scope_clause}"
+            )
+            projection = _candidate_select()
+            lexical_statement = text(
+                f"{projection} WHERE {domain_where} "
+                "AND to_tsvector('simple', c.chunk_text) "
+                "@@ plainto_tsquery('simple', :query) "
+                "ORDER BY ts_rank_cd(to_tsvector('simple', c.chunk_text), "
+                "plainto_tsquery('simple', :query)) DESC, "
+                "c.signal_id, c.chunk_index, c.id "
+                "LIMIT :candidate_limit"
+            ).bindparams(bindparam("signal_ids", expanding=True))
+            lexical_rows = active_session.execute(
+                lexical_statement, parameters
+            ).mappings().all()
+
+            vector_statement = text(
+                f"{projection} WHERE {domain_where} "
+                "ORDER BY c.embedding <=> CAST(:query_vector AS vector), "
+                "c.signal_id, c.chunk_index, c.id "
+                "LIMIT :candidate_limit"
+            ).bindparams(bindparam("signal_ids", expanding=True))
+            vector_rows = active_session.execute(
+                vector_statement, parameters
+            ).mappings().all()
+
+            ranked = _rank_candidate_rows(
+                lexical_rows, vector_rows, "domain_knowledge"
+            )
+            verified = self._verify_candidates(ranked, query_space)
+            passages: list[RetrievedPassage] = []
+            for score, candidate in verified[:max_chunks]:
+                row = candidate["row"]
+                passages.append(
+                    RetrievedPassage(
+                        signal_id=row.get("signal_id"),
+                        source_url=row.get("source_url"),
+                        source_type=row.get("source_type"),
+                        snapshot_ref=row.get("source_snapshot_ref"),
+                        content_hash=row["source_content_hash"],
+                        chunk_id=row["chunk_id"],
+                        chunk_index=row["chunk_index"],
+                        text=row["chunk_text"],
+                        chunk_hash=row["chunk_hash"],
+                        score=score,
+                        lexical_rank=candidate["lexical_rank"],
+                        vector_rank=candidate["vector_rank"],
+                        embedding_space_key=row["embedding_space_key"],
+                        embedding_provider=row["embedding_provider"],
+                        embedding_model=row["embedding_model"],
+                        embedding_revision=row["embedding_revision"],
+                        embedding_configuration=row["embedding_configuration"],
+                        embedding_dimensions=row["embedding_dimensions"],
+                        truncated=False,
+                        logical_core="domain_knowledge",
+                    )
+                )
+            return tuple(passages)
+
+        if session is not None:
+            return retrieve_in_session(session)
+
+        with self._session_factory() as owned_session:
+            with owned_session.begin():
+                owned_session.connection(
+                    execution_options={"isolation_level": "REPEATABLE READ"}
+                )
+                return retrieve_in_session(owned_session)
 
 
     @staticmethod
