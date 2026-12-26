@@ -121,9 +121,11 @@ class HostConfig:
     embedding_base_url: str | None = field(default=None, repr=False)
     embedding_model: str | None = None
     embedding_revision: str | None = None
+    embedding_space_key: str | None = None
     embedding_dimensions: int = 1024
     embedding_configuration: str = "openai-embeddings-v1"
     embedding_timeout_seconds: float = 180.0
+    enable_team_experience_playbook: bool = True
     llm_base_url: str | None = field(default=None, repr=False)
     llm_model: str | None = None
     llm_api_key: str | None = field(default=None, repr=False)
@@ -133,6 +135,7 @@ class HostConfig:
     llm_context_window: int = 128_000
     llm_max_output_tokens: int = 4_096
     llm_timeout_seconds: float = 120.0
+    llm_response_format_json_object: bool = False
 
     @classmethod
     def from_environ(
@@ -161,6 +164,7 @@ class HostConfig:
                 "WATCH_EMBEDDING_BASE_URL",
                 "WATCH_EMBEDDING_MODEL",
                 "WATCH_EMBEDDING_REVISION",
+                "WATCH_EMBEDDING_SPACE_KEY",
                 "WATCH_EMBEDDING_DIMENSIONS",
                 "WATCH_EMBEDDING_CONFIGURATION",
                 "WATCH_EMBEDDING_TIMEOUT_SECONDS",
@@ -177,6 +181,13 @@ class HostConfig:
         embedding_revision = _optional_text(
             embedding_values["WATCH_EMBEDDING_REVISION"]
         )
+        embedding_space_key = _optional_text(
+            embedding_values["WATCH_EMBEDDING_SPACE_KEY"]
+        )
+        if embedding_space_key is not None and not re.fullmatch(
+            r"sha256:[0-9a-f]{64}", embedding_space_key
+        ):
+            raise HostConfigError("embedding_space_key_invalid")
         embedding_configuration = (
             _optional_text(embedding_values["WATCH_EMBEDDING_CONFIGURATION"])
             or "openai-embeddings-v1"
@@ -197,8 +208,21 @@ class HostConfig:
             embedding_base_url is None or embedding_model is None
         ):
             raise HostConfigError("embedding_base_url_and_model_required")
+        if embedding_configured and embedding_revision is None:
+            raise HostConfigError("embedding_revision_required")
         if embedding_dimensions < 1:
             raise HostConfigError("embedding_dimensions_invalid")
+
+        enable_team_experience_playbook = _parse_bool(
+            environ.get("WATCH_ENABLE_TEAM_EXPERIENCE_PLAYBOOK"),
+            default=True,
+            reason="enable_team_experience_playbook_invalid",
+        )
+        llm_response_format_json_object = _parse_bool(
+            environ.get("WATCH_LLM_RESPONSE_FORMAT_JSON_OBJECT"),
+            default=False,
+            reason="llm_response_format_json_object_invalid",
+        )
 
         llm_values = {
             key: environ.get(key)
@@ -269,9 +293,11 @@ class HostConfig:
             embedding_base_url=embedding_base_url,
             embedding_model=embedding_model,
             embedding_revision=embedding_revision,
+            embedding_space_key=embedding_space_key,
             embedding_dimensions=embedding_dimensions,
             embedding_configuration=embedding_configuration,
             embedding_timeout_seconds=embedding_timeout,
+            enable_team_experience_playbook=enable_team_experience_playbook,
             llm_base_url=llm_base_url,
             llm_model=llm_model,
             llm_api_key=llm_api_key,
@@ -281,6 +307,7 @@ class HostConfig:
             llm_context_window=llm_context_window,
             llm_max_output_tokens=llm_max_output,
             llm_timeout_seconds=llm_timeout,
+            llm_response_format_json_object=llm_response_format_json_object,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -289,9 +316,11 @@ class HostConfig:
             "embedding_configured": self.embedding_base_url is not None,
             "embedding_model": self.embedding_model,
             "embedding_revision": self.embedding_revision,
+            "embedding_space_key": self.embedding_space_key,
             "embedding_dimensions": self.embedding_dimensions,
             "embedding_configuration": self.embedding_configuration,
             "embedding_timeout_seconds": self.embedding_timeout_seconds,
+            "enable_team_experience_playbook": self.enable_team_experience_playbook,
             "llm_configured": self.llm_base_url is not None,
             "llm_model": self.llm_model,
             "llm_input_rate": (
@@ -304,6 +333,7 @@ class HostConfig:
             "llm_context_window": self.llm_context_window,
             "llm_max_output_tokens": self.llm_max_output_tokens,
             "llm_timeout_seconds": self.llm_timeout_seconds,
+            "llm_response_format_json_object": self.llm_response_format_json_object,
         }
 
 
@@ -423,12 +453,15 @@ class WatchHost:
                 snapshot_store,
                 RestrictedFetcher(),
                 runtime=runtime,
+                triage_expected_embedding_space_key=config.embedding_space_key,
             )
 
             embedding_provider = None
             hybrid_retriever = None
             synthesis_retriever = None
             if config.embedding_base_url is not None:
+                if config.embedding_model is None or config.embedding_revision is None:
+                    raise HostConfigError("embedding_configuration_incomplete")
                 embedding_provider = OpenAICompatibleEmbeddingProvider(
                     base_url=config.embedding_base_url,
                     model=config.embedding_model or "",
@@ -436,7 +469,7 @@ class WatchHost:
                     timeout_seconds=config.embedding_timeout_seconds,
                     batch_size=8,
                     configuration=config.embedding_configuration,
-                    revision=config.embedding_revision or "",
+                    revision=config.embedding_revision,
                     ready_timeout_seconds=config.embedding_timeout_seconds,
                     retry_attempts=1,
                 )
@@ -467,6 +500,7 @@ class WatchHost:
                     context_window_tokens=config.llm_context_window,
                     max_output_tokens=config.llm_max_output_tokens,
                     timeout_seconds=config.llm_timeout_seconds,
+                    response_format_json_object=config.llm_response_format_json_object,
                 )
                 provider = OpenAICompatibleGenerationProvider(generation_config)
                 rate_card = AuthorizedUpdateThreadRateCard.from_config(
@@ -480,7 +514,11 @@ class WatchHost:
                     session_factory,
                     snapshot_store,
                     context_version="v2",
-                    team_experience_retriever=hybrid_retriever,
+                    team_experience_retriever=(
+                        hybrid_retriever
+                        if config.enable_team_experience_playbook
+                        else None
+                    ),
                 )
                 update_thread_worker = UpdateThreadWorker(
                     session_factory,
@@ -1057,6 +1095,18 @@ class WatchHost:
             charge_accounted_usd=charge_accounted_usd,
             elapsed_ms=max(0, int((time.perf_counter() - started) * 1000)),
         )
+
+
+def _parse_bool(value: object, *, default: bool, reason: str) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        normalized = value.lower()
+        if normalized == "true":
+            return True
+        if normalized == "false":
+            return False
+    raise HostConfigError(reason)
 
 
 def _optional_text(value: object) -> str | None:

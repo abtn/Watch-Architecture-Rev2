@@ -21,6 +21,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
+import core.host_cli as host_cli
 from core.host_cli import (
     HostConfig,
     HostConfigError,
@@ -653,6 +654,192 @@ def test_host_config_requires_explicit_postgres_url_and_scrubs_credentials(
     assert "runtime_database_url" not in config.to_dict()
     assert "llm_api_key" not in config.to_dict()
 
+
+
+
+def test_host_config_requires_embedding_revision_and_ignores_empty_space_key(
+    tmp_path: Path,
+) -> None:
+    base = {
+        "WATCH_RUNTIME_DATABASE_URL": "postgresql://watch_runtime@localhost/watch",
+        "WATCH_SNAPSHOT_DIR": str(tmp_path),
+        "WATCH_EMBEDDING_BASE_URL": "http://embedding.example.test/v1",
+        "WATCH_EMBEDDING_MODEL": "test-embedding",
+    }
+    with pytest.raises(HostConfigError) as missing_revision:
+        HostConfig.from_environ(base)
+    assert missing_revision.value.reason == "embedding_revision_required"
+
+    config = HostConfig.from_environ(
+        {
+            "WATCH_RUNTIME_DATABASE_URL": "postgresql://watch_runtime@localhost/watch",
+            "WATCH_SNAPSHOT_DIR": str(tmp_path),
+            "WATCH_EMBEDDING_SPACE_KEY": "",
+        }
+    )
+    assert config.embedding_base_url is None
+    assert config.embedding_space_key is None
+    assert config.to_dict()["embedding_configured"] is False
+    assert config.enable_team_experience_playbook is True
+    assert config.llm_response_format_json_object is False
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "expected_reason"),
+    [
+        (
+            "WATCH_EMBEDDING_SPACE_KEY",
+            "sha256:" + "A" * 64,
+            "embedding_space_key_invalid",
+        ),
+        (
+            "WATCH_ENABLE_TEAM_EXPERIENCE_PLAYBOOK",
+            "yes",
+            "enable_team_experience_playbook_invalid",
+        ),
+        (
+            "WATCH_LLM_RESPONSE_FORMAT_JSON_OBJECT",
+            "1",
+            "llm_response_format_json_object_invalid",
+        ),
+    ],
+)
+def test_host_config_rejects_invalid_optional_wiring_values(
+    tmp_path: Path,
+    variable: str,
+    value: str,
+    expected_reason: str,
+) -> None:
+    environ = {
+        "WATCH_RUNTIME_DATABASE_URL": "postgresql://watch_runtime@localhost/watch",
+        "WATCH_SNAPSHOT_DIR": str(tmp_path),
+        "WATCH_EMBEDDING_BASE_URL": "http://embedding.example.test/v1",
+        "WATCH_EMBEDDING_MODEL": "test-embedding",
+        "WATCH_EMBEDDING_REVISION": "test-revision-v1",
+    }
+    environ[variable] = value
+    with pytest.raises(HostConfigError) as invalid:
+        HostConfig.from_environ(environ)
+    assert invalid.value.reason == expected_reason
+
+
+def _record_factory(
+    calls: dict[str, Any], name: str, result: Any
+):
+    def factory(*args: Any, **kwargs: Any) -> Any:
+        calls[name] = {"args": args, "kwargs": kwargs}
+        return result
+
+    return factory
+
+
+@pytest.mark.parametrize(
+    ("playbook_value", "expected_enabled"),
+    [("false", False), ("TrUe", True)],
+)
+def test_from_config_wires_embedding_generation_and_playbook_options(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    playbook_value: str,
+    expected_enabled: bool,
+) -> None:
+    embedding_space_key = "sha256:" + "a" * 64
+    environ = {
+        "WATCH_RUNTIME_DATABASE_URL": (
+            "postgresql+psycopg://watch_runtime:config-test@localhost:5432/watch"
+        ),
+        "WATCH_SNAPSHOT_DIR": str(tmp_path),
+        "WATCH_EMBEDDING_BASE_URL": "http://embedding.example.test/v1",
+        "WATCH_EMBEDDING_MODEL": "test-embedding",
+        "WATCH_EMBEDDING_REVISION": "test-revision-v1",
+        "WATCH_EMBEDDING_SPACE_KEY": embedding_space_key,
+        "WATCH_ENABLE_TEAM_EXPERIENCE_PLAYBOOK": playbook_value,
+        "WATCH_LLM_BASE_URL": "https://llm.example.test/v1",
+        "WATCH_LLM_MODEL": "test-generation",
+        "WATCH_LLM_API_KEY": "test-only-key",
+        "WATCH_LLM_INPUT_RATE": "1",
+        "WATCH_LLM_OUTPUT_RATE": "2",
+        "WATCH_LLM_PRICING_REVISION": "test-pricing-v1",
+        "WATCH_LLM_RESPONSE_FORMAT_JSON_OBJECT": "TRUE",
+    }
+    config = HostConfig.from_environ(environ)
+    calls: dict[str, Any] = {}
+    engine = SimpleNamespace(
+        dispose=lambda: calls.__setitem__("engine_disposed", True)
+    )
+    snapshot_store = object()
+    runtime = object()
+    embedding_provider = object()
+    hybrid_retriever = object()
+    synthesis_retriever = object()
+    generation_config = object()
+    generation_provider = object()
+    rate_card = object()
+    cost_service = object()
+    context_assembler = object()
+    update_thread_worker = object()
+
+    class _RateCardFactory:
+        @staticmethod
+        def from_config(value: object) -> object:
+            calls["rate_card_config"] = value
+            return rate_card
+
+    replacements = {
+        "create_engine": _record_factory(calls, "engine", engine),
+        "SnapshotStore": _record_factory(calls, "snapshot_store", snapshot_store),
+        "TaskRuntime": _record_factory(calls, "runtime", runtime),
+        "RestrictedFetcher": _record_factory(calls, "fetcher", object()),
+        "TaskDispatcher": _record_factory(calls, "dispatcher", object()),
+        "OpenAICompatibleEmbeddingProvider": _record_factory(
+            calls, "embedding_provider", embedding_provider
+        ),
+        "HybridKnowledgeRetriever": _record_factory(
+            calls, "hybrid_retriever", hybrid_retriever
+        ),
+        "GroundedSynthesisRetriever": _record_factory(
+            calls, "synthesis_retriever", synthesis_retriever
+        ),
+        "OpenAICompatibleGenerationConfig": _record_factory(
+            calls, "generation_config", generation_config
+        ),
+        "OpenAICompatibleGenerationProvider": _record_factory(
+            calls, "generation_provider", generation_provider
+        ),
+        "AuthorizedUpdateThreadRateCard": _RateCardFactory,
+        "TaskGenerationCostService": _record_factory(
+            calls, "cost_service", cost_service
+        ),
+        "UpdateThreadContextAssembler": _record_factory(
+            calls, "context_assembler", context_assembler
+        ),
+        "UpdateThreadWorker": _record_factory(
+            calls, "update_thread_worker", update_thread_worker
+        ),
+    }
+    for name, replacement in replacements.items():
+        monkeypatch.setattr(host_cli, name, replacement)
+
+    host = WatchHost.from_config(config)
+    try:
+        assert calls["dispatcher"]["kwargs"][
+            "triage_expected_embedding_space_key"
+        ] == embedding_space_key
+        assert calls["embedding_provider"]["kwargs"]["revision"] == "test-revision-v1"
+        assert (
+            calls["generation_config"]["kwargs"]["response_format_json_object"] is True
+        )
+        assert (
+            calls["context_assembler"]["kwargs"]["team_experience_retriever"]
+            is (hybrid_retriever if expected_enabled else None)
+        )
+        public_config = config.to_dict()
+        assert public_config["embedding_space_key"] == embedding_space_key
+        assert public_config["enable_team_experience_playbook"] is expected_enabled
+        assert public_config["llm_response_format_json_object"] is True
+    finally:
+        host.close()
+        assert calls["engine_disposed"] is True
 
 def test_from_config_uses_psycopg_for_standard_postgresql_url(
     host_database: _HostDatabase,
