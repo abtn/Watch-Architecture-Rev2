@@ -348,7 +348,7 @@ def _add_charge(
             status=status,
             failure_reason=failure_reason,
             created_at=now,
-            settled_at=now if reconciled else None,
+            settled_at=now,
         )
     )
 
