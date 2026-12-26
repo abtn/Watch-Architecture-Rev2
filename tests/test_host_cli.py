@@ -613,6 +613,27 @@ def test_host_config_requires_explicit_postgres_url_and_scrubs_credentials(
     assert "llm_api_key" not in config.to_dict()
 
 
+def test_from_config_uses_psycopg_for_standard_postgresql_url(
+    host_database: _HostDatabase,
+) -> None:
+    standard_url = make_url(host_database.runtime_url).set(
+        drivername="postgresql"
+    ).render_as_string(hide_password=False)
+    config = HostConfig.from_environ(
+        {
+            "WATCH_RUNTIME_DATABASE_URL": standard_url,
+            "WATCH_SNAPSHOT_DIR": str(host_database.snapshot_dir),
+        }
+    )
+    host = WatchHost.from_config(config)
+    try:
+        report = host.check_env()
+        assert report["current_user"] == "watch_runtime"
+        assert report["alembic_version"] == "0029_f1_runtime_lock_helpers"
+    finally:
+        host.close()
+
+
 def test_run_task_retries_exact_durable_retry_pair_then_reconciles_charge(
     host_database: _HostDatabase,
 ) -> None:
