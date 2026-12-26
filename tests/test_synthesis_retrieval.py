@@ -1146,7 +1146,7 @@ def test_plain_text_paragraph_excerpt_maps_normalized_unicode_to_raw_offsets(
         expected_centers = [
             raw_offset_map[
                 min(
-                    (index * CHUNK_STEP_CHARACTERS + len(chunks[index])) // 2,
+                    (2 * index * CHUNK_STEP_CHARACTERS + len(chunks[index])) // 2,
                     len(raw_offset_map) - 1,
                 )
             ]
