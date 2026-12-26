@@ -766,7 +766,10 @@ class WatchHost:
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise HostConfigError("max_tasks_invalid")
         if task_types is not None:
-            if any(not isinstance(value, str) or not value.strip() for value in task_types):
+            if any(
+                not isinstance(value, str) or not value.strip()
+                for value in task_types
+            ):
                 raise HostConfigError("task_types_invalid")
             selected_types = tuple(sorted(set(task_types)))
         else:
@@ -920,7 +923,10 @@ class WatchHost:
                         TaskGenerationCharge.task_id == task_id,
                         TaskGenerationCharge.attempt_count == attempt,
                     )
-                    .order_by(TaskGenerationCharge.created_at.desc(), TaskGenerationCharge.id.desc())
+                    .order_by(
+                        TaskGenerationCharge.created_at.desc(),
+                        TaskGenerationCharge.id.desc(),
+                    )
                     .limit(1)
                 )
             )
