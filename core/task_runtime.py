@@ -2816,7 +2816,7 @@ class TaskRuntime:
             PROPOSAL_FINGERPRINT_DOMAIN,
             PROPOSALS_EVENT_TYPE,
             TASK_TYPE,
-            UPDATE_THREAD_TEST_PROVIDER,
+            UPDATE_THREAD_ALLOWED_PROVIDERS,
             UpdateThreadTaskError,
             validate_update_thread_task_request,
         )
@@ -2918,7 +2918,8 @@ class TaskRuntime:
             or receipt.get("context_content_hash") != verified.content_hash
             or receipt.get("actor_type") != "model_worker"
             or receipt.get("operation") != TASK_TYPE
-            or receipt.get("provider") != UPDATE_THREAD_TEST_PROVIDER
+            or receipt.get("provider") not in UPDATE_THREAD_ALLOWED_PROVIDERS
+            or receipt.get("finish_reason") not in (None, "stop")
             or not isinstance(receipt.get("model"), str)
             or not receipt["model"]
             or not isinstance(receipt.get("raw_completion_text"), str)
@@ -3000,7 +3001,7 @@ class TaskRuntime:
             or charge.task_id != task.id
             or charge.attempt_count != task.attempt_count
             or charge.operation != TASK_TYPE
-            or charge.provider != UPDATE_THREAD_TEST_PROVIDER
+            or charge.provider != receipt["provider"]
             or charge.model != receipt["model"]
             or charge.request_id != receipt.get("request_id")
             or charge.input_tokens != receipt["prompt_tokens"]
