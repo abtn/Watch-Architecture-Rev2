@@ -22,6 +22,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 import core.host_cli as host_cli
+from core.generation import GenerationCostQuote, GenerationResult, GenerationUsage
+from core.generation_cost import (
+    AuthorizedUpdateThreadRateCard,
+    TaskGenerationCostService,
+)
 from core.host_cli import (
     HostConfig,
     HostConfigError,
@@ -35,10 +40,17 @@ from core.models import (
     Event,
     EvidenceLink,
     Hypothesis,
+    Signal,
     Task,
     TaskGenerationCharge,
     Team,
     TeamPolicy,
+    Thread,
+)
+from core.operator_application import (
+    OperatorApplicationAdapter,
+    OperatorGrant,
+    TrustedOperatorPrincipal,
 )
 from core.snapshot_store import SnapshotStore
 from core.synthesis_retrieval import (
@@ -46,8 +58,9 @@ from core.synthesis_retrieval import (
     SynthesisRetrievalBudget,
     SynthesisRetrievalManifest,
 )
-from core.task_runtime import RecoveryResult, TaskRuntime
-from core.update_thread_worker import UpdateThreadWorkerError
+from core.task_runtime import RecoveryResult, TaskNotFinalizable, TaskRuntime
+from core.update_thread import UpdateThreadTaskRequest
+from core.update_thread_worker import UpdateThreadWorker, UpdateThreadWorkerError
 from scripts.provision_runtime_dml import provision_runtime_dml
 
 _RETRY_REASON = "openai_compatible_http_502"
@@ -544,6 +557,140 @@ class _FakeUpdateThreadWorker:
         if raise_after_commit is not None:
             raise raise_after_commit
         return SimpleNamespace(attempt=attempt)
+
+
+class _TaskNotFinalizableWorker:
+    def __init__(self, admin_sessions: sessionmaker[Session]) -> None:
+        self._admin_sessions = admin_sessions
+
+    def run(self, task_id: UUID) -> None:
+        with self._admin_sessions.begin() as session:
+            task = session.get(Task, task_id)
+            assert task is not None
+            task.attempt_count += 1
+            task.status = "running"
+        raise TaskNotFinalizable("update_thread_generation_receipt_invalid")
+
+
+class _OpenAICompatibleEmptyProvider:
+    provider_name = "openai_compatible"
+    model = "watch-host-cli-empty-proposals"
+    pricing_revision = "watch-host-cli-empty-proposals-v1"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def maximum_request_cost(
+        self, *, system_prompt: str, user_prompt: str
+    ) -> GenerationCostQuote:
+        input_tokens = (
+            len(system_prompt.encode("utf-8"))
+            + len(user_prompt.encode("utf-8"))
+            + 128
+        )
+        return GenerationCostQuote(
+            provider=self.provider_name,
+            model=self.model,
+            maximum_input_tokens=input_tokens,
+            maximum_output_tokens=32,
+            input_usd_per_million_tokens=Decimal("0.1"),
+            output_usd_per_million_tokens=Decimal("0.1"),
+            pricing_revision=self.pricing_revision,
+        )
+
+    def generate_raw(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.1,
+        timeout_seconds: float | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> GenerationResult:
+        del temperature, timeout_seconds, deadline_monotonic
+        self.calls += 1
+        input_tokens = (
+            len(system_prompt.encode("utf-8"))
+            + len(user_prompt.encode("utf-8"))
+            + 128
+        )
+        return GenerationResult(
+            content={},
+            model=self.model,
+            usage=GenerationUsage(
+                input_tokens=input_tokens,
+                output_tokens=8,
+                estimated_cost_usd=(
+                    Decimal(input_tokens + 8) * Decimal("0.1") / Decimal(1_000_000)
+                ),
+            ),
+            elapsed_seconds=0.001,
+            request_id="host-cli-openai-empty-request",
+            raw_content='{"proposals":[]}',
+            finish_reason="stop",
+        )
+
+
+def _new_live_update_thread_task(database: _HostDatabase) -> UUID:
+    source_task_id, signal_id, thread_id = (uuid4() for _ in range(3))
+    content = b"Host CLI live update-thread empty-proposal fixture."
+    snapshot_ref, snapshot_hash = database.snapshot_store.put(content)
+    now = datetime.now(timezone.utc)
+    with database.admin_sessions.begin() as session:
+        session.add(
+            Task(
+                id=source_task_id,
+                team_id=database.team_id,
+                task_type="ingest_source",
+                status="done",
+                attempt_count=1,
+                policy_version=1,
+                allowed_writes=["Signal"],
+                budget={
+                    "max_tool_calls": 0,
+                    "max_cost_usd": 0.0,
+                    "deadline_seconds": 60,
+                },
+                completed_at=now,
+            )
+        )
+        session.add(
+            Signal(
+                id=signal_id,
+                domain="host-cli-test",
+                source_type="fixture",
+                origin_url=f"https://example.test/{signal_id}",
+                fetched_at=now,
+                content_hash=snapshot_hash,
+                snapshot_ref=snapshot_ref,
+            )
+        )
+        session.add(
+            Thread(
+                id=thread_id,
+                team_id=database.team_id,
+                domain="host-cli-test",
+                title="Host CLI no-change fixture",
+                status="active",
+            )
+        )
+    principal = TrustedOperatorPrincipal(
+        issuer="https://host.example/identity",
+        subject="host-cli-update-thread",
+        grants=frozenset(
+            {OperatorGrant(database.team_id, "request_update_thread")}
+        ),
+    )
+    created = OperatorApplicationAdapter(
+        database.admin_sessions
+    ).create_update_thread_task(
+        principal,
+        UpdateThreadTaskRequest(
+            thread_id=thread_id,
+            idempotency_key=uuid4(),
+        ),
+    )
+    return created.task_id
 
 
 class _FakeDispatcher:
@@ -1435,3 +1582,142 @@ def test_run_task_cli_flag_synchronizes_config_worker_and_retry_policy(
         ["run-pending", "--retry-invalid-output"]
     )
     assert parsed_run_pending.retry_invalid_output is True
+
+def test_run_task_cli_preserves_task_not_finalizable_reason_and_fails_closed(
+    host_database: _HostDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    worker = _TaskNotFinalizableWorker(host_database.admin_sessions)
+    host = _host(host_database, worker=worker)
+    monkeypatch.setattr(
+        WatchHost,
+        "from_config",
+        classmethod(lambda _cls, _config: host),
+    )
+    monkeypatch.setenv("WATCH_RUNTIME_DATABASE_URL", host_database.runtime_url)
+    monkeypatch.setenv("WATCH_SNAPSHOT_DIR", str(host_database.snapshot_dir))
+
+    direct_task_id = _new_task(host_database)
+    record = host.run_task(direct_task_id)
+    assert record.final_status == "running"
+    assert len(record.attempt_history) == 1
+    assert record.attempt_history[0].outcome == "error"
+    assert record.attempt_history[0].failure_reason == (
+        "update_thread_generation_receipt_invalid"
+    )
+
+    cli_task_id = _new_task(host_database)
+    exit_code = main(["run-task", "--task-id", str(cli_task_id)])
+    payload = json.loads(capsys.readouterr().out)
+    assert exit_code == 1
+    assert payload["result"]["final_status"] == "running"
+    assert payload["result"]["attempt_history"][0]["outcome"] == "error"
+    assert payload["result"]["attempt_history"][0]["failure_reason"] == (
+        "update_thread_generation_receipt_invalid"
+    )
+
+
+def test_run_pending_cli_fails_closed_for_running_error_attempt(
+    host_database: _HostDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    task_id = _new_task(
+        host_database,
+        created_at=datetime(1900, 1, 1, tzinfo=timezone.utc),
+    )
+    host = _host(
+        host_database,
+        worker=_TaskNotFinalizableWorker(host_database.admin_sessions),
+    )
+    monkeypatch.setattr(
+        WatchHost,
+        "from_config",
+        classmethod(lambda _cls, _config: host),
+    )
+    monkeypatch.setenv("WATCH_RUNTIME_DATABASE_URL", host_database.runtime_url)
+    monkeypatch.setenv("WATCH_SNAPSHOT_DIR", str(host_database.snapshot_dir))
+
+    exit_code = main(
+        [
+            "run-pending",
+            "--max-tasks",
+            "1",
+            "--task-type",
+            "update_thread",
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert exit_code == 1
+    assert payload["result"]["failed_count"] == 0
+    assert payload["result"]["executed_count"] == 1
+    assert payload["result"]["results"][0]["task_id"] == str(task_id)
+    assert payload["result"]["results"][0]["final_status"] == "running"
+    assert payload["result"]["results"][0]["attempt_history"][0]["outcome"] == (
+        "error"
+    )
+
+
+def test_run_task_cli_openai_compatible_empty_proposals_succeeds(
+    host_database: _HostDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    task_id = _new_live_update_thread_task(host_database)
+    provider = _OpenAICompatibleEmptyProvider()
+    rate_card = AuthorizedUpdateThreadRateCard(
+        provider="openai_compatible",
+        model=provider.model,
+        pricing_revision=provider.pricing_revision,
+        input_usd_per_million_tokens=Decimal("0.1"),
+        output_usd_per_million_tokens=Decimal("0.1"),
+        max_output_tokens=32,
+        max_context_tokens=32_768,
+    )
+    cost_service = TaskGenerationCostService(
+        host_database.runtime_sessions,
+        update_thread_rate_cards=(rate_card,),
+    )
+    worker = UpdateThreadWorker(
+        host_database.runtime_sessions,
+        host_database.snapshot_store,
+        provider,
+        cost_service=cost_service,
+    )
+    host = _host(host_database, worker=worker)
+    monkeypatch.setattr(
+        WatchHost,
+        "from_config",
+        classmethod(lambda _cls, _config: host),
+    )
+    monkeypatch.setenv("WATCH_RUNTIME_DATABASE_URL", host_database.runtime_url)
+    monkeypatch.setenv("WATCH_SNAPSHOT_DIR", str(host_database.snapshot_dir))
+
+    exit_code = main(["run-task", "--task-id", str(task_id)])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert exit_code == 0
+    assert provider.calls == 1
+    assert payload["result"]["final_status"] == "done"
+    assert payload["result"]["attempt_history"][0]["outcome"] == "done"
+    with host_database.admin_sessions() as session:
+        task = session.get(Task, task_id)
+        charge = session.scalar(
+            select(TaskGenerationCharge).where(
+                TaskGenerationCharge.task_id == task_id
+            )
+        )
+        completed = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == "task_completed",
+            )
+        )
+        assert task is not None and task.status == "done"
+        assert charge is not None
+        assert charge.provider == "openai_compatible"
+        assert charge.status == "reconciled"
+        assert completed is not None
+        assert completed.payload["result_category"] == "success_no_change"
+
