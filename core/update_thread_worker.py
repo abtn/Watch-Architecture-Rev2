@@ -146,7 +146,8 @@ skeletons, with "kind" FIRST and "key" SECOND):
 4. hypothesis_transition:
    {"kind":"hypothesis_transition","key":"<unique-slug>","hypothesis_id":"<uuid>","action":"reject|supersede","reason":"..."}
    Include "successor_hypothesis_id":"<uuid>" only when action is "supersede";
-   never include it for action "reject".
+   never include it for action "reject". successor_hypothesis_id must reference
+   a hypothesis in this set.
 
 Omit snapshot_ref, snapshot_hash, quote_start, and quote_end. Watch resolves the
 snapshot reference/hash and unique quote offsets authoritatively from signal_id or
@@ -777,9 +778,11 @@ class UpdateThreadWorker:
             context = self._context_assembler.assemble(task_id, attempt)
             context = self._context_assembler.verify_context(context)
             self._check_deadline(deadline)
-            prior_diagnostic = self._load_prior_output_diagnostic(
-                task_id, attempt
-            )
+            prior_diagnostic = None
+            if self._retry_invalid_model_output and attempt > 1:
+                prior_diagnostic = self._load_prior_output_diagnostic(
+                    task_id, attempt
+                )
             effective_system_prompt = self._system_prompt_for_attempt(
                 prior_diagnostic
             )

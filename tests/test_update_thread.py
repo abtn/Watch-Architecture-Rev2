@@ -8770,7 +8770,8 @@ def test_p1b_operator_boundary_rejects_invalid_request_budget(
 
 
 
-def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules() -> None:
+def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules(
+) -> None:
     prompt = worker_module.SYSTEM_PROMPT
     skeletons = (
         (
@@ -8807,6 +8808,7 @@ def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules(
     assert "existing committed EvidenceLink" in prompt
     assert "A supports link may not lower confidence" in prompt
     assert "a challenges link may not raise confidence" in prompt
+    assert "successor_hypothesis_id must reference" in prompt
 
 
 @pytest.mark.parametrize(
@@ -8866,7 +8868,7 @@ def test_update_thread_default_invalid_output_is_terminal_on_attempt_one(
         assert charge is not None and charge.status == "reconciled"
 
 
-def test_update_thread_opt_in_recovers_duplicate_key_with_content_free_feedback_and_replay(
+def test_update_thread_opt_in_recovers_duplicate_key_with_content_free_feedback(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
     rw3_fixture: Fixture,
@@ -9052,7 +9054,10 @@ def test_update_thread_opt_in_recovers_duplicate_key_with_content_free_feedback_
 
 @pytest.mark.parametrize(
     ("finish_reason", "expected_category"),
-    [("length", "generation_truncated_length"), ("content_filter", "generation_incomplete")],
+    [
+        ("length", "generation_truncated_length"),
+        ("content_filter", "generation_incomplete"),
+    ],
 )
 def test_update_thread_opt_in_never_retries_incomplete_generation(
     session_factory: sessionmaker[Session],
@@ -9236,4 +9241,21 @@ def test_update_thread_opt_in_final_attempt_uses_task_runtime_terminalization(
             "reconciled",
         ]
         assert terminal is not None
-        assert terminal.payload["failure_reason"] == "update_thread_model_output_invalid"
+        assert terminal.payload["failure_reason"] == (
+            "update_thread_model_output_invalid"
+        )
+
+
+
+def test_update_thread_worker_rejects_non_boolean_retry_configuration(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        UpdateThreadWorker(
+            session_factory,
+            snapshot_store,
+            _FakeUpdateThreadProvider('{"proposals":[]}'),
+            retry_invalid_model_output=1,  # type: ignore[arg-type]
+        )
+    assert caught.value.reason == "update_thread_worker_config_invalid"
