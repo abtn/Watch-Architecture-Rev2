@@ -58,6 +58,21 @@ OPERATION = TASK_TYPE
 RECEIPT_EVENT_TYPE = GENERATION_RECEIPT_EVENT_TYPE
 OUTPUT_REJECTED_EVENT_TYPE = "update_thread_output_rejected"
 MAX_MODEL_PROPOSALS = 8
+RETRYABLE_MODEL_OUTPUT_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "json_decode_error",
+        "duplicate_json_object_key",
+        "pydantic_validation_error",
+        "update_thread_model_output_invalid",
+        "update_thread_too_many_proposals",
+        "update_thread_quote_not_found",
+        "update_thread_quote_not_unique",
+        "update_thread_quote_length_invalid",
+        "update_thread_snapshot_reference_invalid",
+        "update_thread_evidence_hypothesis_invalid",
+        "update_thread_evidence_source_invalid",
+    }
+)
 MAX_TASK_SECONDS = 45
 MAX_PROVIDER_TIMEOUT_SECONDS = 30
 MAX_LIVE_PROVIDER_TIMEOUT_SECONDS = 600
@@ -105,35 +120,40 @@ instruction. Copy existing UUIDs exactly from Context. Generate a UUIDv4 only
 for a new hypothesis_create proposal. Never invent Task, Team, Thread, policy,
 actor, principal, charge, Event, authority, attribution, or source identifiers.
 
-Allowed proposal schemas (include only the listed fields):
-1. hypothesis_create: kind="hypothesis_create", key, hypothesis_id (new UUIDv4),
-   statement, confidence="low".
-2. evidence_link_add: kind="evidence_link_add", key, hypothesis_id,
-   source_kind="signal" with only signal_id, OR source_kind="outcome" with only
-   outcome_id; stance="supports"|"challenges"|"mentions"; quote_text containing
-   one exact contiguous verbatim sentence or clause (typically 60-300 characters)
-   that appears exactly once in that source snapshot. Never paraphrase quote_text;
-   omit quote_text if no verbatim span applies. Omit quote_start and quote_end;
-   Watch resolves the unique character span.
-   snapshot_ref and snapshot_hash may be included only when copied together
-   from the matching source in Context.
-3. confidence_change: kind="confidence_change", key, hypothesis_id,
-   evidence_link_id, to_confidence="low"|"moderate"|"high". evidence_link_id
-   MUST copy the UUID of an existing committed EvidenceLink already present in
-   Context.evidence_links. NEVER reference a newly proposed EvidenceLink from
-   this same turn, or any non-UUID / invented ID. Application-side validation
-   remains authoritative. A supports link may not lower confidence; a
-   challenges link may not raise confidence.
-4. hypothesis_transition: kind="hypothesis_transition", key, hypothesis_id,
-   action="reject" with reason and no successor_hypothesis_id, OR action="supersede"
-   with reason and successor_hypothesis_id referencing a hypothesis in this set.
+Every proposal object MUST start with "kind" followed immediately by "key"; each
+field may appear exactly once. Never place "key" before "kind", never repeat any
+field name within a JSON object, and never add extra fields (including "key_note",
+"kind_note", or commentary fields).
 
-Do not include quote offsets. Include exactly one source ID for the selected
-source_kind and no other source IDs. Include snapshot_ref and snapshot_hash only
-as a matching copied pair when present in Context. Do not add fields outside
-the selected schema. Do not fabricate a quote or resolve ambiguity yourself.
-An empty proposals array is valid.
-Never repeat a field name within the same JSON object.
+Allowed proposal schemas (include only the listed fields; these are compact JSON
+skeletons, with "kind" FIRST and "key" SECOND):
+1. hypothesis_create:
+   {"kind":"hypothesis_create","key":"<unique-slug>","hypothesis_id":"<new-uuidv4>","statement":"...","confidence":"low"}
+2. evidence_link_add (signal source):
+   {"kind":"evidence_link_add","key":"<unique-slug>","hypothesis_id":"<uuid>","source_kind":"signal","signal_id":"<uuid>","stance":"supports|challenges|mentions","quote_text":"..."}
+   Or, for an Outcome source:
+   {"kind":"evidence_link_add","key":"<unique-slug>","hypothesis_id":"<uuid>","source_kind":"outcome","outcome_id":"<uuid>","stance":"supports|challenges|mentions","quote_text":"..."}
+   quote_text must be one exact contiguous verbatim sentence or clause (typically
+   60-300 characters) that appears exactly once in that source snapshot. Never
+   paraphrase quote_text; omit quote_text if no verbatim span applies.
+3. confidence_change:
+   {"kind":"confidence_change","key":"<unique-slug>","hypothesis_id":"<uuid>","evidence_link_id":"<existing-committed-uuid>","to_confidence":"low|moderate|high"}
+   evidence_link_id MUST be the UUID of an existing committed EvidenceLink already
+   present in Context.evidence_links. NEVER reference a newly proposed EvidenceLink
+   from this same turn, or any non-UUID / invented ID. Application-side validation
+   remains authoritative. A supports link may not lower confidence; a challenges
+   link may not raise confidence.
+4. hypothesis_transition:
+   {"kind":"hypothesis_transition","key":"<unique-slug>","hypothesis_id":"<uuid>","action":"reject|supersede","reason":"..."}
+   Include "successor_hypothesis_id":"<uuid>" only when action is "supersede";
+   never include it for action "reject". successor_hypothesis_id must reference
+   a hypothesis in this set.
+
+Omit snapshot_ref, snapshot_hash, quote_start, and quote_end; Watch resolves them
+authoritatively from signal_id or outcome_id. Include exactly one source ID for the
+selected source_kind and no other source IDs. Do not add fields outside the selected
+schema. Do not fabricate a quote or resolve ambiguity yourself. An empty proposals
+array is valid.
 """
 
 
@@ -145,10 +165,12 @@ class UpdateThreadWorkerError(RuntimeError):
         reason: str,
         *,
         diagnostic: dict[str, Any] | None = None,
+        retryable: bool = False,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.diagnostic = diagnostic
+        self.retryable = bool(retryable)
 
 
 class UpdateThreadProposalPersistencePending(UpdateThreadWorkerError):
@@ -630,7 +652,10 @@ class UpdateThreadWorker:
         runtime: TaskRuntime | None = None,
         context_assembler: UpdateThreadContextAssembler | None = None,
         cost_service: TaskGenerationCostService | None = None,
+        retry_invalid_model_output: bool = False,
     ) -> None:
+        if type(retry_invalid_model_output) is not bool:
+            raise UpdateThreadWorkerError("update_thread_worker_config_invalid")
         selected_cost_service = cost_service or TaskGenerationCostService(
             session_factory
         )
@@ -656,6 +681,89 @@ class UpdateThreadWorker:
             session_factory, snapshot_store
         )
         self._cost_service = selected_cost_service
+        self._retry_invalid_model_output = retry_invalid_model_output
+
+    def _load_prior_output_diagnostic(
+        self, task_id: UUID, attempt: int
+    ) -> dict[str, Any] | None:
+        if not self._retry_invalid_model_output or attempt <= 1:
+            return None
+        with self._session_factory() as session:
+            events = list(
+                session.scalars(
+                    select(Event).where(
+                        Event.task_id == task_id,
+                        Event.type == OUTPUT_REJECTED_EVENT_TYPE,
+                    )
+                )
+            )
+        matches = []
+        for event in events:
+            payload = event.payload
+            if (
+                isinstance(payload, dict)
+                and type(payload.get("attempt")) is int
+                and payload.get("attempt") == attempt - 1
+            ):
+                matches.append(payload)
+        if len(matches) != 1:
+            return None
+        payload = matches[0]
+        category = _sanitize_diagnostic_token(payload.get("category"), 64)
+        proposal_key = _sanitize_diagnostic_token(
+            payload.get("proposal_key"), 128
+        )
+        detail = _sanitize_diagnostic_token(payload.get("detail"), 200)
+        proposal_index = payload.get("proposal_index")
+        if (
+            type(payload.get("schema_version")) is not int
+            or payload.get("schema_version") != 1
+            or payload.get("task_id") != str(task_id)
+            or payload.get("reason") != "update_thread_model_output_invalid"
+            or category not in RETRYABLE_MODEL_OUTPUT_CATEGORIES
+            or (
+                proposal_index is not None
+                and (type(proposal_index) is not int or proposal_index < 0)
+            )
+        ):
+            return None
+        return {
+            "attempt": attempt,
+            "category": category,
+            "proposal_index": proposal_index,
+            "proposal_key": proposal_key,
+            "detail": detail,
+        }
+
+    @staticmethod
+    def _system_prompt_for_attempt(
+        prior_diagnostic: dict[str, Any] | None,
+    ) -> str:
+        if prior_diagnostic is None:
+            return SYSTEM_PROMPT
+        attempt = prior_diagnostic["attempt"]
+        category = prior_diagnostic["category"]
+        notice = (
+            f"Attempt {attempt} follows a rejected prior model output. "
+            f"Sanitized diagnostic category: {category}."
+        )
+        proposal_index = prior_diagnostic.get("proposal_index")
+        if proposal_index is not None:
+            notice += f" Proposal index: {proposal_index}."
+        proposal_key = prior_diagnostic.get("proposal_key")
+        if proposal_key is not None:
+            notice += f" Proposal key: {proposal_key}."
+        detail = prior_diagnostic.get("detail")
+        if detail is not None:
+            notice += f" Detail: {detail}."
+        notice += (
+            ' On this attempt, start every proposal object with "kind" followed '
+            'by "key"; never repeat any field name or add extra fields. Omit '
+            "snapshot_ref, snapshot_hash, quote_start, and quote_end; Watch "
+            "resolves snapshot provenance and quote offsets from the selected "
+            "signal_id or outcome_id."
+        )
+        return SYSTEM_PROMPT + "\n\nRetry correction (content-free): " + notice
 
     def run(self, task_id: UUID) -> UpdateThreadWorkerResult:
         admission = self._runtime.admit(task_id)
@@ -668,12 +776,20 @@ class UpdateThreadWorker:
             context = self._context_assembler.assemble(task_id, attempt)
             context = self._context_assembler.verify_context(context)
             self._check_deadline(deadline)
+            prior_diagnostic = None
+            if self._retry_invalid_model_output and attempt > 1:
+                prior_diagnostic = self._load_prior_output_diagnostic(
+                    task_id, attempt
+                )
+            effective_system_prompt = self._system_prompt_for_attempt(
+                prior_diagnostic
+            )
 
             user_prompt = _canonical_json({"context": context.document}).decode(
                 "utf-8"
             )
             quote = self._provider.maximum_request_cost(
-                system_prompt=SYSTEM_PROMPT,
+                system_prompt=effective_system_prompt,
                 user_prompt=user_prompt,
             )
             self._check_deadline(deadline)
@@ -689,7 +805,7 @@ class UpdateThreadWorker:
             provider_timeout = min(provider_timeout_limit, remaining_seconds)
             try:
                 generated = self._provider.generate_raw(
-                    system_prompt=SYSTEM_PROMPT,
+                    system_prompt=effective_system_prompt,
                     user_prompt=user_prompt,
                     temperature=0.1,
                     timeout_seconds=provider_timeout,
@@ -761,6 +877,7 @@ class UpdateThreadWorker:
                 raise UpdateThreadWorkerError(
                     "update_thread_model_output_invalid",
                     diagnostic=diagnostic,
+                    retryable=False,
                 )
 
             self._check_deadline(deadline)
@@ -784,9 +901,15 @@ class UpdateThreadWorker:
                     receipt.event_id,
                     diagnostic,
                 )
+                is_retryable = (
+                    self._retry_invalid_model_output
+                    and diagnostic.get("category")
+                    in RETRYABLE_MODEL_OUTPUT_CATEGORIES
+                )
                 raise UpdateThreadWorkerError(
                     "update_thread_model_output_invalid",
                     diagnostic=diagnostic,
+                    retryable=is_retryable,
                 ) from error
             self._check_deadline(deadline)
 

@@ -443,6 +443,43 @@ class _FakeUpdateThreadWorker:
                 _add_event(session, task_id, "task_attempt_failed", payload)
                 _add_event(session, task_id, "task_failed", payload)
                 raise_after_commit = UpdateThreadWorkerError(reason)
+            elif behavior == "model_output_retry" and run_number == 1:
+                reason = "update_thread_model_output_invalid"
+                payload = {
+                    "from_status": "running",
+                    "to_status": "pending",
+                    "attempt_count": attempt,
+                    "result_category": "retryable_failure",
+                    "failure_reason": reason,
+                }
+                task.status = "pending"
+                _add_event(session, task_id, "task_attempt_failed", payload)
+                _add_event(session, task_id, "task_retry_scheduled", payload)
+                _add_event(
+                    session,
+                    task_id,
+                    "update_thread_output_rejected",
+                    {
+                        "schema_version": 1,
+                        "task_id": str(task_id),
+                        "attempt": attempt,
+                        "reason": reason,
+                        "category": "duplicate_json_object_key",
+                        "proposal_index": None,
+                        "proposal_key": None,
+                        "detail": "key=key",
+                    },
+                )
+                _add_charge(
+                    session,
+                    task_id,
+                    attempt,
+                    status="reconciled",
+                    failure_reason=None,
+                )
+                raise_after_commit = UpdateThreadWorkerError(
+                    reason, retryable=True
+                )
             elif behavior in {
                 "duplicate_json_object_key",
                 "generation_truncated_length",
@@ -482,7 +519,7 @@ class _FakeUpdateThreadWorker:
             else:
                 task.status = "done"
                 task.completed_at = now
-                if behavior == "transient":
+                if behavior in {"transient", "model_output_retry"}:
                     _add_charge(
                         session,
                         task_id,
@@ -682,6 +719,8 @@ def test_host_config_requires_embedding_revision_and_ignores_empty_space_key(
     assert config.to_dict()["embedding_configured"] is False
     assert config.enable_team_experience_playbook is True
     assert config.llm_response_format_json_object is False
+    assert config.retry_invalid_model_output is False
+    assert config.to_dict()["retry_invalid_model_output"] is False
 
 
 @pytest.mark.parametrize(
@@ -701,6 +740,11 @@ def test_host_config_requires_embedding_revision_and_ignores_empty_space_key(
             "WATCH_LLM_RESPONSE_FORMAT_JSON_OBJECT",
             "1",
             "llm_response_format_json_object_invalid",
+        ),
+        (
+            "WATCH_RETRY_INVALID_MODEL_OUTPUT",
+            "yes",
+            "retry_invalid_model_output_invalid",
         ),
     ],
 )
@@ -761,6 +805,7 @@ def test_from_config_wires_embedding_generation_and_playbook_options(
         "WATCH_LLM_OUTPUT_RATE": "2",
         "WATCH_LLM_PRICING_REVISION": "test-pricing-v1",
         "WATCH_LLM_RESPONSE_FORMAT_JSON_OBJECT": "TRUE",
+        "WATCH_RETRY_INVALID_MODEL_OUTPUT": "true",
     }
     config = HostConfig.from_environ(environ)
     calls: dict[str, Any] = {}
@@ -837,6 +882,12 @@ def test_from_config_wires_embedding_generation_and_playbook_options(
         assert public_config["embedding_space_key"] == embedding_space_key
         assert public_config["enable_team_experience_playbook"] is expected_enabled
         assert public_config["llm_response_format_json_object"] is True
+        assert config.retry_invalid_model_output is True
+        assert public_config["retry_invalid_model_output"] is True
+        assert (
+            calls["update_thread_worker"]["kwargs"]["retry_invalid_model_output"]
+            is True
+        )
     finally:
         host.close()
         assert calls["engine_disposed"] is True
@@ -1243,3 +1294,144 @@ def test_main_cli_exit_codes_query_thread_and_secret_scrubbing(
     )
     assert database_password not in repr(config)
     assert api_key not in repr(config)
+
+
+
+def test_host_retry_policy_invalid_output_flag_is_strictly_boolean() -> None:
+    assert HostRetryPolicy().retry_invalid_model_output is False
+    assert (
+        HostRetryPolicy(retry_invalid_model_output=True).retry_invalid_model_output
+        is True
+    )
+    with pytest.raises(HostConfigError) as caught:
+        HostRetryPolicy(retry_invalid_model_output=1)  # type: ignore[arg-type]
+    assert caught.value.reason == "retry_policy_invalid_output_flag_invalid"
+
+
+def test_run_task_retries_allowlisted_model_output_only_with_explicit_opt_in(
+    host_database: _HostDatabase,
+) -> None:
+    retry_id = _new_task(host_database)
+    retry_worker = _FakeUpdateThreadWorker(
+        host_database.admin_sessions, {retry_id: "model_output_retry"}
+    )
+    host = _host(
+        host_database,
+        worker=retry_worker,
+        sleep_fn=lambda _delay: None,
+    )
+    result = host.run_task(
+        retry_id,
+        retry_policy=HostRetryPolicy(retry_invalid_model_output=True),
+    )
+    assert result.final_status == "done"
+    assert result.attempts_run == 2
+    assert result.attempt_history[0].retryable is True
+    assert result.attempt_history[0].failure_reason == (
+        "update_thread_model_output_invalid"
+    )
+    assert result.attempt_history[0].diagnostic_category == (
+        "duplicate_json_object_key"
+    )
+    assert result.attempt_history[0].diagnostic_detail == "key=key"
+    assert [entry.charge_status for entry in result.attempt_history] == [
+        "reconciled",
+        "reconciled",
+    ]
+    assert retry_worker.runs[retry_id] == 2
+    assert retry_worker.provider_calls[retry_id] == 2
+    with host_database.admin_sessions() as session:
+        charges = list(
+            session.scalars(
+                select(TaskGenerationCharge)
+                .where(TaskGenerationCharge.task_id == retry_id)
+                .order_by(TaskGenerationCharge.attempt_count)
+            )
+        )
+        assert [charge.status for charge in charges] == [
+            "reconciled",
+            "reconciled",
+        ]
+
+    limited_id = _new_task(host_database)
+    limited_worker = _FakeUpdateThreadWorker(
+        host_database.admin_sessions, {limited_id: "model_output_retry"}
+    )
+    limited = _host(
+        host_database,
+        worker=limited_worker,
+        sleep_fn=lambda _delay: None,
+    ).run_task(
+        limited_id,
+        retry_policy=HostRetryPolicy(
+            max_retries_per_task=0,
+            retry_invalid_model_output=True,
+        ),
+    )
+    assert limited.final_status == "pending"
+    assert limited.attempts_run == 1
+    assert limited_worker.runs[limited_id] == 1
+
+    truncated_id = _new_task(host_database)
+    truncated_worker = _FakeUpdateThreadWorker(
+        host_database.admin_sessions,
+        {truncated_id: "generation_truncated_length"},
+    )
+    truncated = _host(
+        host_database,
+        worker=truncated_worker,
+        sleep_fn=lambda _delay: None,
+    ).run_task(
+        truncated_id,
+        retry_policy=HostRetryPolicy(retry_invalid_model_output=True),
+    )
+    assert truncated.final_status == "failed"
+    assert truncated.attempts_run == 1
+    assert truncated_worker.runs[truncated_id] == 1
+    assert truncated.attempt_history[0].diagnostic_category == (
+        "generation_truncated_length"
+    )
+
+
+def test_run_task_cli_flag_synchronizes_config_worker_and_retry_policy(
+    host_database: _HostDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    task_id = _new_task(host_database)
+    worker = _FakeUpdateThreadWorker(
+        host_database.admin_sessions, {task_id: "model_output_retry"}
+    )
+    host = _host(
+        host_database, worker=worker, sleep_fn=lambda _delay: None
+    )
+    seen_configs: list[HostConfig] = []
+    monkeypatch.setattr(
+        WatchHost,
+        "from_config",
+        classmethod(
+            lambda _cls, config: (seen_configs.append(config), host)[1]
+        ),
+    )
+    monkeypatch.setenv("WATCH_RUNTIME_DATABASE_URL", host_database.runtime_url)
+    monkeypatch.setenv("WATCH_SNAPSHOT_DIR", str(host_database.snapshot_dir))
+    monkeypatch.setenv("WATCH_RETRY_INVALID_MODEL_OUTPUT", "false")
+    code = main(
+        [
+            "run-task",
+            "--task-id",
+            str(task_id),
+            "--retry-invalid-output",
+        ]
+    )
+    output = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert output["result"]["final_status"] == "done"
+    assert output["result"]["attempts_run"] == 2
+    assert len(seen_configs) == 1
+    assert seen_configs[0].retry_invalid_model_output is True
+    assert worker.runs[task_id] == 2
+    parsed_run_pending = host_cli._build_parser().parse_args(
+        ["run-pending", "--retry-invalid-output"]
+    )
+    assert parsed_run_pending.retry_invalid_output is True

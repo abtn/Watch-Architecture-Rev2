@@ -1296,6 +1296,7 @@ def test_update_thread_incomplete_finish_reason_fails_without_world_memory_write
         ).run(created.task_id)
 
     assert caught.value.reason == "update_thread_model_output_invalid"
+    assert caught.value.retryable is False
     assert caught.value.diagnostic == {
         "category": expected_category,
         "proposal_index": None,
@@ -1539,6 +1540,7 @@ def test_update_thread_snapshot_reference_mismatch_fails_closed_without_writes(
         ).run(created.task_id)
 
     assert caught.value.reason == "update_thread_model_output_invalid"
+    assert caught.value.retryable is False
     assert caught.value.diagnostic == {
         "category": "update_thread_snapshot_reference_invalid",
         "proposal_index": 0,
@@ -2780,6 +2782,21 @@ def test_empty_proposal_recovery_finalizes_success_no_change(
                 "proposals": [
                     {
                         "kind": "hypothesis_create",
+                        "key": "p1",
+                        "kind_note": "not allowed",
+                        "key_note": "not allowed",
+                        "hypothesis_id": str(UUID(int=3)),
+                        "statement": "Extra prompt commentary fields are rejected.",
+                        "confidence": "low",
+                    }
+                ]
+            }
+        ),
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "kind": "hypothesis_create",
                         "key": "invalid-reference",
                         "hypothesis_id": "not-a-uuid",
                         "statement": "Malformed references must not pass parsing.",
@@ -2858,9 +2875,10 @@ def test_update_thread_worker_persists_valid_usage_before_parser_failure(
     with pytest.raises(
         UpdateThreadWorkerError,
         match="update_thread_model_output_invalid",
-    ):
+    ) as caught:
         worker.run(created.task_id)
 
+    assert caught.value.retryable is False
     assert provider.calls == 1
     with session_factory() as session:
         receipt = session.scalar(
@@ -8749,3 +8767,496 @@ def test_p1b_operator_boundary_rejects_invalid_request_budget(
         OperatorApplicationAdapter(session_factory).create_update_thread_task(
             _principal(rw3_fixture.team_id), request
         )
+
+
+
+def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules(
+) -> None:
+    prompt = " ".join(worker_module.SYSTEM_PROMPT.split())
+    skeletons = (
+        (
+            '{"kind":"hypothesis_create","key":"<unique-slug>",'
+            '"hypothesis_id":"<new-uuidv4>","statement":"...","confidence":"low"}'
+        ),
+        (
+            '{"kind":"evidence_link_add","key":"<unique-slug>",'
+            '"hypothesis_id":"<uuid>","source_kind":"signal","signal_id":"<uuid>",'
+            '"stance":"supports|challenges|mentions","quote_text":"..."}'
+        ),
+        (
+            '{"kind":"evidence_link_add","key":"<unique-slug>",'
+            '"hypothesis_id":"<uuid>","source_kind":"outcome","outcome_id":"<uuid>",'
+            '"stance":"supports|challenges|mentions","quote_text":"..."}'
+        ),
+        (
+            '{"kind":"confidence_change","key":"<unique-slug>",'
+            '"hypothesis_id":"<uuid>","evidence_link_id":"<existing-committed-uuid>",'
+            '"to_confidence":"low|moderate|high"}'
+        ),
+        (
+            '{"kind":"hypothesis_transition","key":"<unique-slug>",'
+            '"hypothesis_id":"<uuid>","action":"reject|supersede","reason":"..."}'
+        ),
+    )
+    for skeleton in skeletons:
+        assert skeleton in prompt
+    assert 'Never place "key" before "kind"' in prompt
+    assert "never repeat any field name" in prompt
+    assert "never add extra fields" in prompt
+    assert '"key_note"' in prompt and '"kind_note"' in prompt
+    assert "Omit snapshot_ref, snapshot_hash, quote_start, and quote_end" in prompt
+    assert "existing committed EvidenceLink" in prompt
+    assert "A supports link may not lower confidence" in prompt
+    assert "a challenges link may not raise confidence" in prompt
+    assert "successor_hypothesis_id must reference" in prompt
+    assert "json_decode_error" in worker_module.RETRYABLE_MODEL_OUTPUT_CATEGORIES
+
+
+@pytest.mark.parametrize(
+    ("raw_completion", "expected_category"),
+    [
+        (
+            '{"proposals":[{"key":"p1","kind":"evidence_link_add",'
+            '"key":"p1","hypothesis_id":"00000000-0000-4000-8000-000000000001"}]}',
+            "duplicate_json_object_key",
+        ),
+        (
+            json.dumps(
+                {
+                    "proposals": [
+                        {
+                            "kind": "hypothesis_create",
+                            "key": "p1",
+                            "key_note": "forbidden",
+                            "kind_note": "forbidden",
+                            "hypothesis_id": str(UUID(int=4)),
+                            "statement": "Extra keys remain forbidden.",
+                            "confidence": "low",
+                        }
+                    ]
+                }
+            ),
+            "pydantic_validation_error",
+        ),
+    ],
+)
+def test_update_thread_default_invalid_output_is_terminal_on_attempt_one(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    raw_completion: str,
+    expected_category: str,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    provider = _FakeUpdateThreadProvider(raw_completion)
+    worker = UpdateThreadWorker(session_factory, snapshot_store, provider)
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        worker.run(created.task_id)
+    assert caught.value.reason == "update_thread_model_output_invalid"
+    assert caught.value.retryable is False
+    assert caught.value.diagnostic is not None
+    assert caught.value.diagnostic["category"] == expected_category
+    assert provider.calls == 1
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        charge = session.scalar(
+            select(TaskGenerationCharge).where(
+                TaskGenerationCharge.task_id == created.task_id
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert task.attempt_count == 1
+        assert charge is not None and charge.status == "reconciled"
+
+
+def test_update_thread_opt_in_recovers_duplicate_key_with_content_free_feedback(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    hypothesis_id, _ = _seed_hypothesis_and_link(session_factory, rw3_fixture)
+    _, created = _create_task(session_factory, rw3_fixture)
+    raw_attempt_one = (
+        '{"proposals":[{"key":"p1","kind":"evidence_link_add","key":"p1",'
+        '"quote_text":"RAW_COMPLETION_MUST_NEVER_ENTER_A_PROMPT"}]}'
+    )
+    raw_attempt_two = json.dumps(
+        {
+            "proposals": [
+                {
+                    "kind": "evidence_link_add",
+                    "key": "retry-evidence-link",
+                    "hypothesis_id": str(hypothesis_id),
+                    "source_kind": "signal",
+                    "signal_id": str(rw3_fixture.signal_id),
+                    "stance": "mentions",
+                    "quote_text": _CONTENT.decode("utf-8"),
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+
+    class _TwoAttemptProvider(_FakeUpdateThreadProvider):
+        def __init__(self) -> None:
+            super().__init__(raw_attempt_one)
+            self.completions = [raw_attempt_one, raw_attempt_two]
+            self.system_prompts: list[str] = []
+            self.user_prompts: list[str] = []
+            self.quoted_system_prompts: list[str] = []
+
+        def maximum_request_cost(
+            self, *, system_prompt: str, user_prompt: str
+        ) -> GenerationCostQuote:
+            self.quoted_system_prompts.append(system_prompt)
+            return super().maximum_request_cost(
+                system_prompt=system_prompt, user_prompt=user_prompt
+            )
+
+        def generate_raw(
+            self,
+            *,
+            system_prompt: str,
+            user_prompt: str,
+            temperature: float = 0.1,
+            timeout_seconds: float | None = None,
+            deadline_monotonic: float | None = None,
+        ) -> GenerationResult:
+            self.raw_completion = self.completions[self.calls]
+            self.system_prompts.append(system_prompt)
+            self.user_prompts.append(user_prompt)
+            self.finish_reason = None
+            return super().generate_raw(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                timeout_seconds=timeout_seconds,
+                deadline_monotonic=deadline_monotonic,
+            )
+
+    provider = _TwoAttemptProvider()
+    worker = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        retry_invalid_model_output=True,
+    )
+    with pytest.raises(UpdateThreadWorkerError) as first_failure:
+        worker.run(created.task_id)
+    assert first_failure.value.retryable is True
+    assert first_failure.value.diagnostic == {
+        "category": "duplicate_json_object_key",
+        "proposal_index": None,
+        "proposal_key": None,
+        "detail": "key=key",
+    }
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        failed_event = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "task_attempt_failed",
+            )
+        )
+        scheduled_event = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "task_retry_scheduled",
+            )
+        )
+        rejected_event = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == OUTPUT_REJECTED_EVENT_TYPE,
+            )
+        )
+        first_charge = session.scalar(
+            select(TaskGenerationCharge).where(
+                TaskGenerationCharge.task_id == created.task_id,
+                TaskGenerationCharge.attempt_count == 1,
+            )
+        )
+        assert task is not None and task.status == "pending"
+        assert task.attempt_count == 1
+        assert failed_event is not None and scheduled_event is not None
+        assert failed_event.payload["failure_reason"] == (
+            "update_thread_model_output_invalid"
+        )
+        assert rejected_event is not None
+        assert rejected_event.payload["category"] == "duplicate_json_object_key"
+        assert rejected_event.payload["detail"] == "key=key"
+        assert raw_attempt_one not in json.dumps(rejected_event.payload)
+        assert first_charge is not None and first_charge.status == "reconciled"
+
+    result = worker.run(created.task_id)
+    assert provider.calls == 2
+    assert len(provider.system_prompts) == len(provider.quoted_system_prompts) == 2
+    assert provider.system_prompts == provider.quoted_system_prompts
+    second_system_prompt = provider.system_prompts[1]
+    assert "Attempt 2" in second_system_prompt
+    assert "duplicate_json_object_key" in second_system_prompt
+    assert "key=key" in second_system_prompt
+    assert '"kind" followed by "key"' in second_system_prompt
+    assert "snapshot_ref" in second_system_prompt
+    assert "quote_start" in second_system_prompt
+    assert raw_attempt_one not in second_system_prompt
+    assert all(raw_attempt_one not in value for value in provider.user_prompts)
+    assert all(set(json.loads(value)) == {"context"} for value in provider.user_prompts)
+    assert json.loads(provider.user_prompts[1])["context"] == result.context.document
+    assert "RAW_COMPLETION_MUST_NEVER_ENTER_A_PROMPT" not in (
+        provider.user_prompts[1] + second_system_prompt
+    )
+
+    from core.world_memory import (
+        load_model_update_thread_envelope,
+        validate_model_update_thread_marker,
+    )
+
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        charges = list(
+            session.scalars(
+                select(TaskGenerationCharge)
+                .where(TaskGenerationCharge.task_id == created.task_id)
+                .order_by(TaskGenerationCharge.attempt_count)
+            )
+        )
+        linked_evidence = session.scalar(
+            select(EvidenceLink).where(
+                EvidenceLink.originating_task_id == created.task_id
+            )
+        )
+        marker = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "update_thread_committed",
+            )
+        )
+        assert task is not None and task.status == "done"
+        assert task.attempt_count == 2
+        assert [charge.attempt_count for charge in charges] == [1, 2]
+        assert [charge.status for charge in charges] == ["reconciled", "reconciled"]
+        assert linked_evidence is not None
+        assert linked_evidence.hypothesis_id == hypothesis_id
+        assert linked_evidence.snapshot_ref == rw3_fixture.snapshot_ref
+        assert linked_evidence.snapshot_hash == rw3_fixture.snapshot_hash
+        assert linked_evidence.quote_text == _CONTENT.decode("utf-8")
+        assert linked_evidence.quote_start == 0
+        assert linked_evidence.quote_end == len(_CONTENT.decode("utf-8"))
+        assert marker is not None
+        envelope = load_model_update_thread_envelope(
+            session, task, result.attempt, snapshot_store
+        )
+        replayed = validate_model_update_thread_marker(
+            session, task, envelope, marker, snapshot_store
+        )
+        assert replayed.replayed is True
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expected_category"),
+    [
+        ("length", "generation_truncated_length"),
+        ("content_filter", "generation_incomplete"),
+    ],
+)
+def test_update_thread_opt_in_never_retries_incomplete_generation(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    finish_reason: str,
+    expected_category: str,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    provider = _FakeUpdateThreadProvider(
+        '{"proposals":[]}', finish_reason=finish_reason
+    )
+    worker = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        retry_invalid_model_output=True,
+    )
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        worker.run(created.task_id)
+    assert caught.value.reason == "update_thread_model_output_invalid"
+    assert caught.value.retryable is False
+    assert caught.value.diagnostic is not None
+    assert caught.value.diagnostic["category"] == expected_category
+    assert provider.calls == 1
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        retry_events = list(
+            session.scalars(
+                select(Event).where(
+                    Event.task_id == created.task_id,
+                    Event.type == "task_retry_scheduled",
+                )
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert task.attempt_count == 1
+        assert retry_events == []
+
+
+def test_update_thread_opt_in_fails_closed_when_reconciled_attempt_exhausts_budget(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_budget = {**TASK_BUDGET, "max_cost_usd": 0.006}
+    monkeypatch.setattr("core.update_thread.TASK_BUDGET", test_budget)
+    _, created = _create_task(session_factory, rw3_fixture)
+    with session_factory.begin() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        task.budget = test_budget
+
+    raw_duplicate = (
+        '{"proposals":[{"key":"p1","kind":"hypothesis_create","key":"p1"}]}'
+    )
+
+    class _HighCostInvalidProvider(_FakeUpdateThreadProvider):
+        def maximum_request_cost(
+            self, *, system_prompt: str, user_prompt: str
+        ) -> GenerationCostQuote:
+            return GenerationCostQuote(
+                provider=self.provider_name,
+                model=self.model,
+                maximum_input_tokens=30_000,
+                maximum_output_tokens=1_024,
+                input_usd_per_million_tokens=Decimal("0.152"),
+                output_usd_per_million_tokens=Decimal("0.287"),
+                pricing_revision="watch-rw3-update-thread-fake-v1",
+            )
+
+        def generate_raw(
+            self,
+            *,
+            system_prompt: str,
+            user_prompt: str,
+            temperature: float = 0.1,
+            timeout_seconds: float | None = None,
+            deadline_monotonic: float | None = None,
+        ) -> GenerationResult:
+            self.calls += 1
+            return GenerationResult(
+                content={},
+                model=self.model,
+                usage=GenerationUsage(
+                    input_tokens=30_000,
+                    output_tokens=1_024,
+                    estimated_cost_usd=Decimal("0.004853888"),
+                ),
+                elapsed_seconds=0.001,
+                request_id=f"retry-budget-attempt-{self.calls}",
+                raw_content=raw_duplicate,
+            )
+
+    provider = _HighCostInvalidProvider(raw_duplicate)
+    worker = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        retry_invalid_model_output=True,
+    )
+    with pytest.raises(UpdateThreadWorkerError) as first:
+        worker.run(created.task_id)
+    assert first.value.retryable is True
+    with pytest.raises(
+        UpdateThreadWorkerError, match="task_generation_budget_exhausted"
+    ):
+        worker.run(created.task_id)
+    assert provider.calls == 1
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        charges = list(
+            session.scalars(
+                select(TaskGenerationCharge).where(
+                    TaskGenerationCharge.task_id == created.task_id
+                )
+            )
+        )
+        failed = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "task_failed",
+            )
+        )
+        assert task is not None and task.status == "failed"
+        assert task.attempt_count == 2
+        assert len(charges) == 1
+        assert charges[0].attempt_count == 1
+        assert charges[0].status == "reconciled"
+        assert failed is not None
+        assert failed.payload["failure_reason"] == "task_generation_budget_exhausted"
+
+
+def test_update_thread_opt_in_final_attempt_uses_task_runtime_terminalization(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    duplicate = (
+        '{"proposals":[{"key":"p1","kind":"hypothesis_create","key":"p1"}]}'
+    )
+    provider = _FakeUpdateThreadProvider(duplicate)
+    worker = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        retry_invalid_model_output=True,
+    )
+    for attempt in range(1, 4):
+        with pytest.raises(UpdateThreadWorkerError) as caught:
+            worker.run(created.task_id)
+        assert caught.value.retryable is True
+        with session_factory() as session:
+            task = session.get(Task, created.task_id)
+            assert task is not None
+            assert task.attempt_count == attempt
+            if attempt < 3:
+                assert task.status == "pending"
+            else:
+                assert task.status == "failed"
+    assert provider.calls == 3
+    with session_factory() as session:
+        charges = list(
+            session.scalars(
+                select(TaskGenerationCharge)
+                .where(TaskGenerationCharge.task_id == created.task_id)
+                .order_by(TaskGenerationCharge.attempt_count)
+            )
+        )
+        terminal = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == "task_failed",
+            )
+        )
+        assert [charge.status for charge in charges] == [
+            "reconciled",
+            "reconciled",
+            "reconciled",
+        ]
+        assert terminal is not None
+        assert terminal.payload["failure_reason"] == (
+            "update_thread_model_output_invalid"
+        )
+
+
+
+def test_update_thread_worker_rejects_non_boolean_retry_configuration(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    with pytest.raises(UpdateThreadWorkerError) as caught:
+        UpdateThreadWorker(
+            session_factory,
+            snapshot_store,
+            _FakeUpdateThreadProvider('{"proposals":[]}'),
+            retry_invalid_model_output=1,  # type: ignore[arg-type]
+        )
+    assert caught.value.reason == "update_thread_worker_config_invalid"
