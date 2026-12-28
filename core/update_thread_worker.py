@@ -60,7 +60,7 @@ OUTPUT_REJECTED_EVENT_TYPE = "update_thread_output_rejected"
 MAX_MODEL_PROPOSALS = 8
 RETRYABLE_MODEL_OUTPUT_CATEGORIES: frozenset[str] = frozenset(
     {
-        "invalid_json",
+        "json_decode_error",
         "duplicate_json_object_key",
         "pydantic_validation_error",
         "update_thread_model_output_invalid",
@@ -149,13 +149,11 @@ skeletons, with "kind" FIRST and "key" SECOND):
    never include it for action "reject". successor_hypothesis_id must reference
    a hypothesis in this set.
 
-Omit snapshot_ref, snapshot_hash, quote_start, and quote_end. Watch resolves the
-snapshot reference/hash and unique quote offsets authoritatively from signal_id or
-outcome_id. Backend validation MUST still reject mismatched or unpaired
-snapshot_ref/snapshot_hash whenever either is explicitly supplied. Do not include
-quote offsets. Include exactly one source ID for the selected source_kind and no
-other source IDs. Do not add fields outside the selected schema. Do not fabricate
-a quote or resolve ambiguity yourself. An empty proposals array is valid.
+Omit snapshot_ref, snapshot_hash, quote_start, and quote_end; Watch resolves them
+authoritatively from signal_id or outcome_id. Include exactly one source ID for the
+selected source_kind and no other source IDs. Do not add fields outside the selected
+schema. Do not fabricate a quote or resolve ambiguity yourself. An empty proposals
+array is valid.
 """
 
 
@@ -273,7 +271,7 @@ def _build_output_diagnostic(
         }
     if isinstance(error, json.JSONDecodeError):
         return {
-            "category": "invalid_json",
+            "category": "json_decode_error",
             "proposal_index": None,
             "proposal_key": None,
             "detail": f"line={error.lineno};col={error.colno}",
@@ -725,7 +723,7 @@ class UpdateThreadWorker:
             or category not in RETRYABLE_MODEL_OUTPUT_CATEGORIES
             or (
                 proposal_index is not None
-                and type(proposal_index) is not int
+                and (type(proposal_index) is not int or proposal_index < 0)
             )
         ):
             return None

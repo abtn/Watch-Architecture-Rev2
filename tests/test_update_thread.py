@@ -8772,7 +8772,7 @@ def test_p1b_operator_boundary_rejects_invalid_request_budget(
 
 def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules(
 ) -> None:
-    prompt = worker_module.SYSTEM_PROMPT
+    prompt = " ".join(worker_module.SYSTEM_PROMPT.split())
     skeletons = (
         (
             '{"kind":"hypothesis_create","key":"<unique-slug>",'
@@ -8809,6 +8809,7 @@ def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules(
     assert "A supports link may not lower confidence" in prompt
     assert "a challenges link may not raise confidence" in prompt
     assert "successor_hypothesis_id must reference" in prompt
+    assert "json_decode_error" in worker_module.RETRYABLE_MODEL_OUTPUT_CATEGORIES
 
 
 @pytest.mark.parametrize(
@@ -9123,11 +9124,11 @@ def test_update_thread_opt_in_fails_closed_when_reconciled_attempt_exhausts_budg
             return GenerationCostQuote(
                 provider=self.provider_name,
                 model=self.model,
-                maximum_input_tokens=10_000,
-                maximum_output_tokens=10_000,
+                maximum_input_tokens=30_000,
+                maximum_output_tokens=1_024,
                 input_usd_per_million_tokens=Decimal("0.152"),
                 output_usd_per_million_tokens=Decimal("0.287"),
-                pricing_revision="watch-retry-budget-test-v1",
+                pricing_revision="watch-rw3-update-thread-fake-v1",
             )
 
         def generate_raw(
@@ -9144,9 +9145,9 @@ def test_update_thread_opt_in_fails_closed_when_reconciled_attempt_exhausts_budg
                 content={},
                 model=self.model,
                 usage=GenerationUsage(
-                    input_tokens=10_000,
-                    output_tokens=10_000,
-                    estimated_cost_usd=Decimal("0.00439"),
+                    input_tokens=30_000,
+                    output_tokens=1_024,
+                    estimated_cost_usd=Decimal("0.004853888"),
                 ),
                 elapsed_seconds=0.001,
                 request_id=f"retry-budget-attempt-{self.calls}",
