@@ -2678,6 +2678,22 @@ def test_empty_proposal_recovery_finalizes_success_no_change(
             )
         ) is None
 
+    with session_factory.begin() as session:
+        receipt_event = session.scalar(
+            select(Event).where(
+                Event.task_id == created.task_id,
+                Event.type == RECEIPT_EVENT_TYPE,
+            )
+        )
+        assert receipt_event is not None
+        historical_payload = dict(receipt_event.payload)
+        historical_payload.pop("finish_reason", None)
+        session.execute(
+            update(Event)
+            .where(Event.id == receipt_event.id)
+            .values(payload=historical_payload)
+        )
+
     runtime = TaskRuntime(session_factory, snapshot_store)
     recovered = runtime.recover_interrupted(
         now=started + timedelta(seconds=61)
@@ -2768,6 +2784,137 @@ def test_empty_proposal_recovery_finalizes_success_no_change(
                 ConfidenceChange.created_by_task_id == created.task_id
             )
         ) is None
+
+
+def test_openai_update_thread_empty_proposals_finalize_success_no_change(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    provider = _OpenAIUpdateThreadProvider(
+        '{"proposals":[]}',
+        finish_reason="stop",
+    )
+    cost_service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+    result = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        cost_service=cost_service,
+    ).run(task_id)
+
+    assert result.proposals == ()
+    assert result.reconciliation.status == "reconciled"
+    assert provider.calls == 1
+    with session_factory() as session:
+        task = session.get(Task, task_id)
+        charge = session.get(TaskGenerationCharge, result.charge_id)
+        receipt = session.get(Event, result.receipt_event_id)
+        completed = session.scalar(
+            select(Event).where(
+                Event.task_id == task_id,
+                Event.type == "task_completed",
+            )
+        )
+        outcome = session.scalar(
+            select(Outcome).where(
+                Outcome.recorded_by_task_id == task_id,
+                Outcome.outcome_type == "task_execution",
+            )
+        )
+        assert task is not None and task.status == "done"
+        assert charge is not None
+        assert charge.provider == "openai_compatible"
+        assert charge.status == "reconciled"
+        assert receipt is not None
+        assert receipt.payload["provider"] == "openai_compatible"
+        assert receipt.payload["finish_reason"] == "stop"
+        assert completed is not None
+        assert completed.payload["result_category"] == "success_no_change"
+        assert outcome is not None
+        assert session.scalar(
+            select(EvidenceLink.id).where(
+                EvidenceLink.originating_task_id == task_id
+            )
+        ) is None
+        assert session.scalar(
+            select(Hypothesis.id).where(
+                Hypothesis.team_id == rw3_fixture.team_id
+            )
+        ) is None
+        assert session.scalar(
+            select(ConfidenceChange.id).where(
+                ConfidenceChange.created_by_task_id == task_id
+            )
+        ) is None
+
+
+@pytest.mark.parametrize(
+    ("tamper", "expected_reason"),
+    [
+        ("receipt_provider", "update_thread_generation_receipt_invalid"),
+        ("finish_reason", "update_thread_generation_receipt_invalid"),
+        ("charge_provider", "update_thread_generation_charge_invalid"),
+    ],
+)
+def test_openai_empty_proposal_finalization_rejects_invalid_receipt_or_charge(
+    monkeypatch: pytest.MonkeyPatch,
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+    tamper: str,
+    expected_reason: str,
+) -> None:
+    task_id = _prepare_live_task(session_factory, rw3_fixture)
+    provider = _OpenAIUpdateThreadProvider(
+        '{"proposals":[]}',
+        finish_reason="stop",
+    )
+    cost_service = TaskGenerationCostService(
+        session_factory,
+        update_thread_rate_cards=(_authorized_live_rate_card(),),
+    )
+    worker = UpdateThreadWorker(
+        session_factory,
+        snapshot_store,
+        provider,
+        cost_service=cost_service,
+    )
+    monkeypatch.setattr(worker._runtime, "finalize", lambda _observation: None)
+    result = worker.run(task_id)
+    assert result.proposals == ()
+    assert provider.calls == 1
+
+    with session_factory.begin() as session:
+        if tamper in {"receipt_provider", "finish_reason"}:
+            receipt = session.get(Event, result.receipt_event_id)
+            assert receipt is not None
+            payload = dict(receipt.payload)
+            if tamper == "receipt_provider":
+                payload["provider"] = "unregistered_provider"
+            else:
+                payload["finish_reason"] = "length"
+            session.execute(
+                update(Event).where(Event.id == receipt.id).values(payload=payload)
+            )
+        else:
+            charge = session.get(TaskGenerationCharge, result.charge_id)
+            assert charge is not None
+            charge.provider = "watch_test_fake"
+
+    with pytest.raises(TaskNotFinalizable, match=expected_reason):
+        TaskRuntime(session_factory, snapshot_store).finalize(
+            TerminalObservation(
+                task_id=task_id,
+                attempt=result.attempt,
+                result_category="success_no_change",
+                observed_at=datetime.now(timezone.utc),
+            )
+        )
 
 
 @pytest.mark.parametrize(
