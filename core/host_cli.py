@@ -9,7 +9,7 @@ import os
 import re
 import time
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -42,7 +42,10 @@ from core.synthesis_retrieval import (
 )
 from core.task_runtime import TaskRuntime
 from core.update_thread_context import UpdateThreadContextAssembler
-from core.update_thread_worker import UpdateThreadWorker
+from core.update_thread_worker import (
+    RETRYABLE_MODEL_OUTPUT_CATEGORIES,
+    UpdateThreadWorker,
+)
 
 DEFAULT_RETRYABLE_UPDATE_THREAD_REASONS = frozenset(
     {
@@ -86,8 +89,11 @@ class HostRetryPolicy:
     retryable_update_thread_reasons: frozenset[str] = (
         DEFAULT_RETRYABLE_UPDATE_THREAD_REASONS
     )
+    retry_invalid_model_output: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.retry_invalid_model_output) is not bool:
+            raise HostConfigError("retry_policy_invalid_output_flag_invalid")
         if (
             type(self.max_retries_per_task) is not int
             or not 0 <= self.max_retries_per_task <= 2
@@ -136,6 +142,7 @@ class HostConfig:
     llm_max_output_tokens: int = 4_096
     llm_timeout_seconds: float = 120.0
     llm_response_format_json_object: bool = False
+    retry_invalid_model_output: bool = False
 
     @classmethod
     def from_environ(
@@ -223,6 +230,11 @@ class HostConfig:
             default=False,
             reason="llm_response_format_json_object_invalid",
         )
+        retry_invalid_model_output = _parse_bool(
+            environ.get("WATCH_RETRY_INVALID_MODEL_OUTPUT"),
+            default=False,
+            reason="retry_invalid_model_output_invalid",
+        )
 
         llm_values = {
             key: environ.get(key)
@@ -308,6 +320,7 @@ class HostConfig:
             llm_max_output_tokens=llm_max_output,
             llm_timeout_seconds=llm_timeout,
             llm_response_format_json_object=llm_response_format_json_object,
+            retry_invalid_model_output=retry_invalid_model_output,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -334,6 +347,7 @@ class HostConfig:
             "llm_max_output_tokens": self.llm_max_output_tokens,
             "llm_timeout_seconds": self.llm_timeout_seconds,
             "llm_response_format_json_object": self.llm_response_format_json_object,
+            "retry_invalid_model_output": self.retry_invalid_model_output,
         }
 
 
@@ -527,6 +541,7 @@ class WatchHost:
                     runtime=runtime,
                     context_assembler=context_assembler,
                     cost_service=cost_service,
+                    retry_invalid_model_output=config.retry_invalid_model_output,
                 )
 
             return cls(
@@ -770,12 +785,21 @@ class WatchHost:
                 and attempts_run <= policy.max_retries_per_task
             )
             if task_type == "update_thread":
-                can_retry = (
-                    can_retry
-                    and failure_reason in policy.retryable_update_thread_reasons
-                    and failure_reason != "task_generation_budget_exhausted"
-                    and failure_reason != "update_thread_model_output_invalid"
-                )
+                if failure_reason == "update_thread_model_output_invalid":
+                    can_retry = (
+                        can_retry
+                        and policy.retry_invalid_model_output
+                        and failure_reason != "task_generation_budget_exhausted"
+                        and diagnostic_category
+                        in RETRYABLE_MODEL_OUTPUT_CATEGORIES
+                    )
+                else:
+                    can_retry = (
+                        can_retry
+                        and failure_reason
+                        in policy.retryable_update_thread_reasons
+                        and failure_reason != "task_generation_budget_exhausted"
+                    )
             else:
                 can_retry = can_retry and dispatch_status == "pending"
 
@@ -1249,12 +1273,16 @@ def _build_parser() -> argparse.ArgumentParser:
     run_one.add_argument("--task-id", required=True)
     run_one.add_argument("--max-retries", type=int, default=1)
     run_one.add_argument("--retry-delay", type=float, default=0.0)
+    run_one.add_argument("--retry-invalid-output", action="store_true", default=False)
 
     pending = commands.add_parser("run-pending")
     pending.add_argument("--max-tasks", type=int, default=10)
     pending.add_argument("--task-type", action="append", default=None)
     pending.add_argument("--max-retries", type=int, default=1)
     pending.add_argument("--retry-delay", type=float, default=0.0)
+    pending.add_argument(
+        "--retry-invalid-output", action="store_true", default=False
+    )
 
     query = commands.add_parser("query-thread")
     query.add_argument("--team-id", required=True)
@@ -1272,6 +1300,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = _build_parser().parse_args(argv)
         config = HostConfig.from_environ(os.environ)
+        effective_retry_invalid = config.retry_invalid_model_output or bool(
+            getattr(args, "retry_invalid_output", False)
+        )
+        if effective_retry_invalid != config.retry_invalid_model_output:
+            config = replace(
+                config, retry_invalid_model_output=effective_retry_invalid
+            )
         host = WatchHost.from_config(config)
         try:
             if args.command == "check-env":
@@ -1289,6 +1324,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     retry_policy=HostRetryPolicy(
                         max_retries_per_task=args.max_retries,
                         retry_delay_seconds=args.retry_delay,
+                        retry_invalid_model_output=effective_retry_invalid,
                     ),
                 )
                 result = {"ok": True, "result": record.to_dict()}
@@ -1305,6 +1341,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     retry_policy=HostRetryPolicy(
                         max_retries_per_task=args.max_retries,
                         retry_delay_seconds=args.retry_delay,
+                        retry_invalid_model_output=effective_retry_invalid,
                     ),
                 )
                 result = {"ok": True, "result": report.to_dict()}
