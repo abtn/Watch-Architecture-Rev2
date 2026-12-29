@@ -27,19 +27,27 @@ from core.knowledge_index import (
 )
 from core.models import (
     ConfidenceChange,
+    Event,
     EvidenceLink,
     Hypothesis,
     KnowledgeChunk,
     Outcome,
     Signal,
     SignalDisposition,
+    Task,
     Team,
     TeamPolicy,
     Thread,
 )
 from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
 
-AuthorizationSource = Literal["evidence_link", "matched_disposition", "both"]
+AuthorizationSource = Literal[
+    "evidence_link",
+    "matched_disposition",
+    "both",
+    "reviewed_update_thread",
+    "multiple",
+]
 OmissionReason = Literal[
     "policy_unauthorized", "not_indexed", "rank_cutoff", "char_budget_exceeded"
 ]
@@ -68,6 +76,7 @@ class SynthesisRetrievalBudget:
     max_chunks_per_signal: int = 4
     max_evidence_links: int = 64
     include_matched_dispositions: bool = True
+    include_reviewed_update_threads: bool = True
 
     def __post_init__(self) -> None:
         _require_bounded_int("max_signals", self.max_signals, 1, 16)
@@ -83,7 +92,13 @@ class SynthesisRetrievalBudget:
         _require_bounded_int("max_chunks_per_signal", self.max_chunks_per_signal, 1, 12)
         _require_bounded_int("max_evidence_links", self.max_evidence_links, 1, 256)
         if type(self.include_matched_dispositions) is not bool:
-            raise SynthesisRetrievalError("budget_include_matched_dispositions_invalid")
+            raise SynthesisRetrievalError(
+                "budget_include_matched_dispositions_invalid"
+            )
+        if type(self.include_reviewed_update_threads) is not bool:
+            raise SynthesisRetrievalError(
+                "budget_include_reviewed_update_threads_invalid"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -94,6 +109,7 @@ class SynthesisRetrievalBudget:
             "max_chunks_per_signal": self.max_chunks_per_signal,
             "max_evidence_links": self.max_evidence_links,
             "include_matched_dispositions": self.include_matched_dispositions,
+            "include_reviewed_update_threads": self.include_reviewed_update_threads,
         }
 
 
@@ -246,6 +262,7 @@ class SynthesisRetrievalManifest:
     max_chars_per_signal: int
     embedding_space_key: str
     manifest_sha256: str
+    focus_signal_ids: tuple[UUID, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -260,6 +277,7 @@ class SynthesisRetrievalManifest:
             "max_chars_per_signal": self.max_chars_per_signal,
             "embedding_space_key": self.embedding_space_key,
             "manifest_sha256": self.manifest_sha256,
+            "focus_signal_ids": [str(value) for value in self.focus_signal_ids],
         }
 
 
@@ -331,13 +349,18 @@ def _canonical_json(value: Any) -> str:
 
 
 def _authorization_source(sources: set[str]) -> AuthorizationSource:
+    allowed = {"evidence_link", "matched_disposition", "reviewed_update_thread"}
+    if not sources or not sources <= allowed:
+        raise SynthesisRetrievalError("authorization_source_invalid")
     if sources == {"evidence_link"}:
         return "evidence_link"
     if sources == {"matched_disposition"}:
         return "matched_disposition"
     if sources == {"evidence_link", "matched_disposition"}:
         return "both"
-    raise SynthesisRetrievalError("authorization_source_invalid")
+    if sources == {"reviewed_update_thread"}:
+        return "reviewed_update_thread"
+    return "multiple"
 
 
 def _strict_snapshot_text(
@@ -443,10 +466,29 @@ class GroundedSynthesisRetriever:
         thread_id: UUID,
         query: str,
         budget: SynthesisRetrievalBudget | None = None,
+        focus_signal_ids: Collection[UUID] | None = None,
     ) -> GroundedSynthesisPacket:
         if not isinstance(query, str) or not query.strip():
             raise SynthesisRetrievalError("query_invalid")
         active_budget = budget if budget is not None else SynthesisRetrievalBudget()
+        if focus_signal_ids is None:
+            active_focus_ids: tuple[UUID, ...] = ()
+        else:
+            if isinstance(focus_signal_ids, (str, bytes)) or not isinstance(
+                focus_signal_ids, Collection
+            ):
+                raise SynthesisRetrievalError("focus_signal_ids_invalid")
+            focus_values: list[UUID] = []
+            seen_focus_ids: set[UUID] = set()
+            for value in focus_signal_ids:
+                if not isinstance(value, UUID):
+                    raise SynthesisRetrievalError("focus_signal_ids_invalid")
+                if value not in seen_focus_ids:
+                    seen_focus_ids.add(value)
+                    focus_values.append(value)
+            active_focus_ids = tuple(focus_values)
+        if len(active_focus_ids) > active_budget.max_signals:
+            raise SynthesisRetrievalError("focus_signal_ids_exceed_max_signals")
         normalized_query = query.strip()
 
         # The provider call must finish before the PostgreSQL transaction opens.
@@ -590,9 +632,53 @@ class GroundedSynthesisRetriever:
                             "matched_disposition"
                         )
 
-                authorized_signal_ids = tuple(
-                    sorted(authorization, key=str)
-                )
+                if active_budget.include_reviewed_update_threads:
+                    reviewed_payloads: list[Any] = list(session.scalars(
+                        select(Event.payload)
+                        .join(Task, Event.task_id == Task.id)
+                        .where(
+                            Task.team_id == team_id,
+                            Task.task_type == "update_thread",
+                            Task.status == "done",
+                            Event.task_id == Task.id,
+                            Event.type == "update_thread_requested",
+                        )
+                    ))
+                    for payload in reviewed_payloads:
+                        if (
+                            not isinstance(payload, dict)
+                            or payload.get("team_id") != str(team_id)
+                            or payload.get("thread_id") != str(thread_id)
+                        ):
+                            continue
+                        raw_signal_id = payload.get("signal_id")
+                        if raw_signal_id is None:
+                            continue
+                        try:
+                            reviewed_signal_id = UUID(raw_signal_id)
+                        except (TypeError, ValueError, AttributeError):
+                            raise SynthesisRetrievalError(
+                                "reviewed_signal_authorization_invalid"
+                            ) from None
+                        if (
+                            not isinstance(raw_signal_id, str)
+                            or str(reviewed_signal_id) != raw_signal_id
+                        ):
+                            raise SynthesisRetrievalError(
+                                "reviewed_signal_authorization_invalid"
+                            )
+                        authorization.setdefault(reviewed_signal_id, set()).add(
+                            "reviewed_update_thread"
+                        )
+
+                authorized_signal_ids = tuple(sorted(authorization, key=str))
+                unauthorized_focus = [
+                    signal_id
+                    for signal_id in active_focus_ids
+                    if signal_id not in authorization
+                ]
+                if unauthorized_focus:
+                    raise SynthesisRetrievalError("focus_signal_unauthorized")
                 signal_rows: dict[UUID, Signal] = {}
                 if authorized_signal_ids:
                     signal_rows = {
@@ -605,6 +691,12 @@ class GroundedSynthesisRetriever:
                     }
                     if set(signal_rows) != set(authorized_signal_ids):
                         raise SynthesisRetrievalError("authorized_signal_missing")
+                    if any(
+                        "reviewed_update_thread" in authorization[signal_id]
+                        and signal_rows[signal_id].domain != team.domain
+                        for signal_id in authorized_signal_ids
+                    ):
+                        raise SynthesisRetrievalError("reviewed_signal_domain_mismatch")
 
                 # Verify every bounded EvidenceLink against its canonical source.
                 verified_signal_text: dict[UUID, str] = {}
@@ -832,7 +924,47 @@ class GroundedSynthesisRetriever:
                         )
                     passages_by_signal.setdefault(passage.signal_id, []).append(passage)
 
-                ranked_signals: list[tuple[float, UUID, RetrievedPassage]] = []
+                focus_set = set(active_focus_ids)
+                missing_focus_ids = [
+                    signal_id
+                    for signal_id in active_focus_ids
+                    if signal_id in indexed_ids
+                    and signal_id not in passages_by_signal
+                ]
+                if missing_focus_ids:
+                    try:
+                        focused_passages = (
+                            self._knowledge_retriever.retrieve_domain_passages_for_signals
+                        )(
+                            team_id,
+                            normalized_query,
+                            signal_ids=missing_focus_ids,
+                            max_chunks=max(len(missing_focus_ids), 8),
+                            session=session,
+                            query_embedding=query_vector,
+                            query_embedding_space=query_space,
+                        )
+                    except (KnowledgeIndexError, ValueError, RuntimeError) as error:
+                        raise SynthesisRetrievalError(
+                            "domain_passage_retrieval_failed"
+                        ) from error
+                    missing_focus_set = set(missing_focus_ids)
+                    for passage in focused_passages:
+                        if passage.embedding_space_key != embedding_space_key:
+                            raise SynthesisRetrievalError(
+                                "embedding_space_changed_during_retrieval"
+                            )
+                        if passage.signal_id not in missing_focus_set:
+                            raise SynthesisRetrievalError(
+                                "retriever_returned_unrequested_signal"
+                            )
+                        passages_by_signal.setdefault(passage.signal_id, []).append(
+                            passage
+                        )
+
+                ranked_by_id: dict[
+                    UUID, tuple[float, UUID, RetrievedPassage | None]
+                ] = {}
                 for signal_id, signal_passages in passages_by_signal.items():
                     top_passage = min(
                         signal_passages,
@@ -844,8 +976,26 @@ class GroundedSynthesisRetriever:
                     )
                     if not math.isfinite(top_passage.score):
                         raise SynthesisRetrievalError("retrieval_score_invalid")
-                    ranked_signals.append((top_passage.score, signal_id, top_passage))
-                ranked_signals.sort(key=lambda item: (-item[0], str(item[1])))
+                    ranked_by_id[signal_id] = (
+                        top_passage.score,
+                        signal_id,
+                        top_passage,
+                    )
+                focused_ranked = [
+                    ranked_by_id.get(signal_id, (0.0, signal_id, None))
+                    for signal_id in active_focus_ids
+                    if signal_id in indexed_ids
+                ]
+                remaining_ranked = sorted(
+                    (
+                        value
+                        for signal_id, value in ranked_by_id.items()
+                        if signal_id not in focus_set
+                    ),
+                    key=lambda item: (-item[0], str(item[1])),
+                )
+                ranked_signals = focused_ranked + remaining_ranked
+                ranked_signal_ids = {value[1] for value in ranked_signals}
 
                 links_by_signal: dict[UUID, set[UUID]] = {}
                 hypotheses_by_signal: dict[UUID, set[UUID]] = {}
@@ -857,7 +1007,7 @@ class GroundedSynthesisRetriever:
 
                 retrieved_excerpts: list[RetrievedSignalExcerpt] = []
                 total_excerpt_chars = 0
-                for retrieval_score, signal_id, top_passage in ranked_signals:
+                for retrieval_score, signal_id, ranked_passage in ranked_signals:
                     signal = signal_rows[signal_id]
                     if len(retrieved_excerpts) >= active_budget.max_signals:
                         omitted_by_id[signal_id] = OmittedSignalRecord(
@@ -884,13 +1034,21 @@ class GroundedSynthesisRetriever:
                         active_budget.max_chars_per_signal,
                         remaining,
                     )
-                    excerpt, excerpt_start, excerpt_end, truncated = _excerpt_window(
-                        raw_bytes,
-                        signal_full_text,
-                        top_passage.text,
-                        top_passage.chunk_index,
-                        excerpt_limit,
-                    )
+                    if ranked_passage is None:
+                        excerpt = signal_full_text[:excerpt_limit]
+                        excerpt_start = 0
+                        excerpt_end = len(excerpt)
+                        truncated = len(signal_full_text) > excerpt_limit
+                    else:
+                        excerpt, excerpt_start, excerpt_end, truncated = (
+                            _excerpt_window
+                        )(
+                            raw_bytes,
+                            signal_full_text,
+                            ranked_passage.text,
+                            ranked_passage.chunk_index,
+                            excerpt_limit,
+                        )
                     if (
                         signal_full_text[excerpt_start:excerpt_end] != excerpt
                     ):
@@ -902,7 +1060,7 @@ class GroundedSynthesisRetriever:
                         {
                             passage.chunk_index
                             for passage in sorted(
-                                passages_by_signal[signal_id],
+                                passages_by_signal.get(signal_id, []),
                                 key=lambda value: (
                                     -value.score,
                                     value.chunk_index,
@@ -944,7 +1102,7 @@ class GroundedSynthesisRetriever:
                 # still accounted for, but have no defensible retrieval score.
                 for signal_id in indexed_ids:
                     if (
-                        signal_id not in passages_by_signal
+                        signal_id not in ranked_signal_ids
                         and signal_id not in omitted_by_id
                     ):
                         omitted_by_id[signal_id] = OmittedSignalRecord(
@@ -998,6 +1156,10 @@ class GroundedSynthesisRetriever:
                         for value in retrieved_excerpts
                     ],
                 }
+                if active_focus_ids:
+                    manifest_basis["focus_signal_ids"] = [
+                        str(value) for value in active_focus_ids
+                    ]
                 manifest_sha256 = "sha256:" + hashlib.sha256(
                     _canonical_json(manifest_basis).encode("utf-8")
                 ).hexdigest()
@@ -1011,6 +1173,7 @@ class GroundedSynthesisRetriever:
                     max_chars_per_signal=active_budget.max_chars_per_signal,
                     embedding_space_key=embedding_space_key,
                     manifest_sha256=manifest_sha256,
+                    focus_signal_ids=active_focus_ids,
                 )
                 return GroundedSynthesisPacket(
                     team_id=team_id,
