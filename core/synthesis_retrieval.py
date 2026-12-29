@@ -633,7 +633,7 @@ class GroundedSynthesisRetriever:
                         )
 
                 if active_budget.include_reviewed_update_threads:
-                    reviewed_payloads = session.scalars(
+                    reviewed_payloads: list[Any] = list(session.scalars(
                         select(Event.payload)
                         .join(Task, Event.task_id == Task.id)
                         .where(
@@ -643,7 +643,7 @@ class GroundedSynthesisRetriever:
                             Event.task_id == Task.id,
                             Event.type == "update_thread_requested",
                         )
-                    )
+                    ))
                     for payload in reviewed_payloads:
                         if (
                             not isinstance(payload, dict)
@@ -1007,7 +1007,7 @@ class GroundedSynthesisRetriever:
 
                 retrieved_excerpts: list[RetrievedSignalExcerpt] = []
                 total_excerpt_chars = 0
-                for retrieval_score, signal_id, top_passage in ranked_signals:
+                for retrieval_score, signal_id, ranked_passage in ranked_signals:
                     signal = signal_rows[signal_id]
                     if len(retrieved_excerpts) >= active_budget.max_signals:
                         omitted_by_id[signal_id] = OmittedSignalRecord(
@@ -1034,7 +1034,7 @@ class GroundedSynthesisRetriever:
                         active_budget.max_chars_per_signal,
                         remaining,
                     )
-                    if top_passage is None:
+                    if ranked_passage is None:
                         excerpt = signal_full_text[:excerpt_limit]
                         excerpt_start = 0
                         excerpt_end = len(excerpt)
@@ -1045,8 +1045,8 @@ class GroundedSynthesisRetriever:
                         )(
                             raw_bytes,
                             signal_full_text,
-                            top_passage.text,
-                            top_passage.chunk_index,
+                            ranked_passage.text,
+                            ranked_passage.chunk_index,
                             excerpt_limit,
                         )
                     if (
