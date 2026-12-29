@@ -34,6 +34,7 @@ from core.models import (
     Outcome,
     Signal,
     SignalDisposition,
+    Task,
     Team,
     TeamPolicy,
     Thread,
