@@ -741,12 +741,14 @@ class _FakeSynthesisRetriever:
     def __init__(self, packet: GroundedSynthesisPacket) -> None:
         self.packet = packet
         self.received_budget = None
+        self.received_focus_signal_ids = None
 
-    def retrieve(self, *, team_id, thread_id, query, budget):
+    def retrieve(self, *, team_id, thread_id, query, budget, focus_signal_ids=None):
         assert team_id == self.packet.team_id
         assert thread_id == self.packet.thread_id
         assert query == self.packet.query
         self.received_budget = budget
+        self.received_focus_signal_ids = focus_signal_ids
         return self.packet
 
 
@@ -1319,11 +1321,13 @@ def test_query_thread_delegates_budget_and_attaches_retrieval_audit_read_only(
             include_matched_dispositions=False,
         ),
         expected_relevant_signal_ids=(signal_id,),
+        focus_signal_ids=(signal_id,),
     )
 
     assert retriever.received_budget.max_signals == 2
     assert retriever.received_budget.max_total_excerpt_chars == 1_000
     assert retriever.received_budget.include_matched_dispositions is False
+    assert retriever.received_focus_signal_ids == (signal_id,)
     assert response["schema_version"] == "watch-grounded-synthesis-v1"
     assert response["retrieval_audit"]["retrieval_recall"] == 1.0
     assert response["retrieval_audit"]["retrieved_relevant_ids"] == [str(signal_id)]
@@ -1428,11 +1432,16 @@ def test_main_cli_exit_codes_query_thread_and_secret_scrubbing(
             "cli query",
             "--expected-signal-id",
             str(signal_id),
+            "--focus-signal-id",
+            str(signal_id),
+            "--no-reviewed-update-threads",
         ]
     )
     query_output = capsys.readouterr().out
     assert query_code == 0
     assert '"retrieval_audit"' in query_output
+    assert host._synthesis_retriever.received_budget.include_reviewed_update_threads is False
+    assert host._synthesis_retriever.received_focus_signal_ids == (signal_id,)
     assert database_password not in query_output
     assert api_key not in query_output
 

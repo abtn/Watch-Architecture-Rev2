@@ -869,6 +869,7 @@ class WatchHost:
         query: str,
         budget: SynthesisRetrievalBudget | None = None,
         expected_relevant_signal_ids: Collection[UUID] | None = None,
+        focus_signal_ids: Collection[UUID] | None = None,
     ) -> dict[str, Any]:
         if self._synthesis_retriever is None:
             raise HostConfigError("synthesis_retriever_unconfigured")
@@ -879,6 +880,7 @@ class WatchHost:
                 thread_id=thread_id,
                 query=query,
                 budget=active_budget,
+                focus_signal_ids=focus_signal_ids,
             )
         except Exception as error:
             raise HostConfigError(_exception_reason(error)) from None
@@ -1296,6 +1298,8 @@ def _build_parser() -> argparse.ArgumentParser:
     query.add_argument("--max-total-excerpt-chars", type=int, default=12_000)
     query.add_argument("--max-chars-per-signal", type=int, default=2_500)
     query.add_argument("--no-matched-dispositions", action="store_true")
+    query.add_argument("--no-reviewed-update-threads", action="store_true", default=False)
+    query.add_argument("--focus-signal-id", action="append", default=None)
     query.add_argument("--expected-signal-id", action="append", default=None)
     return parser
 
@@ -1384,6 +1388,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     max_total_excerpt_chars=args.max_total_excerpt_chars,
                     max_chars_per_signal=args.max_chars_per_signal,
                     include_matched_dispositions=not args.no_matched_dispositions,
+                    include_reviewed_update_threads=not args.no_reviewed_update_threads,
+                )
+                focus_ids = (
+                    tuple(UUID(value) for value in args.focus_signal_id)
+                    if args.focus_signal_id
+                    else None
                 )
                 packet = host.query_thread(
                     team_id=UUID(args.team_id),
@@ -1391,6 +1401,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     query=args.query,
                     budget=budget,
                     expected_relevant_signal_ids=expected_ids,
+                    focus_signal_ids=focus_ids,
                 )
                 result = {"ok": True, "result": packet}
                 exit_code = 0
