@@ -765,6 +765,22 @@ def test_cross_team_and_same_team_off_thread_signals_never_enter_allowlist(
     assert signal_unlinked.id not in packet.retrieval_manifest.authorized_signal_ids
     assert signal_team_b.id not in packet.retrieval_manifest.authorized_signal_ids
 
+    for unauthorized_id in (
+        signal_off_thread.id,
+        signal_unlinked.id,
+        signal_team_b.id,
+        uuid4(),
+    ):
+        with pytest.raises(
+            SynthesisRetrievalError, match="focus_signal_unauthorized"
+        ):
+            _retriever(session_factory, snapshot_store, provider).retrieve(
+                team_id=graph_a.team_id,
+                thread_id=graph_a.thread_id,
+                query=_QUERY,
+                focus_signal_ids=(unauthorized_id,),
+            )
+
 
 @pytest.mark.parametrize(
     "tamper", ["tampered_snapshot", "missing_snapshot", "quote_offset"]
@@ -1506,6 +1522,9 @@ def test_focus_signal_ids_pin_low_ranked_signals_and_recover_missing_initial_pas
     )
     assert tuple(value.signal_id for value in packet.retrieved_signal_excerpts) == focus
     assert packet.retrieval_manifest.focus_signal_ids == focus
+    assert packet.retrieval_manifest.to_dict()["focus_signal_ids"] == [
+        str(value) for value in focus
+    ]
     for excerpt in packet.retrieved_signal_excerpts:
         full_text = snapshot_store.read(excerpt.snapshot_ref).decode("utf-8")
         assert (
@@ -1513,6 +1532,27 @@ def test_focus_signal_ids_pin_low_ranked_signals_and_recover_missing_initial_pas
             == excerpt.excerpt_text
         )
     assert calls == 2
+
+    def no_passages(team_id, query, *, signal_ids, **kwargs):
+        return ()
+
+    monkeypatch.setattr(
+        knowledge_retriever, "retrieve_domain_passages_for_signals", no_passages
+    )
+    empty_packet = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(max_signals=1),
+        focus_signal_ids=(focus[0],),
+    )
+    empty_excerpt = empty_packet.retrieved_signal_excerpts[0]
+    empty_full_text = snapshot_store.read(empty_excerpt.snapshot_ref).decode("utf-8")
+    assert empty_excerpt.retrieval_score == 0.0
+    assert empty_excerpt.matched_chunk_indices == ()
+    assert empty_excerpt.excerpt_start == 0
+    assert empty_excerpt.excerpt_text == empty_full_text[:2_500]
+    assert empty_excerpt.truncated is (len(empty_full_text) > 2_500)
 
 
 def test_focus_signal_ids_fail_closed_and_validate_before_embedding(

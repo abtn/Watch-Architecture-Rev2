@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 from uuid import UUID, uuid4
 
 import psycopg
@@ -22,7 +22,14 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 import core.host_cli as host_cli
+from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.generation import GenerationCostQuote, GenerationResult, GenerationUsage
+from core.knowledge_index import (
+    CHUNKING_VERSION,
+    HybridKnowledgeRetriever,
+    chunk_source_text,
+    text_hash,
+)
 from core.generation_cost import (
     AuthorizedUpdateThreadRateCard,
     TaskGenerationCostService,
@@ -40,6 +47,7 @@ from core.models import (
     Event,
     EvidenceLink,
     Hypothesis,
+    KnowledgeChunk,
     Signal,
     Task,
     TaskGenerationCharge,
@@ -55,6 +63,7 @@ from core.operator_application import (
 from core.snapshot_store import SnapshotStore
 from core.synthesis_retrieval import (
     GroundedSynthesisPacket,
+    GroundedSynthesisRetriever,
     SynthesisRetrievalBudget,
     SynthesisRetrievalManifest,
 )
@@ -1744,3 +1753,175 @@ def test_run_task_cli_openai_compatible_empty_proposals_succeeds(
         assert charge.status == "reconciled"
         assert completed is not None
         assert completed.payload["result_category"] == "success_no_change"
+
+
+class _CliEmbeddingProvider:
+    def __init__(self) -> None:
+        self.space = EmbeddingSpace(
+            provider="host-cli-focus-test",
+            model="deterministic-four-dimensional",
+            revision="r1",
+            dimensions=4,
+            configuration="host-cli-focus-test-v1",
+        )
+
+    def current_space(self) -> EmbeddingSpace:
+        return self.space
+
+    def embed(self, texts: Sequence[str]) -> EmbeddingBatch:
+        return EmbeddingBatch(
+            space=self.space,
+            vectors=tuple((1.0, 0.0, 0.0, 0.0) for _ in texts),
+        )
+
+
+def test_query_thread_cli_focus_and_reviewed_opt_out_use_real_watch_runtime(
+    host_database: _HostDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    provider = _CliEmbeddingProvider()
+    thread_id = uuid4()
+    signal_id = uuid4()
+    now = datetime.now(timezone.utc)
+    origin_url = f"https://host-cli.example/reviewed-focus/{signal_id}"
+    content = (
+        "A reviewed source document with UTF-8 evidence and queryanchor. "
+        * 20
+    )
+    raw = content.encode("utf-8")
+    snapshot_ref, snapshot_hash = host_database.snapshot_store.put(raw)
+    chunks = chunk_source_text(raw)
+    vectors = provider.embed(chunks).vectors
+
+    with host_database.admin_sessions.begin() as session:
+        policy = session.scalar(
+            select(TeamPolicy).where(TeamPolicy.team_id == host_database.team_id)
+        )
+        assert policy is not None
+        policy.rules = {
+            "sources": [{"origin_url": origin_url, "source_type": "fixture"}]
+        }
+        session.add(
+            Thread(
+                id=thread_id,
+                team_id=host_database.team_id,
+                domain="host-cli-test",
+                title="Reviewed focus CLI proof",
+                status="active",
+                created_at=now,
+                last_updated_at=now,
+            )
+        )
+        session.flush()
+        session.add(
+            Signal(
+                id=signal_id,
+                domain="host-cli-test",
+                source_type="fixture",
+                origin_url=origin_url,
+                fetched_at=now,
+                content_hash=snapshot_hash,
+                snapshot_ref=snapshot_ref,
+            )
+        )
+        session.flush()
+        task_id = uuid4()
+        session.add(
+            Task(
+                id=task_id,
+                team_id=host_database.team_id,
+                task_type="update_thread",
+                status="done",
+                attempt_count=1,
+                policy_version=1,
+                allowed_writes=["EvidenceLink", "Hypothesis", "ConfidenceChange"],
+                budget={"max_tool_calls": 0, "max_cost_usd": 0.02},
+                completed_at=now,
+            )
+        )
+        session.flush()
+        session.add(
+            Event(
+                id=uuid4(),
+                task_id=task_id,
+                type="update_thread_requested",
+                payload={
+                    "team_id": str(host_database.team_id),
+                    "thread_id": str(thread_id),
+                    "signal_id": str(signal_id),
+                    "proposals": [],
+                },
+                created_at=now,
+            )
+        )
+        for index, chunk_text in enumerate(chunks):
+            session.add(
+                KnowledgeChunk(
+                    id=uuid4(),
+                    signal_id=signal_id,
+                    chunk_index=index,
+                    chunk_text=chunk_text,
+                    chunk_hash=text_hash(chunk_text),
+                    source_snapshot_ref=snapshot_ref,
+                    source_content_hash=snapshot_hash,
+                    chunking_version=CHUNKING_VERSION,
+                    embedding=list(vectors[index]),
+                    embedding_provider=provider.space.provider,
+                    embedding_model=provider.space.model,
+                    embedding_revision=provider.space.revision,
+                    embedding_configuration=provider.space.configuration,
+                    embedding_dimensions=provider.space.dimensions,
+                    embedding_space_key=provider.space.key,
+                )
+            )
+
+    knowledge_retriever = HybridKnowledgeRetriever(
+        host_database.runtime_sessions,
+        host_database.snapshot_store,
+        provider,
+    )
+    synthesis_retriever = GroundedSynthesisRetriever(
+        host_database.runtime_sessions,
+        host_database.snapshot_store,
+        knowledge_retriever,
+    )
+    host = _host(host_database, retriever=synthesis_retriever)
+    monkeypatch.setattr(
+        WatchHost,
+        "from_config",
+        classmethod(lambda _cls, _config: host),
+    )
+    monkeypatch.setenv("WATCH_RUNTIME_DATABASE_URL", host_database.runtime_url)
+    monkeypatch.setenv("WATCH_SNAPSHOT_DIR", str(host_database.snapshot_dir))
+
+    common_args = [
+        "query-thread",
+        "--team-id",
+        str(host_database.team_id),
+        "--thread-id",
+        str(thread_id),
+        "--query",
+        "queryanchor",
+        "--focus-signal-id",
+        str(signal_id),
+    ]
+    success = main(common_args)
+    success_output = capsys.readouterr().out
+    assert success == 0
+    success_payload = json.loads(success_output)
+    assert success_payload["result"]["retrieval_manifest"]["retrieved_signal_ids"] == [
+        str(signal_id)
+    ]
+
+    opted_out = main(common_args + ["--no-reviewed-update-threads"])
+    opted_out_output = capsys.readouterr().out
+    assert opted_out != 0
+    assert "focus_signal_unauthorized" in opted_out_output
+
+    unauthorized = main(
+        common_args[:-2] + ["--focus-signal-id", str(uuid4())]
+    )
+    unauthorized_output = capsys.readouterr().out
+    assert unauthorized != 0
+    assert "focus_signal_unauthorized" in unauthorized_output
