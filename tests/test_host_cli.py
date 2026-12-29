@@ -28,12 +28,6 @@ from core.generation_cost import (
     AuthorizedUpdateThreadRateCard,
     TaskGenerationCostService,
 )
-from core.knowledge_index import (
-    CHUNKING_VERSION,
-    HybridKnowledgeRetriever,
-    chunk_source_text,
-    text_hash,
-)
 from core.host_cli import (
     HostConfig,
     HostConfigError,
@@ -41,6 +35,12 @@ from core.host_cli import (
     HostRuntimeSession,
     WatchHost,
     main,
+)
+from core.knowledge_index import (
+    CHUNKING_VERSION,
+    HybridKnowledgeRetriever,
+    chunk_source_text,
+    text_hash,
 )
 from core.models import (
     ConfidenceChange,
