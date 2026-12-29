@@ -1298,7 +1298,9 @@ def _build_parser() -> argparse.ArgumentParser:
     query.add_argument("--max-total-excerpt-chars", type=int, default=12_000)
     query.add_argument("--max-chars-per-signal", type=int, default=2_500)
     query.add_argument("--no-matched-dispositions", action="store_true")
-    query.add_argument("--no-reviewed-update-threads", action="store_true", default=False)
+    query.add_argument(
+        "--no-reviewed-update-threads", action="store_true", default=False
+    )
     query.add_argument("--focus-signal-id", action="append", default=None)
     query.add_argument("--expected-signal-id", action="append", default=None)
     return parser

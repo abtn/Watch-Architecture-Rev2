@@ -1341,7 +1341,7 @@ def _add_reviewed_update_event(
     return task
 
 
-def test_reviewed_update_thread_authorization_requires_done_matching_task_and_can_opt_out(
+def test_reviewed_update_thread_authorization_and_opt_out(
     session_factory: sessionmaker[Session],
     snapshot_store: SnapshotStore,
 ) -> None:
@@ -1508,7 +1508,10 @@ def test_focus_signal_ids_pin_low_ranked_signals_and_recover_missing_initial_pas
     assert packet.retrieval_manifest.focus_signal_ids == focus
     for excerpt in packet.retrieved_signal_excerpts:
         full_text = snapshot_store.read(excerpt.snapshot_ref).decode("utf-8")
-        assert full_text[excerpt.excerpt_start:excerpt.excerpt_end] == excerpt.excerpt_text
+        assert (
+            full_text[excerpt.excerpt_start:excerpt.excerpt_end]
+            == excerpt.excerpt_text
+        )
     assert calls == 2
 
 
@@ -1566,8 +1569,14 @@ def test_not_indexed_focused_signal_remains_omitted(
         query=_QUERY,
         focus_signal_ids=(signal.id,),
     )
-    omitted = {value.signal_id: value.reason for value in packet.retrieval_manifest.omitted_signals}
+    omitted = {
+        value.signal_id: value.reason
+        for value in packet.retrieval_manifest.omitted_signals
+    }
     assert omitted[signal.id] == "not_indexed"
     assert packet.retrieval_manifest.retrieved_signal_ids == ()
     assert packet.retrieval_manifest.authorized_signal_ids == (signal.id,)
-    assert set(packet.retrieval_manifest.retrieved_signal_ids) | set(omitted) == set(packet.retrieval_manifest.authorized_signal_ids)
+    assert (
+        set(packet.retrieval_manifest.retrieved_signal_ids) | set(omitted)
+        == set(packet.retrieval_manifest.authorized_signal_ids)
+    )

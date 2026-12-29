@@ -1440,7 +1440,10 @@ def test_main_cli_exit_codes_query_thread_and_secret_scrubbing(
     query_output = capsys.readouterr().out
     assert query_code == 0
     assert '"retrieval_audit"' in query_output
-    assert host._synthesis_retriever.received_budget.include_reviewed_update_threads is False
+    assert (
+        host._synthesis_retriever.received_budget.include_reviewed_update_threads
+        is False
+    )
     assert host._synthesis_retriever.received_focus_signal_ids == (signal_id,)
     assert database_password not in query_output
     assert api_key not in query_output

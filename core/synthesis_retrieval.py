@@ -26,9 +26,8 @@ from core.knowledge_index import (
     normalize_source_text,
 )
 from core.models import (
-    Event,
-    Task,
     ConfidenceChange,
+    Event,
     EvidenceLink,
     Hypothesis,
     KnowledgeChunk,
@@ -92,9 +91,13 @@ class SynthesisRetrievalBudget:
         _require_bounded_int("max_chunks_per_signal", self.max_chunks_per_signal, 1, 12)
         _require_bounded_int("max_evidence_links", self.max_evidence_links, 1, 256)
         if type(self.include_matched_dispositions) is not bool:
-            raise SynthesisRetrievalError("budget_include_matched_dispositions_invalid")
+            raise SynthesisRetrievalError(
+                "budget_include_matched_dispositions_invalid"
+            )
         if type(self.include_reviewed_update_threads) is not bool:
-            raise SynthesisRetrievalError("budget_include_reviewed_update_threads_invalid")
+            raise SynthesisRetrievalError(
+                "budget_include_reviewed_update_threads_invalid"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -929,7 +932,9 @@ class GroundedSynthesisRetriever:
                 ]
                 if missing_focus_ids:
                     try:
-                        focused_passages = self._knowledge_retriever.retrieve_domain_passages_for_signals(
+                        focused_passages = (
+                            self._knowledge_retriever.retrieve_domain_passages_for_signals
+                        )(
                             team_id,
                             normalized_query,
                             signal_ids=missing_focus_ids,
@@ -956,7 +961,9 @@ class GroundedSynthesisRetriever:
                             passage
                         )
 
-                ranked_by_id: dict[UUID, tuple[float, UUID, RetrievedPassage | None]] = {}
+                ranked_by_id: dict[
+                    UUID, tuple[float, UUID, RetrievedPassage | None]
+                ] = {}
                 for signal_id, signal_passages in passages_by_signal.items():
                     top_passage = min(
                         signal_passages,
@@ -1032,7 +1039,9 @@ class GroundedSynthesisRetriever:
                         excerpt_end = len(excerpt)
                         truncated = len(signal_full_text) > excerpt_limit
                     else:
-                        excerpt, excerpt_start, excerpt_end, truncated = _excerpt_window(
+                        excerpt, excerpt_start, excerpt_end, truncated = (
+                            _excerpt_window
+                        )(
                             raw_bytes,
                             signal_full_text,
                             top_passage.text,
