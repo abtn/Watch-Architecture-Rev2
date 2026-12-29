@@ -40,7 +40,7 @@ from core.synthesis_retrieval import (
     SynthesisRetrievalBudget,
     evaluate_retrieval_audit,
 )
-from core.task_runtime import TaskRuntime
+from core.task_runtime import TaskNotFinalizable, TaskRuntime
 from core.update_thread_context import UpdateThreadContextAssembler
 from core.update_thread_worker import (
     RETRYABLE_MODEL_OUTPUT_CATEGORIES,
@@ -1215,6 +1215,10 @@ def _exception_reason(error: Exception) -> str:
         return reason
     if isinstance(error, HostConfigError):
         return error.reason
+    if isinstance(error, TaskNotFinalizable):
+        reason = str(error)
+        if _REASON_TOKEN.fullmatch(reason):
+            return reason
     return "host_operation_failed"
 
 
@@ -1332,6 +1336,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     exit_code = 2
                 elif record.action in {"task_not_found", "unsupported_task_type"}:
                     exit_code = 1
+                elif (
+                    record.final_status == "running"
+                    or any(
+                        attempt.outcome == "error"
+                        for attempt in record.attempt_history
+                    )
+                ):
+                    exit_code = 1
                 else:
                     exit_code = 0
             elif args.command == "run-pending":
@@ -1345,7 +1357,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ),
                 )
                 result = {"ok": True, "result": report.to_dict()}
-                exit_code = 2 if report.failed_count > 0 else 0
+                if report.failed_count > 0:
+                    exit_code = 2
+                elif any(
+                    record.action == "executed"
+                    and (
+                        record.final_status == "running"
+                        or any(
+                            attempt.outcome == "error"
+                            for attempt in record.attempt_history
+                        )
+                    )
+                    for record in report.results
+                ):
+                    exit_code = 1
+                else:
+                    exit_code = 0
             else:
                 expected_ids = (
                     tuple(UUID(value) for value in args.expected_signal_id)
