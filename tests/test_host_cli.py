@@ -24,15 +24,15 @@ from sqlalchemy.orm import Session, sessionmaker
 import core.host_cli as host_cli
 from core.embeddings import EmbeddingBatch, EmbeddingSpace
 from core.generation import GenerationCostQuote, GenerationResult, GenerationUsage
+from core.generation_cost import (
+    AuthorizedUpdateThreadRateCard,
+    TaskGenerationCostService,
+)
 from core.knowledge_index import (
     CHUNKING_VERSION,
     HybridKnowledgeRetriever,
     chunk_source_text,
     text_hash,
-)
-from core.generation_cost import (
-    AuthorizedUpdateThreadRateCard,
-    TaskGenerationCostService,
 )
 from core.host_cli import (
     HostConfig,
