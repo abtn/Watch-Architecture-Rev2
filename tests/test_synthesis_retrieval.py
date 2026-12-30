@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -884,6 +885,9 @@ def test_omission_reasons_partition_and_centered_char_budget(
             content="Outside the current policy queryanchor source.",
         )
         _add_matched_disposition(session, graph=graph, signal=unauthorized)
+        # Evidence verification reads this snapshot before policy authorization;
+        # the catalog must not expose its text metadata afterward.
+        _add_evidence_link(session, graph=graph, signal=unauthorized)
 
     service = _retriever(session_factory, snapshot_store, provider)
     packet = service.retrieve(
@@ -901,6 +905,15 @@ def test_omission_reasons_partition_and_centered_char_budget(
     omitted = {value.signal_id: value.reason for value in manifest.omitted_signals}
     assert omitted[unauthorized.id] == "policy_unauthorized"
     assert omitted[not_indexed.id] == "not_indexed"
+    catalog_by_id = {
+        value.signal_id: value for value in packet.authorized_signal_catalog
+    }
+    assert catalog_by_id[unauthorized.id].snapshot_header == ""
+    assert catalog_by_id[unauthorized.id].full_text_chars == 0
+    assert catalog_by_id[unauthorized.id].omission_reason == "policy_unauthorized"
+    assert catalog_by_id[not_indexed.id].snapshot_header == ""
+    assert catalog_by_id[not_indexed.id].full_text_chars == 0
+    assert catalog_by_id[not_indexed.id].omission_reason == "not_indexed"
     assert sum(1 for value in packet.retrieved_signal_excerpts) == 2
     assert sum(
         1
@@ -1620,3 +1633,159 @@ def test_not_indexed_focused_signal_remains_omitted(
         set(packet.retrieval_manifest.retrieved_signal_ids) | set(omitted)
         == set(packet.retrieval_manifest.authorized_signal_ids)
     )
+
+
+
+def test_authorized_signal_catalog_is_complete_sorted_and_independent_of_excerpt_budget(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    standard_url = "https://synthesis.example/catalog/standard"
+    reviewed_url = "https://synthesis.example/catalog/reviewed"
+    standard_content = (
+        "Standard source header queryanchor.\n"
+        "The source body contains supporting detail."
+    )
+    reviewed_content = (
+        f"[M9 | 2022-08-24 | {reviewed_url}]\n"
+        "Title: Reviewed catalog source\n\n"
+        "Reviewed body contains queryanchor and supporting detail."
+    )
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session,
+            allowed_sources=[
+                (standard_url, "test_feed"),
+                (reviewed_url, "test_feed"),
+            ],
+        )
+        standard_signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=standard_url,
+            content=standard_content,
+        )
+        _add_evidence_link(
+            session, graph=graph, signal=standard_signal
+        )
+        reviewed_signal = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=reviewed_url,
+            content=reviewed_content,
+        )
+        _add_reviewed_update_event(
+            session,
+            team_id=graph.team_id,
+            thread_id=graph.thread_id,
+            signal_id=reviewed_signal.id,
+        )
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(max_signals=1),
+    )
+
+    expected_ids = tuple(sorted((standard_signal.id, reviewed_signal.id), key=str))
+    assert tuple(
+        entry.signal_id for entry in packet.authorized_signal_catalog
+    ) == expected_ids
+    assert len(packet.authorized_signal_catalog) == 2
+    assert len(packet.retrieved_signal_excerpts) == 1
+    assert len(packet.retrieved_signal_excerpts) <= 1
+
+    retrieved_ids = set(packet.retrieval_manifest.retrieved_signal_ids)
+    omitted_reasons = {
+        entry.signal_id: entry.reason
+        for entry in packet.retrieval_manifest.omitted_signals
+    }
+    catalog_by_id = {
+        entry.signal_id: entry for entry in packet.authorized_signal_catalog
+    }
+    expected_metadata = {
+        standard_signal.id: (
+            standard_url,
+            standard_content,
+            "evidence_link",
+            "Standard source header queryanchor.",
+        ),
+        reviewed_signal.id: (
+            reviewed_url,
+            reviewed_content,
+            "reviewed_update_thread",
+            f"[M9 | 2022-08-24 | {reviewed_url}] | Title: Reviewed catalog source",
+        ),
+    }
+    for signal_id, signal in (
+        (standard_signal.id, standard_signal),
+        (reviewed_signal.id, reviewed_signal),
+    ):
+        entry = catalog_by_id[signal_id]
+        origin_url, full_text, authorization_source, header = expected_metadata[
+            signal_id
+        ]
+        assert entry.origin_url == origin_url == signal.origin_url
+        assert entry.source_type == signal.source_type == "test_feed"
+        assert entry.fetched_at == signal.fetched_at
+        assert entry.content_hash == signal.content_hash
+        assert entry.authorization_source == authorization_source
+        assert entry.full_text_chars == len(full_text)
+        assert entry.snapshot_header == header
+        assert entry.retrieved is (signal_id in retrieved_ids)
+        assert entry.omission_reason == (
+            None if signal_id in retrieved_ids else omitted_reasons[signal_id]
+        )
+
+    serialized_catalog = packet.to_dict()["authorized_signal_catalog"]
+    assert serialized_catalog == [
+        entry.to_dict() for entry in packet.authorized_signal_catalog
+    ]
+
+    manifest = packet.retrieval_manifest
+    manifest_basis = {
+        "authorized_signal_ids": [
+            str(value) for value in manifest.authorized_signal_ids
+        ],
+        "retrieved_signal_ids": [
+            str(value) for value in manifest.retrieved_signal_ids
+        ],
+        "omitted_signals": [
+            value.to_dict() for value in manifest.omitted_signals
+        ],
+        "total_excerpt_chars": manifest.total_excerpt_chars,
+        "max_signals": manifest.max_signals,
+        "max_total_excerpt_chars": manifest.max_total_excerpt_chars,
+        "max_chars_per_signal": manifest.max_chars_per_signal,
+        "embedding_space_key": manifest.embedding_space_key,
+        "team_id": str(packet.team_id),
+        "thread_id": str(packet.thread_id),
+        "team_world_memory_revision": packet.team_world_memory_revision,
+        "query": packet.query,
+        "excerpt_pins": [
+            {
+                "signal_id": str(value.signal_id),
+                "content_hash": value.content_hash,
+                "excerpt_start": value.excerpt_start,
+                "excerpt_end": value.excerpt_end,
+            }
+            for value in packet.retrieved_signal_excerpts
+        ],
+    }
+    canonical = json.dumps(
+        manifest_basis,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    expected_manifest_sha256 = "sha256:" + hashlib.sha256(
+        canonical.encode("utf-8")
+    ).hexdigest()
+    assert manifest.manifest_sha256 == expected_manifest_sha256
