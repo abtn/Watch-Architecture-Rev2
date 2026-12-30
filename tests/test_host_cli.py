@@ -432,7 +432,9 @@ class _FakeUpdateThreadWorker:
             attempt = task.attempt_count
             task.status = "running"
             now = datetime.now(timezone.utc)
-            if behavior in {"transient", "budget"} and run_number == 1:
+            if (
+                behavior in {"transient", "budget"} and run_number == 1
+            ) or (behavior == "transient_twice" and run_number <= 2):
                 payload = {
                     "from_status": "running",
                     "to_status": "pending",
@@ -1925,3 +1927,164 @@ def test_query_thread_cli_focus_and_reviewed_opt_out_use_real_watch_runtime(
     unauthorized_output = capsys.readouterr().out
     assert unauthorized != 0
     assert "focus_signal_unauthorized" in unauthorized_output
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, float("nan"), float("inf"), float("-inf"), 0.99, 8.01],
+)
+def test_host_retry_policy_rejects_invalid_backoff_factor(value: object) -> None:
+    with pytest.raises(HostConfigError) as caught:
+        HostRetryPolicy(retry_backoff_factor=value)  # type: ignore[arg-type]
+    assert caught.value.reason == "retry_policy_backoff_factor_invalid"
+
+
+@pytest.mark.parametrize(
+    "max_delay",
+    [True, float("nan"), float("inf"), -0.01, 4.99, 120.01],
+)
+def test_host_retry_policy_rejects_invalid_max_retry_delay(max_delay: object) -> None:
+    with pytest.raises(HostConfigError) as caught:
+        HostRetryPolicy(
+            retry_delay_seconds=5.0,
+            max_retry_delay_seconds=max_delay,  # type: ignore[arg-type]
+        )
+    assert caught.value.reason == "retry_policy_max_delay_invalid"
+
+
+def test_host_retry_policy_coerces_backoff_fields_to_float() -> None:
+    policy = HostRetryPolicy(
+        retry_delay_seconds=3,
+        retry_backoff_factor=3,
+        max_retry_delay_seconds=12,
+    )
+    assert policy.retry_delay_seconds == 3.0
+    assert policy.retry_backoff_factor == 3.0
+    assert policy.max_retry_delay_seconds == 12.0
+    assert type(policy.retry_backoff_factor) is float
+    assert type(policy.max_retry_delay_seconds) is float
+
+
+def test_run_task_applies_capped_exponential_retry_backoff_and_keeps_failures(
+    host_database: _HostDatabase,
+) -> None:
+    task_id = _new_task(host_database)
+    worker = _FakeUpdateThreadWorker(
+        host_database.admin_sessions, {task_id: "transient_twice"}
+    )
+    sleep_calls: list[float] = []
+    host = _host(host_database, worker=worker, sleep_fn=sleep_calls.append)
+
+    result = host.run_task(
+        task_id,
+        retry_policy=HostRetryPolicy(
+            max_retries_per_task=2,
+            retry_delay_seconds=5.0,
+            retry_backoff_factor=3.0,
+            max_retry_delay_seconds=12.0,
+        ),
+    )
+
+    assert sleep_calls == [5.0, 12.0]
+    assert result.action == "executed"
+    assert result.final_status == "done"
+    assert result.attempts_run == 3
+    assert [entry.attempt_number for entry in result.attempt_history] == [1, 2, 3]
+    assert [entry.outcome for entry in result.attempt_history] == [
+        "pending_retry_scheduled",
+        "pending_retry_scheduled",
+        "done",
+    ]
+    assert [entry.failure_reason for entry in result.attempt_history] == [
+        _RETRY_REASON,
+        _RETRY_REASON,
+        None,
+    ]
+    assert [entry.retryable for entry in result.attempt_history] == [True, True, False]
+    assert worker.runs[task_id] == 3
+    assert worker.provider_calls[task_id] == 3
+    failures = [
+        event
+        for event in _task_events(host_database, task_id)
+        if event["type"] == "task_attempt_failed"
+    ]
+    assert [event["payload"]["attempt_count"] for event in failures] == [1, 2]
+    assert [event["payload"]["failure_reason"] for event in failures] == [
+        _RETRY_REASON,
+        _RETRY_REASON,
+    ]
+
+
+def test_retry_backoff_cli_flags_parse_and_wire_for_run_task_and_run_pending(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    task_id = uuid4()
+    retry_flags = ["--retry-backoff", "2.5", "--max-retry-delay", "8.0"]
+    parsed_task = host_cli._build_parser().parse_args(
+        ["run-task", "--task-id", str(task_id), *retry_flags]
+    )
+    parsed_pending = host_cli._build_parser().parse_args(
+        ["run-pending", *retry_flags]
+    )
+    assert parsed_task.retry_backoff == parsed_pending.retry_backoff == 2.5
+    assert parsed_task.max_retry_delay == parsed_pending.max_retry_delay == 8.0
+
+    captured_policies: list[HostRetryPolicy] = []
+
+    def fake_run_task(task_uuid: UUID, *, retry_policy: HostRetryPolicy):
+        captured_policies.append(retry_policy)
+        return host_cli.TaskExecutionRecord(
+            task_id=task_uuid,
+            task_type="update_thread",
+            action="executed",
+            initial_status="pending",
+            final_status="done",
+            attempts_run=1,
+            attempt_history=(),
+        )
+
+    def fake_run_pending(
+        *,
+        max_tasks: int,
+        task_types: Sequence[str] | None,
+        retry_policy: HostRetryPolicy,
+    ):
+        captured_policies.append(retry_policy)
+        return host_cli.RunPendingReport(
+            scanned_count=0,
+            executed_count=0,
+            done_count=0,
+            pending_count=0,
+            failed_count=0,
+            skipped_count=0,
+            max_tasks=max_tasks,
+            results=(),
+        )
+
+    fake_host = SimpleNamespace(
+        run_task=fake_run_task,
+        run_pending=fake_run_pending,
+        close=lambda: None,
+    )
+    monkeypatch.setattr(
+        WatchHost,
+        "from_config",
+        classmethod(lambda _cls, _config: fake_host),
+    )
+    monkeypatch.setenv(
+        "WATCH_RUNTIME_DATABASE_URL",
+        "postgresql://watch_runtime@localhost:5432/watch",
+    )
+    monkeypatch.setenv("WATCH_SNAPSHOT_DIR", str(tmp_path))
+
+    assert main(["run-task", "--task-id", str(task_id), *retry_flags]) == 0
+    capsys.readouterr()
+    assert main(["run-pending", *retry_flags]) == 0
+    capsys.readouterr()
+
+    assert len(captured_policies) == 2
+    for policy in captured_policies:
+        assert policy.retry_backoff_factor == 2.5
+        assert policy.max_retry_delay_seconds == 8.0

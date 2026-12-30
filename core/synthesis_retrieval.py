@@ -252,6 +252,34 @@ class OmittedSignalRecord:
 
 
 @dataclass(frozen=True)
+class AuthorizedSignalCatalogEntry:
+    signal_id: UUID
+    origin_url: str
+    source_type: str
+    fetched_at: datetime
+    content_hash: str
+    authorization_source: AuthorizationSource
+    full_text_chars: int
+    snapshot_header: str
+    retrieved: bool
+    omission_reason: OmissionReason | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "signal_id": str(self.signal_id),
+            "origin_url": self.origin_url,
+            "source_type": self.source_type,
+            "fetched_at": self.fetched_at.isoformat(),
+            "content_hash": self.content_hash,
+            "authorization_source": self.authorization_source,
+            "full_text_chars": self.full_text_chars,
+            "snapshot_header": self.snapshot_header,
+            "retrieved": self.retrieved,
+            "omission_reason": self.omission_reason,
+        }
+
+
+@dataclass(frozen=True)
 class SynthesisRetrievalManifest:
     authorized_signal_ids: tuple[UUID, ...]
     retrieved_signal_ids: tuple[UUID, ...]
@@ -295,6 +323,7 @@ class GroundedSynthesisPacket:
     confidence_changes: tuple[SynthesisConfidenceChange, ...]
     retrieved_signal_excerpts: tuple[RetrievedSignalExcerpt, ...]
     retrieval_manifest: SynthesisRetrievalManifest
+    authorized_signal_catalog: tuple[AuthorizedSignalCatalogEntry, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -312,6 +341,9 @@ class GroundedSynthesisPacket:
             ],
             "retrieved_signal_excerpts": [
                 value.to_dict() for value in self.retrieved_signal_excerpts
+            ],
+            "authorized_signal_catalog": [
+                value.to_dict() for value in self.authorized_signal_catalog
             ],
             "retrieval_manifest": self.retrieval_manifest.to_dict(),
         }
@@ -377,6 +409,16 @@ def _strict_snapshot_text(
         return raw, raw.decode("utf-8")
     except UnicodeDecodeError as error:
         raise SynthesisRetrievalError("signal_snapshot_not_utf8") from error
+
+
+def _extract_snapshot_header(full_text: str, *, max_chars: int = 240) -> str:
+    lines = [line.strip() for line in full_text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    header = lines[0]
+    if len(lines) > 1 and lines[1].lower().startswith("title:"):
+        header = f"{header} | {lines[1]}"
+    return " ".join(header.split())[:max_chars]
 
 
 def _plain_text_raw_index_map(full_text: str) -> list[int]:
@@ -1127,6 +1169,42 @@ class GroundedSynthesisRetriever:
                 ):
                     raise SynthesisRetrievalError("authorized_signal_partition_invalid")
 
+                indexed_signal_ids = set(indexed_ids)
+                catalog_entries: list[AuthorizedSignalCatalogEntry] = []
+                for signal_id in authorized_signal_ids:
+                    signal = signal_rows[signal_id]
+                    catalog_text = (
+                        verified_signal_text[signal_id]
+                        if signal_id in indexed_signal_ids
+                        and signal_id in verified_signal_text
+                        else None
+                    )
+                    catalog_entries.append(
+                        AuthorizedSignalCatalogEntry(
+                            signal_id=signal_id,
+                            origin_url=signal.origin_url,
+                            source_type=signal.source_type,
+                            fetched_at=signal.fetched_at,
+                            content_hash=signal.content_hash,
+                            authorization_source=authorization_sources[signal_id],
+                            full_text_chars=(
+                                len(catalog_text) if catalog_text is not None else 0
+                            ),
+                            snapshot_header=(
+                                _extract_snapshot_header(catalog_text)
+                                if catalog_text is not None
+                                else ""
+                            ),
+                            retrieved=signal_id in retrieved_set,
+                            omission_reason=(
+                                None
+                                if signal_id in retrieved_set
+                                else omitted_by_id[signal_id].reason
+                            ),
+                        )
+                    )
+                authorized_signal_catalog = tuple(catalog_entries)
+
                 manifest_basis: dict[str, Any] = {
                     "authorized_signal_ids": [
                         str(value) for value in authorized_signal_ids
@@ -1187,6 +1265,7 @@ class GroundedSynthesisRetriever:
                     confidence_changes=confidence_changes,
                     retrieved_signal_excerpts=tuple(retrieved_excerpts),
                     retrieval_manifest=manifest,
+                    authorized_signal_catalog=authorized_signal_catalog,
                 )
 
 

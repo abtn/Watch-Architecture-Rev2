@@ -90,6 +90,8 @@ class HostRetryPolicy:
         DEFAULT_RETRYABLE_UPDATE_THREAD_REASONS
     )
     retry_invalid_model_output: bool = False
+    retry_backoff_factor: float = 1.0
+    max_retry_delay_seconds: float = 30.0
 
     def __post_init__(self) -> None:
         if type(self.retry_invalid_model_output) is not bool:
@@ -107,6 +109,30 @@ class HostRetryPolicy:
             or not 0.0 <= delay <= 30.0
         ):
             raise HostConfigError("retry_policy_delay_invalid")
+        factor = self.retry_backoff_factor
+        if isinstance(factor, bool) or not isinstance(factor, (int, float)):
+            raise HostConfigError("retry_policy_backoff_factor_invalid")
+        try:
+            factor_value = float(factor)
+        except (TypeError, ValueError, OverflowError):
+            raise HostConfigError("retry_policy_backoff_factor_invalid") from None
+        if not math.isfinite(factor_value) or not 1.0 <= factor_value <= 8.0:
+            raise HostConfigError("retry_policy_backoff_factor_invalid")
+
+        max_delay = self.max_retry_delay_seconds
+        if isinstance(max_delay, bool) or not isinstance(max_delay, (int, float)):
+            raise HostConfigError("retry_policy_max_delay_invalid")
+        try:
+            max_delay_value = float(max_delay)
+        except (TypeError, ValueError, OverflowError):
+            raise HostConfigError("retry_policy_max_delay_invalid") from None
+        if (
+            not math.isfinite(max_delay_value)
+            or not 0.0 <= max_delay_value <= 120.0
+            or max_delay_value < float(delay)
+        ):
+            raise HostConfigError("retry_policy_max_delay_invalid")
+
         reasons = self.retryable_update_thread_reasons
         if (
             not isinstance(reasons, frozenset)
@@ -118,6 +144,8 @@ class HostRetryPolicy:
         ):
             raise HostConfigError("retry_policy_reasons_invalid")
         object.__setattr__(self, "retry_delay_seconds", float(delay))
+        object.__setattr__(self, "retry_backoff_factor", factor_value)
+        object.__setattr__(self, "max_retry_delay_seconds", max_delay_value)
 
 
 @dataclass(frozen=True)
@@ -805,8 +833,13 @@ class WatchHost:
 
             if not can_retry:
                 break
-            if policy.retry_delay_seconds > 0:
-                self._sleep_fn(policy.retry_delay_seconds)
+            delay = min(
+                policy.max_retry_delay_seconds,
+                policy.retry_delay_seconds
+                * (policy.retry_backoff_factor ** (attempts_run - 1)),
+            )
+            if delay > 0:
+                self._sleep_fn(delay)
 
         return TaskExecutionRecord(
             task_id=task_id,
@@ -1279,6 +1312,8 @@ def _build_parser() -> argparse.ArgumentParser:
     run_one.add_argument("--task-id", required=True)
     run_one.add_argument("--max-retries", type=int, default=1)
     run_one.add_argument("--retry-delay", type=float, default=0.0)
+    run_one.add_argument("--retry-backoff", type=float, default=1.0)
+    run_one.add_argument("--max-retry-delay", type=float, default=30.0)
     run_one.add_argument("--retry-invalid-output", action="store_true", default=False)
 
     pending = commands.add_parser("run-pending")
@@ -1286,6 +1321,8 @@ def _build_parser() -> argparse.ArgumentParser:
     pending.add_argument("--task-type", action="append", default=None)
     pending.add_argument("--max-retries", type=int, default=1)
     pending.add_argument("--retry-delay", type=float, default=0.0)
+    pending.add_argument("--retry-backoff", type=float, default=1.0)
+    pending.add_argument("--max-retry-delay", type=float, default=30.0)
     pending.add_argument(
         "--retry-invalid-output", action="store_true", default=False
     )
@@ -1335,6 +1372,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         max_retries_per_task=args.max_retries,
                         retry_delay_seconds=args.retry_delay,
                         retry_invalid_model_output=effective_retry_invalid,
+                        retry_backoff_factor=args.retry_backoff,
+                        max_retry_delay_seconds=args.max_retry_delay,
                     ),
                 )
                 result = {"ok": True, "result": record.to_dict()}
@@ -1360,6 +1399,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         max_retries_per_task=args.max_retries,
                         retry_delay_seconds=args.retry_delay,
                         retry_invalid_model_output=effective_retry_invalid,
+                        retry_backoff_factor=args.retry_backoff,
+                        max_retry_delay_seconds=args.max_retry_delay,
                     ),
                 )
                 result = {"ok": True, "result": report.to_dict()}
