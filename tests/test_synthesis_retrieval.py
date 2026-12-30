@@ -1644,12 +1644,12 @@ def test_authorized_signal_catalog_is_complete_sorted_and_independent_of_excerpt
     standard_url = "https://synthesis.example/catalog/standard"
     reviewed_url = "https://synthesis.example/catalog/reviewed"
     standard_content = (
-        "Standard source header queryanchor.\\n"
+        "Standard source header queryanchor.\n"
         "The source body contains supporting detail."
     )
     reviewed_content = (
-        f"[M9 | 2022-08-24 | {reviewed_url}]\\n"
-        "Title: Reviewed catalog source\\n\\n"
+        f"[M9 | 2022-08-24 | {reviewed_url}]\n"
+        "Title: Reviewed catalog source\n\n"
         "Reviewed body contains queryanchor and supporting detail."
     )
     with session_factory.begin() as session:
