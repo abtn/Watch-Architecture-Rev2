@@ -59,7 +59,7 @@ MAX_EVIDENCE_CHARACTERS = 8_000
 MAX_ASSEMBLY_RETRIES = 3
 
 CONTEXT_SCHEMA_VERSION_V2 = "rw3-update-thread-context-v2"
-V2_MAX_HYPOTHESES = 16
+V2_MAX_HYPOTHESES = 32
 V2_MAX_EVIDENCE_LINKS = 32
 V2_MAX_EVIDENCE_CHARACTERS = 16_000
 V2_MAX_CONFIDENCE_CHANGES = 32
@@ -647,14 +647,15 @@ class UpdateThreadContextAssembler:
                             Hypothesis.thread_id == thread.id,
                             Hypothesis.status == "active",
                         )
-                        .order_by(Hypothesis.created_at, Hypothesis.id)
-                        .limit(V2_MAX_HYPOTHESES + 1)
+                        .order_by(
+                            Hypothesis.last_touched_at.desc(),
+                            Hypothesis.created_at.desc(),
+                            Hypothesis.id.desc(),
+                        )
+                        .limit(V2_MAX_HYPOTHESES)
                     )
                 )
-                if len(hypotheses) > V2_MAX_HYPOTHESES:
-                    raise UpdateThreadContextError(
-                        "update_thread_hypothesis_bound_exceeded"
-                    )
+                hypotheses.sort(key=lambda item: (item.created_at, item.id))
                 manifest, document, snapshot_bytes, content_hash = (
                     self._build_v2_context_document(
                         session,
@@ -736,13 +737,13 @@ class UpdateThreadContextAssembler:
                                 Hypothesis.thread_id == thread.id,
                                 Hypothesis.status == "active",
                             )
-                            .order_by(Hypothesis.created_at, Hypothesis.id)
-                            .limit(V2_MAX_HYPOTHESES + 1)
+                            .order_by(
+                                Hypothesis.last_touched_at.desc(),
+                                Hypothesis.created_at.desc(),
+                                Hypothesis.id.desc(),
+                            )
+                            .limit(V2_MAX_HYPOTHESES)
                         )
-                    )
-                if len(candidate_ids) > V2_MAX_HYPOTHESES:
-                    raise UpdateThreadContextError(
-                        "update_thread_hypothesis_bound_exceeded"
                     )
                 locked_by_id = {
                     item.id: item
