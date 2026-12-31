@@ -2187,6 +2187,44 @@ def test_accepted_create_flows_through_v2_projection_retrieval_and_context_v3(
     )
 
 
+def test_injected_historical_review_boundary_is_consistent_across_transactions(
+    experience_env: TeamExperienceEnv,
+) -> None:
+    review_boundary = datetime(2020, 1, 1, 12, 0, tzinfo=timezone.utc)
+    item_id = experience_env.add_accepted_item(
+        committed_at=review_boundary - timedelta(days=30),
+        review_interval_days=30,
+    )
+    provider = FakeEmbeddingProvider()
+    indexer = TeamExperienceIndexer(experience_env.session_factory, provider)
+
+    before_boundary = indexer.index_knowledge_item(
+        item_id, now=review_boundary - timedelta(microseconds=1)
+    )
+    assert before_boundary.outcome == "indexed"
+    with experience_env.session_factory() as session:
+        published_state = session.scalar(
+            select(TeamExperienceIndexState).where(
+                TeamExperienceIndexState.knowledge_item_id == item_id
+            )
+        )
+    assert published_state is not None
+    assert published_state.status == "published"
+
+    at_boundary = indexer.index_knowledge_item(item_id, now=review_boundary)
+    assert at_boundary.outcome == "ineligible"
+    assert at_boundary.chunk_count == 0
+    with experience_env.session_factory() as session:
+        ineligible_state = session.scalar(
+            select(TeamExperienceIndexState).where(
+                TeamExperienceIndexState.knowledge_item_id == item_id
+            )
+        )
+    assert ineligible_state is not None
+    assert ineligible_state.status == "ineligible"
+    assert ineligible_state.chunk_count == 0
+
+
 def test_offset_aware_d7_review_boundary_is_strict(
     experience_env: TeamExperienceEnv,
 ) -> None:
