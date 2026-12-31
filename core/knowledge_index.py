@@ -780,6 +780,9 @@ class TeamExperienceIndexer:
             raise KnowledgeIndexError("review_reference_time_not_timezone_aware")
         reference_time = reference_time.astimezone(timezone.utc)
 
+        def _current_time() -> datetime:
+            return reference_time if now is not None else datetime.now(timezone.utc)
+
         source = self._load_item(knowledge_item_id)
         if source is None:
             return TeamExperienceIndexingResult(
@@ -856,7 +859,7 @@ class TeamExperienceIndexer:
                 status="stale",
                 embedding_space_key=space.key,
                 error_kind=type(error).__name__,
-                now=datetime.now(timezone.utc),
+                now=_current_time(),
             )
             raise
 
@@ -898,7 +901,7 @@ class TeamExperienceIndexer:
                 status="stale",
                 embedding_space_key=space.key,
                 error_kind=type(error).__name__,
-                now=datetime.now(timezone.utc),
+                now=_current_time(),
             )
             raise
 
@@ -918,7 +921,7 @@ class TeamExperienceIndexer:
             ):
                 raise KnowledgeIndexError("knowledge_item_changed_during_indexing")
             if not _review_date_is_eligible(
-                current_item, datetime.now(timezone.utc)
+                current_item, _current_time()
             ):
                 session.execute(
                     delete(TeamExperienceChunk).where(
@@ -932,7 +935,7 @@ class TeamExperienceIndexer:
                     status="ineligible",
                     embedding_space_key=None,
                     chunk_count=0,
-                    now=datetime.now(timezone.utc),
+                    now=_current_time(),
                 )
                 return TeamExperienceIndexingResult(
                     knowledge_item_id, "ineligible", 0, None, item_hash
@@ -962,7 +965,7 @@ class TeamExperienceIndexer:
                 embedding_space_key=batch.space.key,
                 chunk_count=len(rows),
                 error_kind=None,
-                now=datetime.now(timezone.utc),
+                now=_current_time(),
             )
 
         return TeamExperienceIndexingResult(
