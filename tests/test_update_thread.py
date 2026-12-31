@@ -82,6 +82,7 @@ from core.update_thread import (
 )
 from core.update_thread_context import (
     CONTEXT_EVENT_TYPE,
+    V2_MAX_HYPOTHESES,
     AssembledUpdateThreadContext,
     UpdateThreadContextAssembler,
     UpdateThreadContextError,
@@ -646,6 +647,236 @@ def test_context_fails_closed_when_active_hypothesis_bound_is_exceeded(
         UpdateThreadContextAssembler(session_factory, snapshot_store).assemble(
             created.task_id, 1
         )
+
+
+def test_v2_context_gracefully_includes_seventeen_active_hypotheses(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    hypothesis_ids = [UUID(int=2_000_000 + index) for index in range(17)]
+    with session_factory.begin() as session:
+        session.add_all(
+            [
+                Hypothesis(
+                    id=hypothesis_id,
+                    team_id=rw3_fixture.team_id,
+                    thread_id=rw3_fixture.thread_id,
+                    statement=f"V2 hypothesis {index}",
+                    status="active",
+                    confidence="low",
+                    created_at=base + timedelta(minutes=index),
+                    last_touched_at=base + timedelta(minutes=index),
+                )
+                for index, hypothesis_id in enumerate(hypothesis_ids)
+            ]
+        )
+
+    assembler = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    )
+    assembled = assembler.assemble(created.task_id, 1)
+    expected_ids = [str(hypothesis_id) for hypothesis_id in hypothesis_ids]
+    assert len(assembled.document["hypotheses"]) == 17
+    assert [item["id"] for item in assembled.document["hypotheses"]] == expected_ids
+    assert assembled.manifest["hypothesis_ids"] == expected_ids
+    assert assembler.verify_context(assembled).replayed is True
+
+
+def test_v2_context_windows_thirty_five_active_hypotheses_and_replays_exactly(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    hypotheses = [
+        Hypothesis(
+            id=UUID(int=3_000_000 + index),
+            team_id=rw3_fixture.team_id,
+            thread_id=rw3_fixture.thread_id,
+            statement=f"V2 hypothesis {index}",
+            status="active",
+            confidence="low",
+            created_at=base + timedelta(minutes=index),
+            last_touched_at=(
+                base - timedelta(days=1) + timedelta(seconds=index)
+                if index < 3
+                else base + timedelta(minutes=index // 2)
+            ),
+        )
+        for index in range(35)
+    ]
+    excluded_hypothesis = hypotheses[0]
+    excluded_evidence_id = uuid4()
+    excluded_confidence_id = uuid4()
+    evidence_created_at = base + timedelta(days=2)
+    confidence_created_at = evidence_created_at + timedelta(seconds=1)
+    with session_factory.begin() as session:
+        session.add_all(hypotheses)
+        session.flush()
+        session.add(
+            EvidenceLink(
+                id=excluded_evidence_id,
+                team_id=rw3_fixture.team_id,
+                subject_kind="hypothesis",
+                evaluation_id=None,
+                hypothesis_id=excluded_hypothesis.id,
+                originating_task_id=rw3_fixture.source_task_id,
+                source_kind="signal",
+                outcome_id=None,
+                signal_id=rw3_fixture.signal_id,
+                snapshot_ref=rw3_fixture.snapshot_ref,
+                snapshot_hash=rw3_fixture.snapshot_hash,
+                stance="supports",
+                quote_text=None,
+                quote_start=None,
+                quote_end=None,
+                reference_key=f"v2-hypothesis-window:{excluded_evidence_id}",
+                created_at=evidence_created_at,
+            )
+        )
+        session.flush()
+        session.add(
+            ConfidenceChange(
+                id=excluded_confidence_id,
+                team_id=rw3_fixture.team_id,
+                hypothesis_id=excluded_hypothesis.id,
+                from_confidence="low",
+                to_confidence="moderate",
+                cause_kind="evidence",
+                evidence_link_id=excluded_evidence_id,
+                created_by_task_id=rw3_fixture.source_task_id,
+                idempotency_key=f"v2-hypothesis-window:{excluded_confidence_id}",
+                team_revision=0,
+                epoch_id=None,
+                accepted_at=None,
+                transition_ordinal=None,
+                created_at=confidence_created_at,
+            )
+        )
+
+    selected_by_recency = sorted(
+        hypotheses,
+        key=lambda item: (
+            item.last_touched_at,
+            item.created_at,
+            item.id,
+        ),
+        reverse=True,
+    )[:V2_MAX_HYPOTHESES]
+    expected_hypotheses = sorted(
+        selected_by_recency,
+        key=lambda item: (item.created_at, item.id),
+    )
+    expected_ids = [str(item.id) for item in expected_hypotheses]
+    excluded_ids = {str(item.id) for item in hypotheses[:3]}
+
+    assembler = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    )
+    assembled = assembler.assemble(created.task_id, 1)
+    actual_ids = [item["id"] for item in assembled.document["hypotheses"]]
+    assert len(actual_ids) == V2_MAX_HYPOTHESES
+    assert actual_ids == expected_ids
+    assert excluded_ids.isdisjoint(actual_ids)
+    assert assembled.manifest["hypothesis_ids"] == expected_ids
+
+    evidence_documents = assembled.document["evidence_links"]
+    confidence_documents = assembled.document["confidence_changes"]
+    assert str(excluded_evidence_id) not in {
+        item["id"] for item in evidence_documents
+    }
+    assert str(excluded_confidence_id) not in {
+        item["id"] for item in confidence_documents
+    }
+    selected_id_set = set(actual_ids)
+    assert all(
+        item["hypothesis_id"] in selected_id_set for item in evidence_documents
+    )
+    assert all(
+        item["hypothesis_id"] in selected_id_set for item in confidence_documents
+    )
+    assert assembled.manifest["total_evidence_link_count"] == len(evidence_documents)
+    assert assembled.manifest["total_confidence_change_count"] == len(
+        confidence_documents
+    )
+
+    assert assembler.verify_context(assembled).replayed is True
+    with session_factory() as session:
+        task = session.get(Task, created.task_id)
+        assert task is not None
+        verified_in_session = assembler.verify_context_in_session(
+            session, task, assembled
+        )
+        assert verified_in_session.replayed is True
+
+    replayed = assembler.assemble(created.task_id, 1)
+    assert replayed.replayed is True
+    assert replayed.snapshot_ref == assembled.snapshot_ref
+    assert replayed.content_hash == assembled.content_hash
+    assert snapshot_store.read(replayed.snapshot_ref) == snapshot_store.read(
+        assembled.snapshot_ref
+    )
+
+
+def test_v2_context_selects_all_thirty_two_active_and_excludes_non_active_hypotheses(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+    rw3_fixture: Fixture,
+) -> None:
+    _, created = _create_task(session_factory, rw3_fixture)
+    _admit_fixture_task(session_factory, created.task_id)
+    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    statuses = ["active"] * V2_MAX_HYPOTHESES + [
+        "rejected",
+        "superseded",
+        "rejected",
+    ]
+    hypotheses = [
+        Hypothesis(
+            id=UUID(int=4_000_000 + index),
+            team_id=rw3_fixture.team_id,
+            thread_id=rw3_fixture.thread_id,
+            statement=f"Lifecycle hypothesis {index}",
+            status=status,
+            confidence="low",
+            created_at=base + timedelta(minutes=index),
+            last_touched_at=(
+                base + timedelta(days=1, minutes=index)
+                if status != "active"
+                else base + timedelta(minutes=index)
+            ),
+        )
+        for index, status in enumerate(statuses)
+    ]
+    with session_factory.begin() as session:
+        session.add_all(hypotheses)
+
+    expected_ids = [
+        str(item.id)
+        for item in sorted(
+            (item for item in hypotheses if item.status == "active"),
+            key=lambda item: (item.created_at, item.id),
+        )
+    ]
+    assembler = UpdateThreadContextAssembler(
+        session_factory, snapshot_store, context_version="v2"
+    )
+    assembled = assembler.assemble(created.task_id, 1)
+    actual_ids = [item["id"] for item in assembled.document["hypotheses"]]
+    non_active_ids = {
+        str(item.id) for item in hypotheses if item.status != "active"
+    }
+    assert len(actual_ids) == V2_MAX_HYPOTHESES
+    assert actual_ids == expected_ids
+    assert non_active_ids.isdisjoint(actual_ids)
+    assert assembled.manifest["hypothesis_ids"] == expected_ids
+    assert assembler.verify_context(assembled).replayed is True
 
 
 def test_context_fails_closed_when_evidence_character_bound_is_exceeded(
