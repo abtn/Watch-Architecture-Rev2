@@ -740,6 +740,7 @@ def test_v2_context_windows_thirty_five_active_hypotheses_and_replays_exactly(
                 created_at=evidence_created_at,
             )
         )
+        session.flush()
         session.add(
             ConfidenceChange(
                 id=excluded_confidence_id,
