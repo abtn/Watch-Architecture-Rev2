@@ -82,10 +82,10 @@ from core.update_thread import (
 )
 from core.update_thread_context import (
     CONTEXT_EVENT_TYPE,
+    V2_MAX_HYPOTHESES,
     AssembledUpdateThreadContext,
     UpdateThreadContextAssembler,
     UpdateThreadContextError,
-    V2_MAX_HYPOTHESES,
 )
 from core.update_thread_worker import (
     OUTPUT_REJECTED_EVENT_TYPE,
