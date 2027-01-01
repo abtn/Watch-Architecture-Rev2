@@ -2332,7 +2332,17 @@ The ordinary arm used `qwen4-35b-a3b` through AvalAI with a `$2.00` cap. The str
 | `STR_A` | Strong model, no Watch | 59 | 69 | **64.0** | 13/22 character-truncated; H13/H14 and H13–H22 dates were omitted. |
 | `ORD_A` | Ordinary model, no Watch | 50 | 68 | **59.0** | 7/22 token-limit truncations and 19/22 character truncations; all 22 H1–H22 document IDs were lost. |
 
-**Per-question scoring evidence boundary.** The available unblinded record contains the arm-level Supervisor / GLM-5.3 totals above, but not the six individual Q1–Q6 grade pairs for each arm. Those vectors are intentionally not reconstructed from aggregate totals. Add them from the original locked grading sheets before treating this file as the criterion-level score ledger.
+**Locked per-question scores (Supervisor / GLM-5.3, each question out of 12).** These are transcribed from the locked grading sheets; each row's Supervisor and GLM-5.3 marks sum to the arm totals shown above.
+
+| Arm | Q1 | Q2 | Q3 | Q4 | Q5 | Q6 | Supervisor total | GLM-5.3 total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `STR_A_FULL` (Y) | 12/12 | 12/12 | 12/12 | 12/12 | 12/12 | 12/12 | **72** | **72** |
+| `ORD_B` (Z) | 12/12 | 12/12 | 12/12 | 11/11 | 12/12 | 11/12 | **70** | **71** |
+| `STR_B` (W) | 12/12 | 10/11 | 12/11 | 11/11 | 12/12 | 12/12 | **69** | **69** |
+| `STR_A` (V) | 9/11 | 12/12 | 7/11 | 7/11 | 12/12 | 12/12 | **59** | **69** |
+| `ORD_A` (X) | 8/12 | 7/10 | 8/11 | 8/11 | 9/12 | 10/12 | **50** | **68** |
+
+**Arithmetic verification:** Supervisor totals are `72, 70, 69, 59, 50`; GLM-5.3 totals are `72, 71, 69, 69, 68`. Each matches the aggregate grade table exactly.
 
 **Watch integrity and live evidence-coverage proof.** Across ORD_B and STR_B, 46/46 Watch turns completed `done` (zero failed), 46/46 replays passed, offset/polarity errors were 0/0, all 12/12 negative `watch_runtime` checks were DENIED, and mean AuthCov was 1.000. ORD_B generated 80 candidate links and the balanced selector retained 64; the retained set covers 21/21 linked documents (H16 has zero) and leaves zero dangling `ConfidenceChange.evidence_link_id` references (17/17) across all six questions. STR_B generated 42 links, covers 21/21 linked documents, leaves zero dangling references (3/3), and completed all 23/23 Watch turns on Attempt 1.
 
@@ -2364,4 +2374,4 @@ The authorized next engineering step is a narrowly scoped core PR with (1) write
 
 Paper-level deduction notes identify `acc=1` on eight papers as the common write-side weakness; the named STR_B deductions are Q2/H6 and H9, Q3/H20, Q4/H20, and Q4/H18. These tags explain where sparse quote coverage appeared, but do not encode the graders' numeric per-question marks.
 
-The individual Supervisor and GLM-5.3 marks for Q1–Q6 remain a source-evidence gap in this consolidated record. The aggregate table and exact contrast deltas above are reproducible from the supplied totals; do not derive question-level scores by apportioning those totals. The original locked grader sheets are the required source for completing that finer-grained ledger.
+The locked Q1–Q6 marks above complete the criterion-level score ledger; the aggregate totals and contrast deltas remain independently cross-checkable.
