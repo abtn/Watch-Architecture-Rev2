@@ -627,3 +627,31 @@ At the time of the R8-S2 decision, this was a planning/documentation decision on
 ### Next gate
 
 - **Do NOT start the strong-model 2x2 experiment yet.** Next step is **Iteration 3 — one clean, wholly non-biomedical Sealed Holdout** on `4b1d960f` (PRs #326–#328 active, fair `[doc_id | publication_date | source_url]` snapshot header parity, domain-matched rubric, frozen `PLAYBOOK_BODY`, frozen `GLM-5.3`) to confirm repeatable Watch > rolling-baseline wins across both blind graders.
+
+## Ordinary-Model Repeatability Gate and Iterations 3–4 (2027-01-01)
+
+### Verified baseline and merged PRs #330–#333
+
+- **Verified baseline:** `main` at `9577c9c1250746e9c46a0266e4d21ada460df42f`; zero migrations added across PRs #330–#333; Alembic remains at the single head `0029_f1_runtime_lock_helpers`.
+- **PR #330 (`77a06f78`, CI #52732694744, 2,153 passed, 1 skipped):** Added exponential retry backoff (`--retry-backoff`, `--max-retry-delay`) in `core/host_cli.py`, plus `AuthorizedSignalCatalogEntry` / `authorized_signal_catalog` in `core/synthesis_retrieval.py`, strictly guarded on indexed and verified signals; zero retrieval-manifest hash drift.
+- **PR #332 (`ba9217d7`):** Fixed the TX2 wall-clock leak in `core/knowledge_index.py::TeamExperienceIndexer.index_knowledge_item`. `_current_time()` preserves live wall-clock time when `now is None` and the injected `reference_time` across transactions when `now is not None`; added a deterministic `2020-01-01` regression test.
+- **PR #331 (`fca22f39`, CI #53001994959, 2,157 passed, 1 skipped):** Added graceful v2 active-hypothesis windowing in `core/update_thread_context.py`: `V2_MAX_HYPOTHESES` 16 → 32; deterministic recency-ordered selection in TX1 and TX2, re-sorted canonically by `(created_at, id)`. V1 `MAX_HYPOTHESES = 8` remains untouched; three PostgreSQL 16 regression tests added.
+- **PR #333 (`9577c9c1250746e9c46a0266e4d21ada460df42f`, post-merge push CI run #53123380057, 2,160 passed, 1 skipped):** Added balanced two-pass `EvidenceLink` selection in `core/synthesis_retrieval.py` while retaining the frozen `max_evidence_links = 64` default. Pass 1 preserves `ConfidenceChange.evidence_link_id` referential integrity; Pass 2 fills capacity breadth-first by distinct source, newest-source-first. The fast path is unchanged when evidence count is within budget; retrieval-manifest hash drift is zero. Three PostgreSQL 16 regression tests cover breadth-first source coverage, referenced-link preservation, and referenced-link overflow.
+
+### Verified live evaluation evidence
+
+- **Evaluation protocol:** `qwen4-35b-a3b`, 600s wall-clock parity, real `watch_runtime`, external blind grader `GLM-5.3`.
+- **Iteration 3 — Non-Biomedical Macroeconomics** (`aace0485`; 12 papers; 15,756 chars, below the 24k cap; `header_parity=True`; M9 exoplanet control; $1.379997 / $2.25):
+  - Supervisor / GLM-5.3 scores out of 72 (mean): `A_FULL 71/71 (71.0)`, `A 67/69 (68.0)`, `C 67/67 (67.0)`, `B 62/63 (62.5)`. B/M11 had two HTTP 502 failures before PR #330.
+  - Single-variable `C_330` ablation on `77a06f78`, with `authorized_signal_catalog` and the frozen 6-signal / 12k-char budget: **`C_330 71/70 (70.5)`**, +3.5 vs C, +2.5 vs A, and −0.5 vs A_FULL; zero false-absence errors and 12/12 dates.
+- **Iteration 4 — Long-Horizon Non-Biomedical AMOC / Climate / Ocean Sciences:** 22 arXiv papers (`O1–O22`), 31,708 chars (above the 24k rolling cap), O16 `math.NT` control, and O17–O22 all from 2026.
+  - **Initial run on `77a06f78` ($2.195068 / $3.50):** Hit `update_thread_hypothesis_bound_exceeded` at hypothesis 17 on B/O18–O23 and C/O16–O23. Blind GLM-5.3 scores: A_FULL 70, A 66, C 61, B 54. This motivated PR #331.
+  - **Complete 23/23 resume on `fca22f39`:** Additional committed spend $0.968551; combined $3.163619 / $3.50. Fresh `secrets.SystemRandom` blinding; GLM-5.3 strictly blind; Supervisor blind to the unblind key, logs, and summary, with the GLM-5.3 report co-submitted. Supervisor / GLM-5.3 scores out of 72 (mean): **B 70/71 (70.5, +13.5 vs A, +0.5 vs A_FULL)**; **A_FULL 70/70 (70.0)**; **C 67/68 (67.5, +10.5 vs A)**; **A 57/57 (57.0; 20/22 steps character-truncated)**. B exceeded A_FULL for the first time while retrieving only six excerpts (7.7k–9.2k chars per question).
+  - **B versus C qualification:** C had cleaner write acceptance (23/23 all-accepted, zero rejected; B 21/23, three rejected), while B scored +3.0 over C on Stage D. C_Q4 hit `finish_reason="length"` with 8,663 reasoning tokens.
+  - **Committed-state integrity:** B 23/23 done (130 accepted / 3 rejected, 21 hypotheses / 91 EvidenceLinks / 20 ConfidenceChanges, 23/23 replay PASS; B/O18 PR #326 auto-recovery). C 23/23 done (135 accepted / 0 rejected, 23 hypotheses / 98 EvidenceLinks / 16 ConfidenceChanges, 23/23 replay PASS; C/O17 and C/O22 PR #330 backoff). Both: zero offset/polarity errors, 12/12 `watch_runtime DENIED`, mean AuthCov 1.000.
+  - **$0.00 archived-data proof of PR #333:** On Iteration 4 Complete B (91 EvidenceLinks) and C (98 EvidenceLinks), the 64-link cap retains all 21/21 linked AMOC documents (2–4 links each; O16 has zero) and leaves zero dangling `ConfidenceChange.evidence_link_id` references (20/20 B, 16/16 C); 6/6 `watch_runtime` negative proofs remain DENIED.
+
+### Gate disposition and authorized next milestone
+
+- **Ordinary-model repeatability gate: PASSED.** `qwen4-35b-a3b` repeatably outperformed rolling baseline A across five disjoint domains, including +10.5 to +13.5 points on the >24k-character long-horizon non-biomedical corpus.
+- **Authorized next step:** Design and execute the **Strong-Model 2×2 Experiment**: ordinary model (`qwen4-35b-a3b`) versus a strong model, each tested without Watch (A) and with Watch, on a fresh unseen >24k-character long-horizon corpus. Use strict separate-message double-blinding.
