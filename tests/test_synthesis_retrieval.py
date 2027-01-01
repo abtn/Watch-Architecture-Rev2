@@ -215,6 +215,7 @@ def _add_evidence_link(
     quote_text: str | None = None,
     quote_source_text: str | None = None,
     quote_start_override: int | None = None,
+    created_at: datetime | None = None,
 ) -> EvidenceLink:
     if (signal is None) == (outcome is None):
         raise AssertionError("provide exactly one evidence source")
@@ -256,7 +257,9 @@ def _add_evidence_link(
         quote_start=quote_start,
         quote_end=quote_end,
         reference_key=f"synthesis-{uuid4()}",
-        created_at=datetime.now(timezone.utc),
+        created_at=(
+            created_at if created_at is not None else datetime.now(timezone.utc)
+        ),
         team_revision=0,
         epoch_id=None,
         accepted_at=None,
@@ -374,9 +377,12 @@ def test_bounded_evidence_links_cover_sources_breadth_first(
         for source_index, signal in enumerate(signals):
             source_links = []
             for link_index in range(3):
-                link = _add_evidence_link(session, graph=graph, signal=signal)
-                link.created_at = base + timedelta(
-                    minutes=source_index * 10 + link_index
+                link = _add_evidence_link(
+                    session,
+                    graph=graph,
+                    signal=signal,
+                    created_at=base
+                    + timedelta(minutes=source_index * 10 + link_index),
                 )
                 source_links.append(link)
             links_by_signal[signal.id] = source_links
@@ -431,9 +437,12 @@ def test_bounded_evidence_links_preserve_confidence_references(
         for source_index, signal in enumerate(signals):
             source_links = []
             for link_index in range(2):
-                link = _add_evidence_link(session, graph=graph, signal=signal)
-                link.created_at = base + timedelta(
-                    minutes=source_index * 10 + link_index
+                link = _add_evidence_link(
+                    session,
+                    graph=graph,
+                    signal=signal,
+                    created_at=base
+                    + timedelta(minutes=source_index * 10 + link_index),
                 )
                 source_links.append(link)
             links_by_signal[signal.id] = source_links
@@ -495,8 +504,12 @@ def test_bounded_evidence_link_references_overflow_selects_newest_references(
         ]
         referenced_links = []
         for source_index, signal in enumerate(signals):
-            link = _add_evidence_link(session, graph=graph, signal=signal)
-            link.created_at = base + timedelta(minutes=source_index)
+            link = _add_evidence_link(
+                session,
+                graph=graph,
+                signal=signal,
+                created_at=base + timedelta(minutes=source_index),
+            )
             referenced_links.append(link)
             _add_confidence_change(
                 session,
