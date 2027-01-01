@@ -2117,7 +2117,13 @@ def test_header_id_retrieval_boost_is_bounded_and_policy_isolated(
         {signals[6].id, signals[7].id, signals[8].id}
     )
     assert set(broad_range.retrieval_manifest.retrieved_signal_ids).issubset(
-        {signals[1].id, signals[2].id, signals[3].id, signals[4].id, signals[5].id}
+        {
+            signals[1].id,
+            signals[2].id,
+            signals[3].id,
+            signals[4].id,
+            signals[5].id,
+        }
     )
 
     authorization_isolation = service.retrieve(
@@ -2131,7 +2137,10 @@ def test_header_id_retrieval_boost_is_bounded_and_policy_isolated(
         for item in authorization_isolation.retrieval_manifest.omitted_signals
     }
     assert omitted[unauthorized.id] == "policy_unauthorized"
-    assert unauthorized.id not in authorization_isolation.retrieval_manifest.retrieved_signal_ids
+    assert (
+        unauthorized.id
+        not in authorization_isolation.retrieval_manifest.retrieved_signal_ids
+    )
     catalog = {
         item.signal_id: item
         for item in authorization_isolation.authorized_signal_catalog
@@ -2152,8 +2161,8 @@ def test_headerless_snapshots_have_zero_lexical_drift(
         graph = _add_graph(
             session, allowed_sources=[(url, "test_feed") for url in urls]
         )
-        signals = []
-        texts = {}
+        signals: list[Signal] = []
+        texts: dict[UUID, str] = {}
         for index, url in enumerate(urls):
             content = (
                 f"Headerless queryanchor source {index}. "
