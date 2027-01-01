@@ -9182,6 +9182,15 @@ def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules(
     assert "never repeat any field name" in prompt
     assert "never add extra fields" in prompt
     assert '"key_note"' in prompt and '"kind_note"' in prompt
+    assert "Never paraphrase quote_text" in prompt
+    assert "quote_text must be one exact contiguous verbatim sentence or clause" in prompt
+    assert "When reviewing a new Signal with substantive findings" in prompt
+    assert "up to 2-3 concise evidence_link_add quotes" in prompt
+    assert "methodology/evidence class" in prompt
+    assert "primary datasets or instruments named" in prompt
+    assert "main quantitative results with units/uncertainties" in prompt
+    assert "explicit limitations, caveats, or scope conditions" in prompt
+    assert "Skip boilerplate background sentences that carry no findings" in prompt
     assert "Omit snapshot_ref, snapshot_hash, quote_start, and quote_end" in prompt
     assert "existing committed EvidenceLink" in prompt
     assert "A supports link may not lower confidence" in prompt
