@@ -1030,7 +1030,6 @@ class GroundedSynthesisRetriever:
                             session=session,
                             query_embedding=query_vector,
                             query_embedding_space=query_space,
-                            )
                         )
                     except (KnowledgeIndexError, ValueError, RuntimeError) as error:
                         raise SynthesisRetrievalError(
@@ -1064,8 +1063,9 @@ class GroundedSynthesisRetriever:
                 ]
                 if missing_focus_ids:
                     try:
-                        focused_passages = (
-                            self._knowledge_retriever.retrieve_domain_passages_for_signals(
+                        retriever = self._knowledge_retriever
+                        retrieve = retriever.retrieve_domain_passages_for_signals
+                        focused_passages = retrieve(
                             team_id,
                             normalized_query,
                             signal_ids=missing_focus_ids,
