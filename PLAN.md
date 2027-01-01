@@ -655,3 +655,31 @@ At the time of the R8-S2 decision, this was a planning/documentation decision on
 
 - **Ordinary-model repeatability gate: PASSED.** `qwen4-35b-a3b` repeatably outperformed rolling baseline A across five disjoint domains, including +10.5 to +13.5 points on the >24k-character long-horizon non-biomedical corpus.
 - **Authorized next step:** Design and execute the **Strong-Model 2×2 Experiment**: ordinary model (`qwen4-35b-a3b`) versus a strong model, each tested without Watch (A) and with Watch, on a fresh unseen >24k-character long-horizon corpus. Use strict separate-message double-blinding.
+
+## Strong-Model 2x2 Experiment — Hubble Tension H_0 (2027-01-01)
+
+### Verified baseline and setup
+
+- **Verified baseline:** `main` at `c367d53df0e6d0aa8e882ccf17dadf7014697b79` (PRs #326–#334 merged; Alembic single head `0029_f1_runtime_lock_helpers`; post-merge CI #53123380057: `2,160 passed, 1 skipped`).
+- **Corpus (`exp2x2-hubble-tension-22doc-v1`):** wholly non-biomedical Astrophysics / Cosmology, Hubble Tension `H_0`; 22 arXiv papers (`H1–H22`), 36,864 characters (`153.6%` of Condition A's 24,000-character rolling cap); canonical SHA-256 `sha256:a0ddc423ec3b15fd70740c599067e665dcd3bd2d4a5e203ed5d718395e471d21`.
+- **Corpus chronology and controls:** H1–H15 dated Oct–Dec 2024; H16 is the pure-mathematics off-topic control (`2023-12-29`, `arXiv:2312.17519v1`); H17–H22 dated Dec 15–30, 2026. `q6_forbidden_matches=0`; `header_parity=True`.
+- **Models and budgets:** ordinary `qwen4-35b-a3b` via AvalAI (`$2.00` cap); strong `deepseek-v4.1-flash-1214` via Tars (`https://api.tars.chat/v1`), conservative official list ceiling `$0.15/$0.60` per million input/output tokens (Tars 2× discount `$0.075/$0.30`), `$3.00` cap. `claude-haiku-5-5` was eliminated after a 60-second timeout on a 25-token smoke test.
+- **Execution parity:** `600s` wall-clock deadline, `14,336` maximum output tokens, real `watch_runtime`; Watch Core condition B has no playbook and uses frozen `6` signals / `12,000` excerpt characters plus `64` balanced EvidenceLinks.
+
+### Independently double-blinded results
+
+- **Protocol:** separate-message independent blinding with `secrets.SystemRandom`; five arms (`V/W/X/Y/Z`). Design Supervisor and frozen external grader `GLM-5.3` locked their grades independently before unblinding.
+- **Two-grader totals (Supervisor / GLM-5.3; mean out of 72):**
+  - `STR_A_FULL` (strong-model raw oracle): `72 / 72` (mean **`72.0`**).
+  - `ORD_B` (ordinary + Watch): `70 / 71` (mean **`70.5`**; `+11.5` vs `ORD_A`, `+6.5` vs `STR_A`).
+  - `STR_B` (strong + Watch): `69 / 69` (mean **`69.0`**; `+5.0` vs `STR_A`, with Supervisor `+10` and GLM-5.3 tied).
+  - `STR_A` (strong, no Watch): `59 / 69` (mean **`64.0`**; 13/22 character-truncated, with H13/H14 and H13–H22 dates dropped).
+  - `ORD_A` (ordinary, no Watch): `50 / 68` (mean **`59.0`**; 7/22 token-limit and 19/22 character-truncated; all 22 H1–H22 document IDs lost).
+- **Hypothesis verdicts:** Architecture Equalizer (`ORD_B >= STR_A`) **CONFIRMED by both graders**: Supervisor `+11`, GLM-5.3 `+2`; `ORD_B` also exceeded `STR_B` (`70.5` vs `69.0`). Watch Main Effect (`B > A`) was strong for ordinary (`+11.5` mean; Supervisor `+20`, GLM-5.3 `+3`) and positive but grader-split for strong (`+5.0` mean; Supervisor `+10`, GLM-5.3 tie). The strong-model ceiling (`STR_B` vs `STR_A_FULL`) was not met (`69.0` vs `72.0`).
+
+### Integrity, cost, and authorized next gate
+
+- **Committed-state integrity:** 46/46 Watch turns `done` (zero failed), 46/46 replay PASS, zero offset/polarity errors, 12/12 `watch_runtime` negative checks DENIED, mean AuthCov `1.000`.
+- **PR #333 live coverage proof:** `ORD_B` selected 80 links before the 64-link cap and retained 64 balanced links; coverage includes 21/21 linked documents (H16 has zero links) with zero dangling `ConfidenceChange` references (17/17) across all six questions. `STR_B` wrote 42 links, covers 21/21 linked documents, has zero dangling references (3/3), and completed 23/23 turns on Attempt 1.
+- **Combined spend:** `$2.151328 / $5.00` — AvalAI `$1.827767 / $2.00`; Tars `$0.323561 / $3.00` ceiling, approximately `$0.15` at the actual discounted Tars rate.
+- **Authorized next step:** one targeted core PR addressing (1) write-side quote-richness prompt guidance in `core/update_thread_worker.py` (STR_B wrote 42 sparse links / 5 hypotheses versus ORD_B's 80 links / 22 hypotheses), and (2) read-side exact header/document-ID lexical matching in `core/synthesis_retrieval.py` (mean retrieval recall `0.2504`: Q1 `0.125`, Q2 `0.200`, Q3 `0.333`). Follow with a Tars-only `STR_B` ablation on the frozen Hubble corpus, estimated at `$0.15–$0.25`.
