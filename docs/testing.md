@@ -2298,3 +2298,56 @@ The evidence directory contains exactly those three files. Preserve it unchanged
 **Interpreter provenance qualification:** preflight observed host Python 3.12.12. During the `uv` commands, the active `.venv` did not match the project environment; `uv` ignored it and created/used CPython 3.14.7. The test and static checks passed under CPython 3.14.7. This is not Python 3.12.12 runtime-parity evidence.
 
 **Disposition boundary:** this PASS closes the specific C-01 application-session identity and disposable `plans` INSERT grant gap for the frozen one-source path. It does not upgrade the earlier failed 09:28 attempt, establish formal R8 acceptance, authorize R8-ready entry, establish production readiness, or prove retrieval/Context, SignalDisposition/triage, treatment/scoring, cross-origin canonicalization, or all integrated negative/failure/concurrency cross-products. No further C-01 invocation is authorized or needed for this bounded acceptance. The packet remains a frozen pre-execution artifact; its historical authorization wording is not edited because its blob is pinned by the execution record.
+
+## Live Evaluation Record — Iterations 1–4 and Strong-Model 2x2 (PRs #322–#334, 2026-12-29 to 2027-01-01)
+
+This record consolidates the live evaluation evidence carried through the post-R8 hardening sequence. Scores are Supervisor / GLM-5.3, followed by the arithmetic two-grader mean, each total out of 72. The AMR/phage run is a within-biomedical holdout; the later Macro, AMOC, and Hubble runs are wholly non-biomedical.
+
+### Longitudinal cross-domain scoreboard
+
+| Live evaluation | Exact evaluation base SHA | Corpus size | A (Sup/GLM; mean) | B (Sup/GLM; mean) | C (Sup/GLM; mean) | A_FULL (Sup/GLM; mean) | Key integrity / qualification |
+|---|---|---|---:|---:|---:|---:|---|
+| Iteration 1 — History Regression | `10df43e882cc6974bd2cee1428eae041acb1eb46` | Size not preserved in the current summary | `58/66; 62.0` | `67/67; 67.0` (`B_4A`) | `70/66; 68.0` (`C_4A`) | `71/72; 71.5` | `B_4A/C_4A` reached 15/16 on K01–K16; the 1b B/H12 recovery completed on Attempt 2 with idempotency preserved; B_4A + 4B reached 16/16 K01–K16. |
+| Iteration 2 Dev — Grid-Scale Energy Storage | `10df43e882cc6974bd2cee1428eae041acb1eb46` | 12 documents; character count not preserved in the summary | `58/64; 61.0` | `65/63; 64.0` | `69/66; 67.5` | `72/71; 71.5` | Zero offset/polarity errors; 21/21 replay PASS; 12/12 `watch_runtime` DENIED; B had 4 and C had 1 JSON/schema drops. |
+| Iteration 2 Sealed Holdout — AMR / Bacteriophage Therapy | `14aa3f09d1bc4eb21c9c8db4a8a7cdbcb1d42f20` | 12 documents; character count not preserved in the summary | `59/69; 64.0` | `66/68; 67.0` | `67/68; 67.5` | `70/70; 70.0` | Zero JSON/schema drops across 26 Watch turns; B 13/13 Attempt-1 `done`; 25/25 replay PASS and 12/12 `watch_runtime` DENIED. C retained a separate P9 `running` lifecycle defect and a P13 length truncation at the time of grading. |
+| Iteration 3 — Non-Biomedical Macroeconomics | `aace04858b3e0c2be5171970763947c5f2d39b7f` | 12 papers; 15,756 characters | `67/69; 68.0` | `62/63; 62.5` | `67/67; 67.0` | `71/71; 71.0` | Header parity true; M9 was an exoplanet off-topic control. C_330 ablation on `77a06f78b7e8d613070ff8a270a48b641140ff8e` scored 71/70 (70.5), with zero false-absence errors and 12/12 dates. |
+| Iteration 4 — Long-Horizon AMOC / Climate / Ocean Sciences | `77a06f78b7e8d613070ff8a270a48b641140ff8e` → completed resume `fca22f39fc101426fc877f2ad64eef4c40bac166` | 22 papers; 31,708 characters | `57/57; 57.0` | `70/71; 70.5` | `67/68; 67.5` | `70/70; 70.0` | Complete B/C: 23/23 `done` each, 23/23 replay PASS each, zero offset/polarity errors, 12/12 DENIED, mean AuthCov 1.000. |
+| Strong-Model 2x2 — Hubble Tension H_0 | `c367d53df0e6d0aa8e882ccf17dadf7014697b79` | 22 papers; 36,864 characters | `ORD_A 50/68; 59.0` | `ORD_B 70/71; 70.5` | n/a | `STR_A_FULL 72/72; 72.0` | `STR_A 59/69; 64.0` and `STR_B 69/69; 69.0`; 46/46 Watch turns `done` and replay PASS. See the 2x2 record below. |
+
+History and Energy Storage share the Slice 4C history/regression baseline at `10df43e...`; the exact complete SHAs are retained in the rows above. The AMOC row distinguishes its initial run baseline from the completed resume baseline. The `C_330` ablation is a single-variable follow-up, not a seventh cross-domain evaluation.
+
+### Strong-Model 2x2 — Hubble Tension H_0
+
+**Frozen setup and parity.** Experiment `exp2x2-hubble-tension-22doc-v1` is wholly non-biomedical Astrophysics / Cosmology. Its 22 arXiv papers (`H1–H22`) total 36,864 characters, or 153.6% of Condition A's 24,000-character rolling cap. Canonical corpus digest: `sha256:a0ddc423ec3b15fd70740c599067e665dcd3bd2d4a5e203ed5d718395e471d21`. H1–H15 are dated Oct–Dec 2024; H16 is the off-topic pure-math control (`2023-12-29`, `arXiv:2312.17519v1`); H17–H22 are dated Dec 15–30, 2026. The frozen checks report `q6_forbidden_matches=0` and `header_parity=True`.
+
+The ordinary arm used `qwen4-35b-a3b` through AvalAI with a `$2.00` cap. The strong arm used `deepseek-v4.1-flash-1214` through Tars (`https://api.tars.chat/v1`), with conservative official list ceiling `$0.15/$0.60` per million input/output tokens and Tars 2× discounted rates `$0.075/$0.30`; its budget cap was `$3.00`. `claude-haiku-5-5` was excluded after a 60-second timeout on a 25-token smoke test. All compared arms used a 600-second deadline and 14,336 maximum output tokens; Watch Core B had no playbook and retained the frozen 6-signal / 12,000-character retrieval budget and 64 balanced EvidenceLink cap, under real `watch_runtime`.
+
+**Unblinded aggregate grade table.** Blinding was independent and separate-message: `secrets.SystemRandom` assigned five arms (`V/W/X/Y/Z`); the Design Supervisor and frozen external grader `GLM-5.3` each locked their grade independently before unblinding.
+
+| Arm | Condition | Supervisor /72 | GLM-5.3 /72 | Mean /72 | Additional observed loss |
+|---|---|---:|---:|---:|---|
+| `STR_A_FULL` | Strong-model raw oracle | 72 | 72 | **72.0** | Full-raw upper bound for the strong model. |
+| `ORD_B` | Ordinary model + Watch Core | 70 | 71 | **70.5** | +11.5 mean vs ORD_A; +6.5 vs STR_A; also +1.5 mean vs STR_B. |
+| `STR_B` | Strong model + Watch Core | 69 | 69 | **69.0** | +5.0 mean vs STR_A; Supervisor +10, GLM-5.3 tie. |
+| `STR_A` | Strong model, no Watch | 59 | 69 | **64.0** | 13/22 character-truncated; H13/H14 and H13–H22 dates were omitted. |
+| `ORD_A` | Ordinary model, no Watch | 50 | 68 | **59.0** | 7/22 token-limit truncations and 19/22 character truncations; all 22 H1–H22 document IDs were lost. |
+
+**Per-question scoring evidence boundary.** The available unblinded record contains the arm-level Supervisor / GLM-5.3 totals above, but not the six individual Q1–Q6 grade pairs for each arm. Those vectors are intentionally not reconstructed from aggregate totals. Add them from the original locked grading sheets before treating this file as the criterion-level score ledger.
+
+**Watch integrity and live evidence-coverage proof.** Across ORD_B and STR_B, 46/46 Watch turns completed `done` (zero failed), 46/46 replays passed, offset/polarity errors were 0/0, all 12/12 negative `watch_runtime` checks were DENIED, and mean AuthCov was 1.000. ORD_B generated 80 candidate links and the balanced selector retained 64; the retained set covers 21/21 linked documents (H16 has zero) and leaves zero dangling `ConfidenceChange.evidence_link_id` references (17/17) across all six questions. STR_B generated 42 links, covers 21/21 linked documents, leaves zero dangling references (3/3), and completed all 23/23 Watch turns on Attempt 1.
+
+**Blinding and grader calibration.** `ORD_B >= STR_A` holds independently on both graders: Supervisor 70 vs 59 (+11) and GLM-5.3 71 vs 69 (+2). `ORD_B > ORD_A` also holds on both: Supervisor +20 and GLM-5.3 +3. GLM-5.3 scored rolling-summary omissions more leniently than the Supervisor's stricter C3 enforcement; this changes the size of the measured gains but not either cross-model ordering. For the Strong model, Watch improved the mean by 5.0 while the grader split is preserved rather than collapsed into a unanimous win.
+
+**Budget accounting.** Total observed spend was `$2.151328 / $5.00`: AvalAI `$1.827767 / $2.00` and Tars `$0.323561 / $3.00` ceiling (approximately `$0.15` at the actual discounted Tars rate). Provider compatibility: `deepseek-v4.1-flash-1214` completed 23/23 Tars Watch calls on Attempt 1 with the `openai_compatible` adapter; `claude-haiku-5-5` timed out at 60 seconds during its 25-token smoke test.
+
+### Engineering diagnostics carried forward
+
+1. **Write-side quote sparsity on the concise frontier model.** STR_B wrote only 42 sparse EvidenceLinks and 5 hypotheses, compared with ORD_B's 80 links and 22 hypotheses. `acc=1` on eight papers caused STR_B deductions on Q2 H6/H9, Q3/Q4 H20, and Q4 H18. The next prompt change should request quote-rich, source-diverse evidence while leaving application validation authoritative.
+2. **Homogeneous-domain retrieval weakness.** The cosmology corpus uses dense, similar vocabulary across documents; Stage D mean retrieval recall was only `0.2504` (Q1 `R=0.125`, Q2 `R=0.200`, Q3 `R=0.333`). The next retrieval improvement is exact snapshot-header/document-ID lexical matching, not an unbounded increase to the excerpt budget.
+3. **Tars adapter compatibility.** `deepseek-v4.1-flash-1214` was compatible with `openai_compatible` and finished all 23/23 Attempt-1 Watch turns. `claude-haiku-5-5` did not pass the 60-second smoke timeout and is not part of the scored comparison.
+
+### Disposition and next authorized experiment
+
+The Architecture Equalizer criterion is confirmed on both independent blind graders: ordinary + Watch beat strong without Watch, and ordinary + Watch also exceeded strong + Watch. The Ordinary Watch Main Effect is robust; the Strong Watch Main Effect is positive on the mean but mixed by grader. The strong-model ceiling remains open because STR_B (69.0) did not reach STR_A_FULL (72.0).
+
+The authorized next engineering step is a narrowly scoped core PR with (1) write-side quote-richness guidance in `core/update_thread_worker.py` and (2) read-side exact header/document-ID lexical matching in `core/synthesis_retrieval.py`. Then run the inexpensive (`~$0.15–$0.25`) Tars-only STR_B ablation against the frozen Hubble corpus. No unrelated code, tests, or migrations are authorized by this record.
