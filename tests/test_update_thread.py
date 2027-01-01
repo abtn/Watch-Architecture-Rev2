@@ -9183,7 +9183,10 @@ def test_update_thread_system_prompt_has_kind_first_schemas_and_preserves_rules(
     assert "never add extra fields" in prompt
     assert '"key_note"' in prompt and '"kind_note"' in prompt
     assert "Never paraphrase quote_text" in prompt
-    assert "quote_text must be one exact contiguous verbatim sentence or clause" in prompt
+    assert (
+        "quote_text must be one exact contiguous verbatim sentence or clause"
+        in prompt
+    )
     assert "When reviewing a new Signal with substantive findings" in prompt
     assert "up to 2-3 concise evidence_link_add quotes" in prompt
     assert "methodology/evidence class" in prompt
