@@ -62,6 +62,106 @@ class SynthesisRetrievalError(ValueError):
         self.reason_code = reason
 
 
+def _evidence_source_key(link: EvidenceLink) -> tuple[str, str]:
+    if link.signal_id is not None:
+        return ("signal", str(link.signal_id))
+    if link.outcome_id is not None:
+        return ("outcome", str(link.outcome_id))
+    return ("evidence", str(link.id))
+
+
+def _select_bounded_evidence_links(
+    all_evidence_rows: Sequence[EvidenceLink],
+    confidence_rows: Sequence[ConfidenceChange],
+    max_evidence_links: int,
+) -> list[EvidenceLink]:
+    if len(all_evidence_rows) <= max_evidence_links:
+        return list(all_evidence_rows)
+
+    referenced_ids = {
+        row.evidence_link_id
+        for row in confidence_rows
+        if row.evidence_link_id is not None
+    }
+    selected = [
+        link for link in all_evidence_rows if link.id in referenced_ids
+    ]
+    selected.sort(
+        key=lambda link: (link.created_at, link.id),
+        reverse=True,
+    )
+    selected = selected[:max_evidence_links]
+    if len(selected) >= max_evidence_links:
+        return sorted(selected, key=lambda link: (link.created_at, link.id))
+
+    selected_ids = {link.id for link in selected}
+    selected_per_source: dict[tuple[str, str], int] = {}
+    for link in selected:
+        source_key = _evidence_source_key(link)
+        selected_per_source[source_key] = (
+            selected_per_source.get(source_key, 0) + 1
+        )
+
+    unselected_by_source: dict[tuple[str, str], list[EvidenceLink]] = {}
+    latest_by_source: dict[tuple[str, str], tuple[datetime, UUID]] = {}
+    for link in all_evidence_rows:
+        source_key = _evidence_source_key(link)
+        link_order = (link.created_at, link.id)
+        if (
+            source_key not in latest_by_source
+            or link_order > latest_by_source[source_key]
+        ):
+            latest_by_source[source_key] = link_order
+        if link.id not in selected_ids:
+            unselected_by_source.setdefault(source_key, []).append(link)
+
+    for links in unselected_by_source.values():
+        links.sort(
+            key=lambda link: (link.created_at, link.id),
+            reverse=True,
+        )
+    ordered_sources = sorted(
+        unselected_by_source,
+        key=lambda source_key: (
+            latest_by_source[source_key],
+            source_key,
+        ),
+        reverse=True,
+    )
+    remaining_sources = list(ordered_sources)
+    round_cap = 1
+    while len(selected) < max_evidence_links and remaining_sources:
+        progressed = False
+        next_remaining_sources: list[tuple[str, str]] = []
+        for source_key in remaining_sources:
+            source_links = unselected_by_source[source_key]
+            if (
+                selected_per_source.get(source_key, 0) < round_cap
+                and source_links
+            ):
+                selected.append(source_links.pop(0))
+                selected_per_source[source_key] = (
+                    selected_per_source.get(source_key, 0) + 1
+                )
+                progressed = True
+                if len(selected) == max_evidence_links:
+                    break
+            if source_links:
+                next_remaining_sources.append(source_key)
+        remaining_sources = next_remaining_sources
+        if not remaining_sources:
+            break
+        if progressed:
+            round_cap += 1
+        else:
+            round_cap = (
+                min(selected_per_source.get(key, 0) for key in ordered_sources)
+                + 1
+            )
+
+    return sorted(selected, key=lambda link: (link.created_at, link.id))
+
+
 def _require_bounded_int(name: str, value: object, lower: int, upper: int) -> None:
     if type(value) is not int or not lower <= value <= upper:
         raise SynthesisRetrievalError(f"budget_{name}_invalid")
@@ -592,7 +692,7 @@ class GroundedSynthesisRetriever:
                 )
                 hypothesis_ids = tuple(row.id for row in hypotheses_rows)
                 if hypothesis_ids:
-                    evidence_rows = list(
+                    all_evidence_rows = list(
                         session.scalars(
                             select(EvidenceLink)
                             .where(
@@ -601,7 +701,6 @@ class GroundedSynthesisRetriever:
                                 EvidenceLink.hypothesis_id.in_(hypothesis_ids),
                             )
                             .order_by(EvidenceLink.created_at, EvidenceLink.id)
-                            .limit(active_budget.max_evidence_links)
                         )
                     )
                     confidence_rows = list(
@@ -618,32 +717,21 @@ class GroundedSynthesisRetriever:
                             )
                         )
                     )
+                    evidence_rows = _select_bounded_evidence_links(
+                        all_evidence_rows,
+                        confidence_rows,
+                        active_budget.max_evidence_links,
+                    )
                     all_evidence_signal_links: list[tuple[UUID, UUID, UUID]] = []
-                    all_link_rows = session.execute(
-                        select(
-                            EvidenceLink.id,
-                            EvidenceLink.hypothesis_id,
-                            EvidenceLink.signal_id,
-                        )
-                        .where(
-                            EvidenceLink.team_id == team_id,
-                            EvidenceLink.subject_kind == "hypothesis",
-                            EvidenceLink.hypothesis_id.in_(hypothesis_ids),
-                            EvidenceLink.signal_id.is_not(None),
-                        )
-                        .order_by(EvidenceLink.created_at, EvidenceLink.id)
-                    ).all()
-                    for (
-                        evidence_id,
-                        linked_hypothesis_id,
-                        linked_signal_id,
-                    ) in all_link_rows:
-                        if linked_hypothesis_id is None or linked_signal_id is None:
+                    for row in all_evidence_rows:
+                        if row.signal_id is None:
+                            continue
+                        if row.hypothesis_id is None:
                             raise SynthesisRetrievalError(
                                 "evidence_signal_authorization_invalid"
                             )
                         all_evidence_signal_links.append(
-                            (evidence_id, linked_hypothesis_id, linked_signal_id)
+                            (row.id, row.hypothesis_id, row.signal_id)
                         )
                     all_linked_signal_ids = {
                         linked_signal_id

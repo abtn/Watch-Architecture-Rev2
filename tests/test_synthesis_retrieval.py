@@ -318,6 +318,210 @@ def _retriever(
     )
 
 
+def _add_confidence_change(
+    session: Session,
+    *,
+    graph: _Graph,
+    evidence_link: EvidenceLink,
+    created_at: datetime,
+) -> ConfidenceChange:
+    change = ConfidenceChange(
+        id=uuid4(),
+        team_id=graph.team_id,
+        hypothesis_id=graph.hypothesis_id,
+        from_confidence="low",
+        to_confidence="moderate",
+        cause_kind="evidence",
+        evidence_link_id=evidence_link.id,
+        created_by_task_id=graph.task_id,
+        idempotency_key=f"synthesis-confidence-{uuid4()}",
+        team_revision=0,
+        epoch_id=None,
+        accepted_at=None,
+        transition_ordinal=None,
+        created_at=created_at,
+    )
+    session.add(change)
+    session.flush()
+    return change
+
+
+def test_bounded_evidence_links_cover_sources_breadth_first(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    urls = [
+        f"https://synthesis.example/balanced-window/{index}" for index in range(5)
+    ]
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed") for url in urls]
+        )
+        signals = [
+            _add_signal(
+                session,
+                graph=graph,
+                snapshot_store=snapshot_store,
+                provider=provider,
+                origin_url=url,
+                content=f"Source {index} queryanchor evidence. " * 8,
+            )
+            for index, url in enumerate(urls)
+        ]
+        links_by_signal = {}
+        for source_index, signal in enumerate(signals):
+            source_links = []
+            for link_index in range(3):
+                link = _add_evidence_link(session, graph=graph, signal=signal)
+                link.created_at = base + timedelta(
+                    minutes=source_index * 10 + link_index
+                )
+                source_links.append(link)
+            links_by_signal[signal.id] = source_links
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(max_evidence_links=6),
+    )
+    selected_ids = {link.id for link in packet.evidence_links}
+    selected_counts = {
+        signal_id: sum(link.id in selected_ids for link in links)
+        for signal_id, links in links_by_signal.items()
+    }
+    assert all(count >= 1 for count in selected_counts.values())
+    assert selected_counts[signals[-1].id] == 2
+    assert len(packet.evidence_links) == 6
+    assert list(packet.evidence_links) == sorted(
+        packet.evidence_links, key=lambda link: (link.created_at, link.id)
+    )
+    assert set(packet.retrieval_manifest.authorized_signal_ids) == {
+        signal.id for signal in signals
+    }
+
+
+def test_bounded_evidence_links_preserve_confidence_references(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    urls = [
+        f"https://synthesis.example/referenced-window/{index}" for index in range(3)
+    ]
+    base = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed") for url in urls]
+        )
+        signals = [
+            _add_signal(
+                session,
+                graph=graph,
+                snapshot_store=snapshot_store,
+                provider=provider,
+                origin_url=url,
+                content=f"Referenced source {index} queryanchor. " * 8,
+            )
+            for index, url in enumerate(urls)
+        ]
+        links_by_signal = {}
+        for source_index, signal in enumerate(signals):
+            source_links = []
+            for link_index in range(2):
+                link = _add_evidence_link(session, graph=graph, signal=signal)
+                link.created_at = base + timedelta(
+                    minutes=source_index * 10 + link_index
+                )
+                source_links.append(link)
+            links_by_signal[signal.id] = source_links
+        referenced_link = links_by_signal[signals[0].id][-1]
+        _add_confidence_change(
+            session,
+            graph=graph,
+            evidence_link=referenced_link,
+            created_at=base + timedelta(days=1),
+        )
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(max_evidence_links=3),
+    )
+    selected_ids = {link.id for link in packet.evidence_links}
+    assert referenced_link.id in selected_ids
+    assert all(
+        any(link.id in selected_ids for link in links)
+        for signal_id, links in links_by_signal.items()
+        if signal_id != signals[0].id
+    )
+    assert all(
+        change.evidence_link_id in selected_ids
+        for change in packet.confidence_changes
+        if change.evidence_link_id is not None
+    )
+    assert len(packet.evidence_links) == 3
+    assert list(packet.evidence_links) == sorted(
+        packet.evidence_links, key=lambda link: (link.created_at, link.id)
+    )
+
+
+def test_bounded_evidence_link_references_overflow_selects_newest_references(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    urls = [
+        f"https://synthesis.example/reference-overflow/{index}" for index in range(4)
+    ]
+    base = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed") for url in urls]
+        )
+        signals = [
+            _add_signal(
+                session,
+                graph=graph,
+                snapshot_store=snapshot_store,
+                provider=provider,
+                origin_url=url,
+                content=f"Overflow source {index} queryanchor. " * 8,
+            )
+            for index, url in enumerate(urls)
+        ]
+        referenced_links = []
+        for source_index, signal in enumerate(signals):
+            link = _add_evidence_link(session, graph=graph, signal=signal)
+            link.created_at = base + timedelta(minutes=source_index)
+            referenced_links.append(link)
+            _add_confidence_change(
+                session,
+                graph=graph,
+                evidence_link=link,
+                created_at=base + timedelta(days=1, minutes=source_index),
+            )
+
+    packet = _retriever(session_factory, snapshot_store, provider).retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query=_QUERY,
+        budget=SynthesisRetrievalBudget(max_evidence_links=2),
+    )
+    expected_ids = {
+        referenced_links[-1].id,
+        referenced_links[-2].id,
+    }
+    assert {link.id for link in packet.evidence_links} == expected_ids
+    assert len(packet.evidence_links) == 2
+    assert list(packet.evidence_links) == sorted(
+        packet.evidence_links, key=lambda link: (link.created_at, link.id)
+    )
+
+
 def _unicode_source() -> tuple[str, str]:
     quote = "δ¹⁸O values shifted by ±26 at Kültepe/Kaneš"
     content = (
