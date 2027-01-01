@@ -2351,3 +2351,17 @@ The ordinary arm used `qwen4-35b-a3b` through AvalAI with a `$2.00` cap. The str
 The Architecture Equalizer criterion is confirmed on both independent blind graders: ordinary + Watch beat strong without Watch, and ordinary + Watch also exceeded strong + Watch. The Ordinary Watch Main Effect is robust; the Strong Watch Main Effect is positive on the mean but mixed by grader. The strong-model ceiling remains open because STR_B (69.0) did not reach STR_A_FULL (72.0).
 
 The authorized next engineering step is a narrowly scoped core PR with (1) write-side quote-richness guidance in `core/update_thread_worker.py` and (2) read-side exact header/document-ID lexical matching in `core/synthesis_retrieval.py`. Then run the inexpensive (`~$0.15–$0.25`) Tars-only STR_B ablation against the frozen Hubble corpus. No unrelated code, tests, or migrations are authorized by this record.
+
+### Score deltas and question-level attribution
+
+| Contrast | Supervisor delta | GLM-5.3 delta | Mean delta |
+|---|---:|---:|---:|
+| `ORD_B − ORD_A` (ordinary Watch main effect) | +20 | +3 | +11.5 |
+| `ORD_B − STR_A` (architecture equalizer) | +11 | +2 | +6.5 |
+| `ORD_B − STR_B` (ordinary Watch vs strong Watch) | +1 | +2 | +1.5 |
+| `STR_B − STR_A` (strong Watch main effect) | +10 | 0 (tie) | +5.0 |
+| `STR_B − STR_A_FULL` (strong-model ceiling gap) | −3 | −3 | −3.0 |
+
+Paper-level deduction notes identify `acc=1` on eight papers as the common write-side weakness; the named STR_B deductions are Q2/H6 and H9, Q3/H20, Q4/H20, and Q4/H18. These tags explain where sparse quote coverage appeared, but do not encode the graders' numeric per-question marks.
+
+The individual Supervisor and GLM-5.3 marks for Q1–Q6 remain a source-evidence gap in this consolidated record. The aggregate table and exact contrast deltas above are reproducible from the supplied totals; do not derive question-level scores by apportioning those totals. The original locked grader sheets are the required source for completing that finer-grained ledger.
