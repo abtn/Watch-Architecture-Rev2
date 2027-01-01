@@ -155,7 +155,7 @@ def _select_bounded_evidence_links(
             round_cap += 1
         else:
             round_cap = (
-                min(selected_per_source.get(key, 0) for key in ordered_sources)
+                min(selected_per_source.get(key, 0) for key in remaining_sources)
                 + 1
             )
 
