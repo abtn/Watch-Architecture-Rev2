@@ -13,7 +13,6 @@ from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from sqlalchemy import func, select, text
-
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingSpace
@@ -536,7 +535,7 @@ def _header_matched_signal_ids(
     *,
     max_range_span: int,
 ) -> list[UUID]:
-    """Match exact document IDs in verified snapshot headers, within the indexed allow-list."""
+    """Match exact document IDs in verified snapshot headers within the indexed allow-list."""
     signals_by_header_id: dict[str, list[UUID]] = {}
     for signal_id in indexed_ids:
         header = _extract_snapshot_header(verified_signal_text[signal_id])
@@ -560,7 +559,11 @@ def _header_matched_signal_ids(
         span = end_num - start_num + 1
         if start_num > end_num or span > max_range_span:
             continue
-        width = len(start_str) if len(start_str) > 1 and start_str.startswith("0") else 0
+        width = (
+            len(start_str)
+            if len(start_str) > 1 and start_str.startswith("0")
+            else 0
+        )
         for number in range(start_num, end_num + 1):
             number_text = f"{number:0{width}d}" if width else str(number)
             matched_ids.update(signals_by_header_id.get(prefix + number_text, ()))
