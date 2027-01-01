@@ -14,12 +14,6 @@ from uuid import UUID
 
 from sqlalchemy import func, select, text
 
-_HEADER_ID_RE = re.compile(r"^\[([A-Za-z][A-Za-z0-9_-]*\d+)\s*\|")
-_QUERY_ID_REF_RE = re.compile(
-    r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_-]*?)(\d+)"
-    r"(?:\s*[-\u2013]\s*([A-Za-z][A-Za-z0-9_-]*?)?(\d+))?"
-    r"(?![A-Za-z0-9_])"
-)
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.embeddings import EmbeddingSpace
@@ -47,6 +41,13 @@ from core.models import (
     Thread,
 )
 from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
+
+_HEADER_ID_RE = re.compile(r"^\[([A-Za-z][A-Za-z0-9_-]*\d+)\s*\|")
+_QUERY_ID_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_-]*?)(\d+)"
+    r"(?:\s*[-\u2013]\s*([A-Za-z][A-Za-z0-9_-]*?)?(\d+))?"
+    r"(?![A-Za-z0-9_])"
+)
 
 AuthorizationSource = Literal[
     "evidence_link",
