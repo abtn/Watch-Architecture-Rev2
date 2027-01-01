@@ -136,6 +136,13 @@ skeletons, with "kind" FIRST and "key" SECOND):
    quote_text must be one exact contiguous verbatim sentence or clause (typically
    60-300 characters) that appears exactly once in that source snapshot. Never
    paraphrase quote_text; omit quote_text if no verbatim span applies.
+
+   When reviewing a new Signal with substantive findings, capture up to 2-3 concise
+   evidence_link_add quotes covering: (a) methodology/evidence class (e.g., direct
+   observation, simulation, theoretical model, or review) and primary datasets or
+   instruments named, (b) main quantitative results with units/uncertainties, and
+   (c) explicit limitations, caveats, or scope conditions. Skip boilerplate background
+   sentences that carry no findings.
 3. confidence_change:
    {"kind":"confidence_change","key":"<unique-slug>","hypothesis_id":"<uuid>","evidence_link_id":"<existing-committed-uuid>","to_confidence":"low|moderate|high"}
    evidence_link_id MUST be the UUID of an existing committed EvidenceLink already

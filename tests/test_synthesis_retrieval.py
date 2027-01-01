@@ -48,6 +48,7 @@ from core.synthesis_retrieval import (
     SynthesisRetrievalBudget,
     SynthesisRetrievalError,
     SynthesisRetrievalManifest,
+    _header_matched_signal_ids,
     evaluate_retrieval_audit,
 )
 
@@ -76,6 +77,20 @@ class _EmbeddingProvider:
         return EmbeddingBatch(
             space=self.space,
             vectors=tuple((1.0, 0.0, 0.0, 0.0) for _ in texts),
+        )
+
+
+class _HeaderRankingEmbeddingProvider(_EmbeddingProvider):
+    def embed(self, texts: Sequence[str]) -> EmbeddingBatch:
+        self.calls.append(tuple(texts))
+        return EmbeddingBatch(
+            space=self.space,
+            vectors=tuple(
+                (1.0, 0.0, 0.0, 0.0)
+                if "denseanchor" in value.casefold()
+                else (0.0, 1.0, 0.0, 0.0)
+                for value in texts
+            ),
         )
 
 
@@ -2006,3 +2021,197 @@ def test_authorized_signal_catalog_is_complete_sorted_and_independent_of_excerpt
         canonical.encode("utf-8")
     ).hexdigest()
     assert manifest.manifest_sha256 == expected_manifest_sha256
+
+
+def test_header_id_retrieval_boost_is_bounded_and_policy_isolated(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _HeaderRankingEmbeddingProvider()
+    allowed = [
+        (f"https://synthesis.example/header/T{index}", "test_feed")
+        for index in range(1, 9)
+    ]
+    unauthorized_url = "https://outside.example/header/U1"
+    with session_factory.begin() as session:
+        graph = _add_graph(session, allowed_sources=allowed)
+        signals: dict[int, Signal] = {}
+        for index, (url, _) in enumerate(allowed, start=1):
+            header = (
+                f"[T{index} | 2027-01-{index:02d} | {url}]\n"
+                f"Title: Hubble source T{index}\n\n"
+            )
+            body = (
+                "denseanchor shared cosmology measurements and uncertainty context. "
+                if index <= 5
+                else "shared cosmology measurements and uncertainty context. "
+            )
+            signal = _add_signal(
+                session,
+                graph=graph,
+                snapshot_store=snapshot_store,
+                provider=provider,
+                origin_url=url,
+                content=header + body * 8,
+            )
+            _add_evidence_link(session, graph=graph, signal=signal)
+            signals[index] = signal
+
+        unauthorized = _add_signal(
+            session,
+            graph=graph,
+            snapshot_store=snapshot_store,
+            provider=provider,
+            origin_url=unauthorized_url,
+            content=(
+                f"[U1 | 2027-01-01 | {unauthorized_url}]\n"
+                "Title: Outside-policy Hubble source U1\n\n"
+                "denseanchor must never authorize this source."
+            ),
+        )
+        _add_evidence_link(session, graph=graph, signal=unauthorized)
+
+    service = _retriever(session_factory, snapshot_store, provider)
+    budget = SynthesisRetrievalBudget(
+        max_signals=3,
+        max_total_excerpt_chars=6_000,
+        max_chars_per_signal=2_000,
+        min_excerpt_chars=200,
+    )
+
+    singles = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query="compare T6, T7, and T8 denseanchor",
+        budget=budget,
+    )
+    assert set(singles.retrieval_manifest.retrieved_signal_ids) == {
+        signals[6].id,
+        signals[7].id,
+        signals[8].id,
+    }
+    assert set(singles.retrieval_manifest.retrieved_signal_ids).isdisjoint(
+        {signals[1].id, signals[2].id, signals[3].id}
+    )
+
+    compact_range = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query="compare T6-T8 denseanchor",
+        budget=budget,
+    )
+    assert set(compact_range.retrieval_manifest.retrieved_signal_ids) == {
+        signals[6].id,
+        signals[7].id,
+        signals[8].id,
+    }
+
+    broad_range = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query="classify ALL T1-T8 denseanchor",
+        budget=budget,
+    )
+    assert len(broad_range.retrieval_manifest.retrieved_signal_ids) == 3
+    assert set(broad_range.retrieval_manifest.retrieved_signal_ids).isdisjoint(
+        {signals[6].id, signals[7].id, signals[8].id}
+    )
+    assert set(broad_range.retrieval_manifest.retrieved_signal_ids).issubset(
+        {
+            signals[1].id,
+            signals[2].id,
+            signals[3].id,
+            signals[4].id,
+            signals[5].id,
+        }
+    )
+
+    authorization_isolation = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query="compare U1 and T6 denseanchor",
+        budget=budget,
+    )
+    omitted = {
+        item.signal_id: item.reason
+        for item in authorization_isolation.retrieval_manifest.omitted_signals
+    }
+    assert omitted[unauthorized.id] == "policy_unauthorized"
+    assert (
+        unauthorized.id
+        not in authorization_isolation.retrieval_manifest.retrieved_signal_ids
+    )
+    catalog = {
+        item.signal_id: item
+        for item in authorization_isolation.authorized_signal_catalog
+    }
+    assert catalog[unauthorized.id].snapshot_header == ""
+    assert catalog[unauthorized.id].full_text_chars == 0
+
+
+def test_headerless_snapshots_have_zero_lexical_drift(
+    session_factory: sessionmaker[Session],
+    snapshot_store: SnapshotStore,
+) -> None:
+    provider = _EmbeddingProvider()
+    urls = [
+        f"https://synthesis.example/headerless/{index}" for index in range(3)
+    ]
+    with session_factory.begin() as session:
+        graph = _add_graph(
+            session, allowed_sources=[(url, "test_feed") for url in urls]
+        )
+        signals: list[Signal] = []
+        texts: dict[UUID, str] = {}
+        for index, url in enumerate(urls):
+            content = (
+                f"Headerless queryanchor source {index}. "
+                "Homogeneous evidence and measurement detail. " * 8
+            )
+            signal = _add_signal(
+                session,
+                graph=graph,
+                snapshot_store=snapshot_store,
+                provider=provider,
+                origin_url=url,
+                content=content,
+            )
+            _add_evidence_link(session, graph=graph, signal=signal)
+            signals.append(signal)
+            texts[signal.id] = content
+
+    ids = [signal.id for signal in signals]
+    assert _header_matched_signal_ids(
+        "queryanchor T1", ids, texts, max_range_span=3
+    ) == []
+
+    service = _retriever(session_factory, snapshot_store, provider)
+    baseline = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query="queryanchor",
+    )
+    with_unmatched_reference = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query="queryanchor T1",
+    )
+    repeated = service.retrieve(
+        team_id=graph.team_id,
+        thread_id=graph.thread_id,
+        query="queryanchor",
+    )
+    assert baseline.retrieval_manifest.retrieved_signal_ids == (
+        with_unmatched_reference.retrieval_manifest.retrieved_signal_ids
+    )
+    assert [
+        (item.signal_id, item.excerpt_start, item.excerpt_end, item.excerpt_text)
+        for item in baseline.retrieved_signal_excerpts
+    ] == [
+        (item.signal_id, item.excerpt_start, item.excerpt_end, item.excerpt_text)
+        for item in with_unmatched_reference.retrieved_signal_excerpts
+    ]
+    assert (
+        baseline.retrieval_manifest.manifest_sha256
+        == repeated.retrieval_manifest.manifest_sha256
+    )

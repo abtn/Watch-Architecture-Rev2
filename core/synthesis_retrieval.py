@@ -41,6 +41,13 @@ from core.models import (
 )
 from core.snapshot_store import SnapshotIntegrityError, SnapshotStore
 
+_HEADER_ID_RE = re.compile(r"^\[([A-Za-z][A-Za-z0-9_-]*\d+)\s*\|")
+_QUERY_ID_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_-]*?)(\d+)"
+    r"(?:\s*[-\u2013]\s*([A-Za-z][A-Za-z0-9_-]*?)?(\d+))?"
+    r"(?![A-Za-z0-9_])"
+)
+
 AuthorizationSource = Literal[
     "evidence_link",
     "matched_disposition",
@@ -519,6 +526,49 @@ def _extract_snapshot_header(full_text: str, *, max_chars: int = 240) -> str:
     if len(lines) > 1 and lines[1].lower().startswith("title:"):
         header = f"{header} | {lines[1]}"
     return " ".join(header.split())[:max_chars]
+
+
+def _header_matched_signal_ids(
+    query: str,
+    indexed_ids: Sequence[UUID],
+    verified_signal_text: dict[UUID, str],
+    *,
+    max_range_span: int,
+) -> list[UUID]:
+    """Match exact header IDs within the already-indexed authorization allow-list."""
+    signals_by_header_id: dict[str, list[UUID]] = {}
+    for signal_id in indexed_ids:
+        header = _extract_snapshot_header(verified_signal_text[signal_id])
+        match = _HEADER_ID_RE.match(header)
+        if match is not None:
+            signals_by_header_id.setdefault(match.group(1), []).append(signal_id)
+
+    if not signals_by_header_id:
+        return []
+
+    matched_ids: set[UUID] = set()
+    for match in _QUERY_ID_REF_RE.finditer(query):
+        prefix, start_str, end_prefix, end_str = match.groups()
+        if end_str is None:
+            matched_ids.update(signals_by_header_id.get(prefix + start_str, ()))
+            continue
+        if end_prefix is not None and end_prefix != prefix:
+            continue
+        start_num = int(start_str)
+        end_num = int(end_str)
+        span = end_num - start_num + 1
+        if start_num > end_num or span > max_range_span:
+            continue
+        width = (
+            len(start_str)
+            if len(start_str) > 1 and start_str.startswith("0")
+            else 0
+        )
+        for number in range(start_num, end_num + 1):
+            number_text = f"{number:0{width}d}" if width else str(number)
+            matched_ids.update(signals_by_header_id.get(prefix + number_text, ()))
+
+    return sorted(matched_ids, key=str)
 
 
 def _plain_text_raw_index_map(full_text: str) -> list[int]:
@@ -1055,21 +1105,34 @@ class GroundedSynthesisRetriever:
                     passages_by_signal.setdefault(passage.signal_id, []).append(passage)
 
                 focus_set = set(active_focus_ids)
-                missing_focus_ids = [
+                header_matched_ids = [
                     signal_id
-                    for signal_id in active_focus_ids
-                    if signal_id in indexed_ids
-                    and signal_id not in passages_by_signal
+                    for signal_id in _header_matched_signal_ids(
+                        normalized_query,
+                        indexed_ids,
+                        verified_signal_text,
+                        max_range_span=active_budget.max_signals,
+                    )
+                    if signal_id not in focus_set
                 ]
-                if missing_focus_ids:
+                header_matched_set = set(header_matched_ids)
+                missing_priority_ids = list(
+                    dict.fromkeys(
+                        signal_id
+                        for signal_id in (*active_focus_ids, *header_matched_ids)
+                        if signal_id in indexed_ids
+                        and signal_id not in passages_by_signal
+                    )
+                )
+                if missing_priority_ids:
                     try:
                         retriever = self._knowledge_retriever
                         retrieve = retriever.retrieve_domain_passages_for_signals
                         focused_passages = retrieve(
                             team_id,
                             normalized_query,
-                            signal_ids=missing_focus_ids,
-                            max_chunks=max(len(missing_focus_ids), 8),
+                            signal_ids=missing_priority_ids,
+                            max_chunks=max(len(missing_priority_ids), 8),
                             session=session,
                             query_embedding=query_vector,
                             query_embedding_space=query_space,
@@ -1078,13 +1141,13 @@ class GroundedSynthesisRetriever:
                         raise SynthesisRetrievalError(
                             "domain_passage_retrieval_failed"
                         ) from error
-                    missing_focus_set = set(missing_focus_ids)
+                    missing_priority_set = set(missing_priority_ids)
                     for passage in focused_passages:
                         if passage.embedding_space_key != embedding_space_key:
                             raise SynthesisRetrievalError(
                                 "embedding_space_changed_during_retrieval"
                             )
-                        if passage.signal_id not in missing_focus_set:
+                        if passage.signal_id not in missing_priority_set:
                             raise SynthesisRetrievalError(
                                 "retriever_returned_unrequested_signal"
                             )
@@ -1116,15 +1179,24 @@ class GroundedSynthesisRetriever:
                     for signal_id in active_focus_ids
                     if signal_id in indexed_ids
                 ]
+                header_ranked = sorted(
+                    (
+                        value
+                        for signal_id, value in ranked_by_id.items()
+                        if signal_id in header_matched_set
+                    ),
+                    key=lambda item: (-item[0], str(item[1])),
+                )
                 remaining_ranked = sorted(
                     (
                         value
                         for signal_id, value in ranked_by_id.items()
                         if signal_id not in focus_set
+                        and signal_id not in header_matched_set
                     ),
                     key=lambda item: (-item[0], str(item[1])),
                 )
-                ranked_signals = focused_ranked + remaining_ranked
+                ranked_signals = focused_ranked + header_ranked + remaining_ranked
                 ranked_signal_ids = {value[1] for value in ranked_signals}
 
                 links_by_signal: dict[UUID, set[UUID]] = {}
