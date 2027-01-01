@@ -535,7 +535,7 @@ def _header_matched_signal_ids(
     *,
     max_range_span: int,
 ) -> list[UUID]:
-    """Match exact document IDs in verified snapshot headers within the indexed allow-list."""
+    """Match exact header IDs within the already-indexed authorization allow-list."""
     signals_by_header_id: dict[str, list[UUID]] = {}
     for signal_id in indexed_ids:
         header = _extract_snapshot_header(verified_signal_text[signal_id])
